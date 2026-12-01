@@ -1,7 +1,7 @@
 use std::{sync::Arc, vec::Vec};
 
-use gpui::TestAppContext;
-use project::{FakeFs, Project, task_store::TaskStore};
+use gpui::{AppContext as _, TestAppContext};
+use project::{FakeFs, Project, TaskContexts, TaskSourceKind, task_store::TaskStore};
 use serde_json::json;
 use util::path;
 use workspace::{AppState, MultiWorkspace};
@@ -86,4 +86,92 @@ async fn empty_tasks_json_lists_no_targets(cx: &mut TestAppContext) {
     init_test(cx);
     let labels = panel_target_labels(cx, json!([])).await;
     assert!(labels.is_empty(), "labels: {labels:?}");
+}
+#[gpui::test]
+async fn run_panel_reports_running_and_stopped_task(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    fs.insert_tree(
+        worktree_root,
+        json!({
+            ".zed": {
+                "tasks.json": "[]",
+            },
+        }),
+    )
+    .await;
+
+    let project = Project::test(fs, [worktree_root.as_ref()], cx).await;
+    let window_handle = cx.add_window(|window, cx| MultiWorkspace::test_new(project, window, cx));
+    let workspace = window_handle
+        .update(cx, |multi_workspace, _, _| multi_workspace.workspace().clone())
+        .expect("workspace should be readable");
+    let cx = &mut gpui::VisualTestContext::from_window(window_handle.into(), cx);
+
+    workspace.update_in(cx, |workspace, window, cx| {
+        let terminal_panel = cx.new(|cx| {
+            terminal_view::terminal_panel::TerminalPanel::new(workspace, window, cx)
+        });
+        workspace.add_panel(terminal_panel, window, cx);
+    });
+
+    let (command, args) = if cfg!(windows) {
+        ("cmd.exe".to_string(), vec!["/C".to_string(), "echo".to_string()])
+    } else {
+        ("echo".to_string(), Vec::new())
+    };
+    let template = task::TaskTemplate {
+        label: "echo task".to_string(),
+        command,
+        args,
+        cwd: Some(std::env::temp_dir().to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let kind = TaskSourceKind::AbsPath {
+        id_base: "test tasks".into(),
+        abs_path: "C:/test/tasks.json".into(),
+    };
+    let resolved = TaskContexts::default()
+        .resolve_task(&kind, &template)
+        .expect("test task should resolve");
+    let task_id = resolved.resolved.id.clone();
+
+    let terminal_panel = workspace
+        .read_with(cx, |workspace, cx| workspace.panel::<terminal_view::terminal_panel::TerminalPanel>(cx))
+        .expect("terminal panel should be registered");
+    terminal_panel
+        .update_in(cx, |terminal_panel, window, cx| {
+            terminal_panel.add_terminal_task(
+                resolved.resolved.clone(),
+                task::RevealStrategy::Never,
+                window,
+                cx,
+            )
+        })
+        .await
+        .expect("task terminal should spawn");
+    cx.run_until_parked();
+
+    let run_panel = workspace.update_in(cx, |workspace, window, cx| {
+        crate::RunPanel::new(workspace, window, cx)
+    });
+    let status = run_panel.read_with(cx, |panel, cx| panel.statuses(cx).get(&task_id).copied());
+    assert_eq!(status, Some(crate::TargetStatus::Running));
+
+    run_panel.update_in(cx, |panel, _window, cx| panel.stop_target(&task_id, cx));
+    let mut status = run_panel.read_with(cx, |panel, cx| panel.statuses(cx).get(&task_id).copied());
+    for _ in 0..100 {
+        if status != Some(crate::TargetStatus::Running) {
+            break;
+        }
+        cx.background_executor
+            .timer(std::time::Duration::from_millis(20))
+            .await;
+        cx.run_until_parked();
+        status = run_panel.read_with(cx, |panel, cx| panel.statuses(cx).get(&task_id).copied());
+    }
+    assert_ne!(status, Some(crate::TargetStatus::Running));
 }

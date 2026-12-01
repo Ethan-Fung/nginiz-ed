@@ -30,7 +30,7 @@ gpui::actions!(
     [Toggle, OpenPanel, Refresh, EditConfigurations, EditDebugConfigurations]
 );
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum TargetStatus {
     Idle,
     Running,
