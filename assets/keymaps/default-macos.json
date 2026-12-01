@@ -778,6 +778,7 @@
       "cmd-k shift-up": "workspace::SwapPaneUp",
       "cmd-k shift-down": "workspace::SwapPaneDown",
       "cmd-shift-x": "zed::Extensions",
+      "cmd-alt-shift-t": "run_ui::Toggle",
       "f5": "debugger::Rerun",
       "cmd-w": ["pane::CloseActiveItem", { "close_pinned": false }],
       "ctrl-alt-w": "workspace::CloseActiveDock",

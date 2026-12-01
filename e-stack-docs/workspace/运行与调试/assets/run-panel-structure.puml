@@ -1,0 +1,36 @@
+@startuml
+title 运行面板的组件与数据流
+skinparam componentStyle rectangle
+
+package "project" {
+  [TaskStore] as TaskStore
+  [Inventory] as Inventory
+}
+
+package "run_ui（新增）" {
+  [RunPanel] as RunPanel
+  [RunConfigModal] as RunConfigModal
+}
+
+package "workspace" {
+  [Workspace] as Workspace
+}
+
+package "terminal_view" {
+  [TerminalPanel] as TerminalPanel
+  [TerminalView] as TerminalView
+}
+
+package "debugger_ui" {
+  [DebugPanel] as DebugPanel
+}
+
+TaskStore --> Inventory : 提供任务模板
+Inventory --> RunPanel : 解析后的目标清单
+RunPanel --> Workspace : 运行 / 停止 / 重启动作
+Workspace --> TerminalPanel : 调度任务并建终端
+TerminalPanel --> TerminalView : 承载任务进程
+TerminalView --> RunPanel : 进程状态（轮询读取）
+RunConfigModal --> TaskStore : 写 .zed/tasks.json
+RunPanel --> DebugPanel : 打开调试面板
+@enduml

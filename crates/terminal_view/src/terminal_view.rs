@@ -1168,6 +1168,19 @@ impl TerminalView {
         self.terminal = terminal;
     }
 
+    pub fn task_id(&self, cx: &App) -> Option<TaskId> {
+        self.terminal
+            .read(cx)
+            .task()
+            .map(|task| task.spawned_task.id.clone())
+    }
+
+    pub fn kill_task(&mut self, cx: &mut Context<Self>) {
+        self.terminal.update(cx, |terminal, _cx| {
+            terminal.kill_active_task();
+        });
+    }
+
     fn rerun_button(&self, task: &TaskState) -> Option<IconButton> {
         if self.read_only || !task.spawned_task.show_rerun {
             return None;
