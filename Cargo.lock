@@ -18718,6 +18718,7 @@ dependencies = [
  "remote",
  "remote_connection",
  "rpc",
+ "run_ui",
  "schemars 1.0.4",
  "semver",
  "serde",
