@@ -20,11 +20,15 @@ use workspace::{
 use zed_actions::Spawn;
 
 mod config_modal;
+mod debug_config_modal;
 
 #[cfg(test)]
 mod tests;
 
-gpui::actions!(run_ui, [Toggle, OpenPanel, Refresh, EditConfigurations]);
+gpui::actions!(
+    run_ui,
+    [Toggle, OpenPanel, Refresh, EditConfigurations, EditDebugConfigurations]
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TargetStatus {
@@ -301,7 +305,12 @@ pub fn init(cx: &mut App) {
             })
             .register_action(|workspace: &mut Workspace, _: &EditConfigurations, window, cx| {
                 config_modal::TaskConfigModal::show(workspace, window, cx);
-            });
+            })
+            .register_action(
+                |workspace: &mut Workspace, _: &EditDebugConfigurations, window, cx| {
+                    debug_config_modal::DebugConfigModal::show(workspace, window, cx);
+                },
+            );
     })
     .detach();
 }
@@ -426,6 +435,13 @@ impl Render for RunPanel {
                     Button::new(SharedString::from("run-edit-config"), "配置").on_click(
                         |_, window, cx| {
                             window.dispatch_action(Box::new(EditConfigurations), cx);
+                        },
+                    ),
+                )
+                .child(
+                    Button::new(SharedString::from("run-edit-debug-config"), "调试配置").on_click(
+                        |_, window, cx| {
+                            window.dispatch_action(Box::new(EditDebugConfigurations), cx);
                         },
                     ),
                 )

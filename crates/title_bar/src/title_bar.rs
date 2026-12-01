@@ -400,7 +400,7 @@ impl Render for TitleBar {
                 .pr_1()
                 .gap_1()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(self.render_run_controls(cx))
+                .child(self.render_run_controls())
                 .child(self.render_call_controls(window, cx))
                 .children(self.render_connection_status(status, cx))
                 .child(self.update_version.clone())
@@ -894,7 +894,7 @@ impl TitleBar {
             .into_any_element()
     }
 
-    fn render_run_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_run_controls(&self) -> impl IntoElement {
         let workspace = self.workspace.clone();
         h_flex()
             .gap_1()
