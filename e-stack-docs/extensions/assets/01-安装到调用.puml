@@ -1,0 +1,40 @@
+@startuml
+title 图 1：从市场安装到扩展被调用
+
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #444444
+  LifeLineBorderColor #999999
+  ParticipantBorderColor #888888
+  ParticipantBackgroundColor #F5F8FC
+}
+
+participant "extensions_ui\n（市场界面）" as UI
+participant "ExtensionStore\n（安装与版本）" as Store
+participant "extension_host\n（WASM 宿主）" as Host
+participant "扩展实例\n（WASI 上下文）" as Wasm
+participant "language / theme\n（资源消费方）" as Consumer
+
+UI -> Store : install（id、版本）
+Store -> Store : 下载 WASM 与清单，校验 schema 与能力
+Store -> Store : 解包到扩展目录并写入数据库
+Store -> Host : load_extension（id）
+Host -> Wasm : 创建实例并绑定已授予能力
+Host -> Wasm : 调用初始化导出函数
+Wasm --> Host : 注册的语言/主题资源
+Host -> Consumer : 注册语言服务器适配器与主题
+Consumer -> Host : 按需调用扩展导出函数
+
+alt 清单不可用或版本不兼容
+  Store --> UI : 拒绝安装（保留旧版本，提示原因）
+end
+alt 扩展初始化抛错
+  Host --> Store : 标记该扩展加载失败，其他扩展照常
+end
+
+note over Host, Wasm
+  调用有超时；扩展崩溃或超时只影响它自己，
+  资源注册按扩展 ID 回滚。
+end note
+
+@enduml

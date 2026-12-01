@@ -1,0 +1,36 @@
+@startuml
+title 图 1：一次设置修改的写回与热重载
+
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F7F9FC
+  BorderColor #888888
+  ArrowColor #555555
+}
+
+start
+:设置界面改值;
+:定位 JSON 路径（settings_json 文档模型）;
+if (外部是否已改动同一文件) then (已改动)
+  :按路径合并，不整文件覆盖;
+else (未改动)
+  :直接写入该路径;
+endif
+:原子写回文件;
+if (写回是否成功) then (成功)
+  :触发文件监听（去抖后只落盘一次）;
+else (失败)
+  :保留旧值，提示写回失败;
+  stop
+endif
+:重新解析并合并（默认 < 用户 < 项目 < .editorconfig）;
+if (解析是否成功) then (成功)
+  :更新按类型缓存;
+else (失败)
+  :保留上一份可用设置，提示错误行号;
+endif
+:广播 SettingsChanged;
+:订阅方 get::<T>() 重新读取;
+stop
+
+@enduml

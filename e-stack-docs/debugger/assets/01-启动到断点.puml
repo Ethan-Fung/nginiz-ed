@@ -1,0 +1,40 @@
+@startuml
+title 图 1：从选择调试配置到命中第一个断点
+
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #444444
+  LifeLineBorderColor #999999
+  ParticipantBorderColor #888888
+  ParticipantBackgroundColor #F5F8FC
+}
+
+participant "debugger_ui\n（配置与会话界面）" as UI
+participant "dap::DebugAdapterClient\n（协议客户端）" as Client
+participant "调试适配器进程\n（codelldb / debugpy / delve…）" as Adapter
+participant "被调试程序\n（target）" as Target
+participant "editor::Editor\n（断点标记与当前行）" as Ed
+
+UI -> Client : launch（DebugTaskDefinition）
+Client -> Adapter : 启动进程并 initialize
+Adapter --> Client : 能力协商结果
+Client -> Adapter : launch / attach
+Adapter -> Target : 启动被调试程序
+Target --> Adapter : 进程就绪
+Client -> Adapter : setBreakpoints（按文件）
+Adapter --> Client : 已验证 / 未验证断点
+Client --> Ed : 断点状态更新
+Adapter --> Client : stopped（原因：断点 / 单步 / 异常）
+Client --> UI : 线程与栈帧就绪
+Client --> Ed : 高亮当前执行行
+
+alt 适配器启动失败或进程退出
+  Adapter --> Client : 错误 / 退出事件
+  Client --> UI : 结束会话并清理线程与断点验证状态
+end
+
+note over Client, Adapter
+  断点验证是异步的：启动瞬间不能把「未验证」画成「已生效」。
+end note
+
+@enduml

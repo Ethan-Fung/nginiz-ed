@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+// Checks the diagram side of the e-stack docs tree:
+//   1. every .puml has a rendered .svg next to it, and vice versa;
+//   2. every .svg is referenced from a Markdown file in the same directory;
+//   3. every subsystem / feature document references at least one diagram.
+//
+// Usage:
+//   node script/check-docs-diagrams.js            # verify only (no Java needed)
+//   PLANTUML_JAR=<path> node script/check-docs-diagrams.js --render
+//                                                 # check syntax and render all .puml first
+// Exit codes: 0 = clean, 1 = violations, 2 = cannot determine.
+
+const { execFileSync, spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const repoRoot = path.resolve(__dirname, "..");
+const docsRoot = path.join(repoRoot, "e-stack-docs");
+const render = process.argv.includes("--render");
+
+if (!fs.existsSync(docsRoot)) {
+  console.error(`找不到文档树：${docsRoot}`);
+  process.exit(2);
+}
+
+function walk(directory, out = []) {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) walk(full, out);
+    else out.push(full);
+  }
+  return out;
+}
+
+const files = walk(docsRoot);
+const pumlFiles = files.filter((file) => file.endsWith(".puml"));
+const svgFiles = files.filter((file) => file.endsWith(".svg"));
+const markdownFiles = files.filter((file) => file.endsWith(".md"));
+
+const problems = [];
+
+if (render) {
+  const jar = process.env.PLANTUML_JAR;
+  if (!jar || !fs.existsSync(jar)) {
+    console.error("--render 需要 PLANTUML_JAR 指向已下载的 plantuml.jar");
+    process.exit(2);
+  }
+  const java = process.env.JAVA_BIN || "java";
+  for (const puml of pumlFiles) {
+    const check = spawnSync(java, ["-jar", jar, "--check-syntax", "--stop-on-error", puml], {
+      encoding: "utf8",
+    });
+    if (check.status !== 0) {
+      problems.push(`语法校验失败（exit ${check.status}）：${path.relative(repoRoot, puml)}\n${check.stderr || check.stdout}`);
+      continue;
+    }
+    execFileSync(java, ["-jar", jar, "-tsvg", "--no-error-image", puml, "-o", path.dirname(puml)], {
+      stdio: "pipe",
+    });
+  }
+}
+
+const svgSet = new Set(svgFiles.map((file) => path.resolve(file)));
+for (const puml of pumlFiles) {
+  const svg = puml.replace(/\.puml$/, ".svg");
+  if (!svgSet.has(path.resolve(svg))) {
+    problems.push(`缺少成品图：${path.relative(repoRoot, puml)} 没有同名 .svg（先 --render）`);
+  }
+}
+for (const svg of svgFiles) {
+  const puml = svg.replace(/\.svg$/, ".puml");
+  if (!pumlFiles.includes(puml)) {
+    problems.push(`孤立成品图：${path.relative(repoRoot, svg)} 没有同名 .puml`);
+  }
+}
+
+const referenced = new Set();
+for (const markdown of markdownFiles) {
+  const content = fs.readFileSync(markdown, "utf8");
+  const directory = path.dirname(markdown);
+  for (const match of content.matchAll(/!\[[^\]]*\]\(([^)]+\.svg)\)/g)) {
+    const target = path.resolve(directory, match[1]);
+    referenced.add(target);
+    if (!svgSet.has(target)) {
+      problems.push(`引用不存在的图：${path.relative(repoRoot, markdown)} -> ${match[1]}`);
+    }
+  }
+}
+for (const svg of svgFiles) {
+  if (!referenced.has(path.resolve(svg))) {
+    problems.push(`图未被正文引用：${path.relative(repoRoot, svg)}`);
+  }
+}
+
+const documentPattern = /-(分系统设计说明书|功能设计说明书)\.md$/;
+const documents = markdownFiles.filter((file) => documentPattern.test(file));
+const withoutDiagram = documents.filter((document) => {
+  const content = fs.readFileSync(document, "utf8");
+  return !/!\[[^\]]*\]\([^)]+\.svg\)/.test(content);
+});
+
+console.log(`文档树：${docsRoot}`);
+console.log(`图源：${pumlFiles.length} 份 .puml，成品：${svgFiles.length} 份 .svg，文档：${documents.length} 份`);
+
+if (withoutDiagram.length > 0) {
+  console.error(`\n以下文档没有任何图（${withoutDiagram.length} 份）：`);
+  for (const document of withoutDiagram) console.error(`  - ${path.relative(repoRoot, document)}`);
+}
+if (problems.length > 0) {
+  console.error(`\n问题（${problems.length} 条）：`);
+  for (const problem of problems) console.error(`  - ${problem}`);
+}
+
+if (problems.length > 0 || withoutDiagram.length > 0) {
+  console.error("\n结论：配图不完整");
+  process.exit(1);
+}
+
+console.log("\n结论：每张图都有源与成品、都被正文引用，每份文档至少一张图");

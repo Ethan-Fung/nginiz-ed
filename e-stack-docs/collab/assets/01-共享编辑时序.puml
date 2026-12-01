@@ -1,0 +1,39 @@
+@startuml
+title 图 1：一次共享编辑从本地到远端
+
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #444444
+  LifeLineBorderColor #999999
+  ParticipantBorderColor #888888
+  ParticipantBackgroundColor #F5F8FC
+}
+
+participant "editor::Editor\n（本端）" as Ed
+participant "session::Session\n（共享集合）" as S
+participant "client::Client\n（连接与鉴权）" as C
+participant "rpc::Peer\n（请求路由）" as R
+participant "collab 服务端\n（串行化）" as Srv
+participant "远端 Editor" as Remote
+
+Ed -> S : 本地编辑事务
+S -> S : 乐观应用（本地先落）
+S -> C : 附加副本标识与序号
+C -> R : 发送操作
+R -> Srv : 串行化并分配服务端序号
+Srv --> R : 确认
+Srv -> Remote : 广播操作
+Remote -> Remote : 按序应用（锚点重定位）
+
+alt 服务端拒绝（序号回退或权限不足）
+  Srv --> R : 拒绝原因
+  R --> S : 回滚本地应用并请求重新同步
+  note right of S : 用户后续输入不回滚，只回滚被拒的操作
+end
+
+note over S, Srv
+  权威在服务端；客户端只是乐观更新。
+  断线重连后按快照对齐，丢弃断线期间的远端操作。
+end note
+
+@enduml

@@ -1,0 +1,38 @@
+@startuml
+title 图 1：Project 持有的子存储与工作树结构
+
+skinparam shadowing false
+skinparam class {
+  BackgroundColor #F7F9FC
+  BorderColor #888888
+  ArrowColor #555555
+}
+top to bottom direction
+
+class "project::Project\n（聚合器）" as Project
+class "WorktreeStore\n（可见/全部工作树）" as WorktreeStore
+class "BufferStore\n（缓冲与文件实体）" as BufferStore
+class "LspStore\n（语言服务器与诊断）" as LspStore
+class "GitStore\n（仓库状态与差异）" as GitStore
+class "SearchHistory\n（搜索历史）" as History
+class "worktree::Worktree\n（单仓库/单目录）" as Worktree
+class "worktree::Entry\n（文件树节点）" as Entry
+class "worktree::WorktreeSnapshot\n（只读条目树）" as Snapshot
+
+Project *-- WorktreeStore
+Project *-- BufferStore
+Project *-- LspStore
+Project *-- GitStore
+Project *-- History
+WorktreeStore *-- Worktree
+Worktree *-- Entry
+Worktree ..> Snapshot : 对外只给快照
+LspStore ..> Worktree : 按工作树启动服务器
+GitStore ..> Worktree : 读取仓库状态
+
+note bottom of WorktreeStore
+  可见工作树与全部工作树是两个集合；
+  UI 只渲染可见集合，远程工作树不直接出现在文件树。
+end note
+
+@enduml

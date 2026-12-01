@@ -1,0 +1,37 @@
+@startuml
+title 图 1：一次全文搜索从参数到结果
+
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #444444
+  LifeLineBorderColor #999999
+  ParticipantBorderColor #888888
+  ParticipantBackgroundColor #F5F8FC
+}
+
+participant "搜索栏\n（参数与状态）" as Bar
+participant "search::ProjectSearch\n（结果集）" as Search
+participant "worktree\n（可见工作树枚举）" as WT
+participant "fs::Fs\n（读取文件）" as Fs
+participant "多缓冲结果视图\n（结果渲染）" as View
+
+Bar -> Search : search（查询、正则、大小写、包含/排除）
+Search -> Search : 校验正则（非法则保留旧结果）
+Search -> WT : 枚举可见文件（应用排除规则）
+WT --> Search : 文件列表
+Search -> Fs : 并发读取并匹配
+Fs --> Search : 匹配块
+Search -> View : 结果写入多缓冲
+Search --> Bar : 文件数 / 匹配数 / 是否截断
+
+alt 搜索过程中修改查询
+  Bar -> Search : 新查询
+  Search -> Search : 取消旧搜索，从头开始（不合并结果）
+end
+
+note over Search, Fs
+  结果以「文件 → 匹配块」为单位增量替换；
+  单文件变化只重算该文件，不重跑全项目。
+end note
+
+@enduml

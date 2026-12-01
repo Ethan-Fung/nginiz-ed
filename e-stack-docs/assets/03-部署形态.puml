@@ -1,0 +1,45 @@
+@startuml
+title 图 3：四种形态与外部依赖
+
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam node {
+  BackgroundColor #F7F9FC
+  BorderColor #888888
+}
+skinparam arrow {
+  Color #555555
+  FontColor #555555
+}
+
+node "桌面应用\ncrates/zed（GPUI 自绘）" as Desktop
+node "远端守护进程\ncrates/remote_server" as Remote
+node "协作后端\ncrates/collab（HTTP + WebSocket）" as Collab
+node "Web 端\ncrates/gpui_web（WASM）" as Web
+
+database "Postgres\n（房间、频道、用户）" as PG
+cloud "zed.dev 云 API" as Cloud
+cloud "LLM 供应商" as LLM
+
+component "扩展宿主\nWASI 子进程" as Ext
+component "语言服务器\nLSP 子进程" as LSP
+component "调试适配器\nDAP 子进程" as DAP
+
+Desktop --> Ext : WASM 调用
+Desktop --> LSP : JSON-RPC over stdio
+Desktop --> DAP : DAP
+Desktop --> LLM : HTTPS（各家协议）
+Desktop --> Cloud : HTTPS
+Desktop --> Collab : RPC
+Desktop --> Remote : RPC over TCP
+Collab --> PG : SQL
+Collab --> Cloud : 内部调用
+Web --> Cloud : HTTPS
+Remote --> LSP : stdio
+
+note right of Remote
+  远端项目的能力（文件、语言服务、终端）
+  都通过 RPC 代理回桌面端。
+end note
+
+@enduml

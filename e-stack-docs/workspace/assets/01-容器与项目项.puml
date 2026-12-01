@@ -1,0 +1,33 @@
+@startuml
+title 图 1：工作区的容器结构与项目项协议
+
+skinparam shadowing false
+skinparam class {
+  BackgroundColor #F7F9FC
+  BorderColor #888888
+  ArrowColor #555555
+}
+top to bottom direction
+
+class "workspace::Workspace\n（窗口级状态）" as Workspace
+class "workspace::Pane\n（标签组）" as Pane
+class "workspace::Dock\n（左/右/下停靠区）" as Dock
+class "workspace::Item\n（可托管视图的契约）" as Item
+class "workspace::ItemHandle\n（类型擦除的实体句柄）" as ItemHandle
+class "项目项注册表\n（按类型构造视图）" as Registry
+class "具体项目项\neditor::Editor、project_panel、terminal_view…" as Concrete
+
+Workspace *-- Pane
+Workspace *-- Dock
+Pane *-- ItemHandle
+ItemHandle --> Item : 激活态包装
+Registry ..> Concrete : 构造
+Concrete ..|> Item : 实现
+Pane ..> Registry : 打开路径时查询
+
+note bottom of Pane
+  同一 dedup_key 在窗口内至多一个标签；
+  预览标签复用同一槽位，不会被固定标签挤掉。
+end note
+
+@enduml

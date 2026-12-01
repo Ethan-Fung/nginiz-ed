@@ -1,0 +1,43 @@
+@startuml
+title 图 1：视觉数据从主题令牌流到控件再流到面板
+
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam arrow {
+  Color #555555
+  FontColor #555555
+  FontSize 12
+}
+top to bottom direction
+
+package "视觉数据来源" {
+  component "主题模型\ntheme::Theme / ThemeColors / ThemeStyles" as Theme #EAF2FB
+  component "语法配色\nsyntax_theme" as Syntax #FFF4E0
+  component "图标映射\nicons / file_icons" as Icons #FFF4E0
+  component "主题注册表\nThemeRegistry、回退主题" as Registry #EAF2FB
+}
+
+package "控件" {
+  component "基础控件\nui::components / styles / traits" as Base #E8F3E8
+  component "组合组件\ncomponent / ui_input / ui_prompt" as Composed #E8F3E8
+}
+
+package "界面消耗方" {
+  component "面板与标题栏\nproject_panel、terminal_view、agent_ui、title_bar" as Panels #F3EAFA
+  component "设置与调试页\nsettings_ui、component_preview、inspector_ui" as DebugPages #F2F2F2
+}
+
+Registry --> Theme : 切换后广播
+Theme --> Base : 语义颜色与字体令牌
+Syntax --> Base : 高亮着色
+Icons --> Composed : 图标名到资源
+Base --> Composed : 组合
+Composed --> Panels
+Composed --> DebugPages
+
+note bottom of Base
+  组件只读语义令牌，不写死颜色；
+  写死 rgba 的控件在切换主题后视觉错乱。
+end note
+
+@enduml

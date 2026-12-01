@@ -1,0 +1,38 @@
+@startuml
+title 图 1：编辑器持有的核心对象与它们的组合关系
+
+skinparam shadowing false
+skinparam class {
+  BackgroundColor #F7F9FC
+  BorderColor #888888
+  ArrowColor #555555
+}
+top to bottom direction
+
+class "editor::Editor\n（视图与交互）" as Editor
+class "multi_buffer::MultiBuffer\n（多文件编辑视图）" as MultiBuffer
+class "multi_buffer::Excerpt\n（一段被引用的区间）" as Excerpt
+class "text::Buffer\n（单文件缓冲）" as Buffer
+class "text::BufferSnapshot\n（只读快照）" as Snapshot
+class "rope::Rope\n（分块文本存储）" as Rope
+class "sum_tree::SumTree\n（摘要聚合）" as SumTree
+class "editor::DisplayMap\n（折叠、换行、内联提示）" as DisplayMap
+class "editor::SelectionSet\n（多光标集合）" as Selection
+
+Editor *-- MultiBuffer
+Editor *-- DisplayMap
+Editor *-- Selection
+MultiBuffer *-- Excerpt
+Excerpt --> Buffer : 引用缓冲区间
+Buffer *-- Rope
+Buffer *-- SumTree
+Buffer ..> Snapshot : 对外只给快照
+DisplayMap --> MultiBuffer : 读取摘录与摘要
+Selection ..> Snapshot : 锚点定位
+
+note bottom of Buffer
+  文本只经事务修改；快照不可变，
+  跨异步边界只能传快照与锚点。
+end note
+
+@enduml

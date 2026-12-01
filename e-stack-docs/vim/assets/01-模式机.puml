@@ -1,0 +1,35 @@
+@startuml
+title 图 1：Vim 模式机与待定操作符
+
+skinparam shadowing false
+skinparam state {
+  BackgroundColor #F7F9FC
+  BorderColor #888888
+  ArrowColor #555555
+}
+
+[*] --> Normal : 启用 Vim 模式
+Normal --> Insert : i / a / o / c
+Insert --> Normal : Esc
+Normal --> Visual : v / V / Ctrl-V
+Visual --> Normal : Esc
+Normal --> Replace : R
+Replace --> Normal : Esc
+Normal --> PendingOperator : d / c / y / > / <
+PendingOperator --> Normal : 动作补齐 → 执行一次编辑
+PendingOperator --> Normal : 未识别按键 → 清空待定状态
+Normal --> CommandMode : :
+CommandMode --> Normal : 回车执行 / Esc 取消
+Visual --> CommandMode : :（对选区执行）
+
+note right of PendingOperator
+  焦点切换或窗口失焦时必须清空待定操作符，
+  否则下一次按键会被当成范围。
+end note
+
+note bottom of Normal
+  撤销统一走编辑器的撤销栈；
+  Vim 层不单独维护撤销历史。
+end note
+
+@enduml

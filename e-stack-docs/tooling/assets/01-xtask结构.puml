@@ -1,0 +1,43 @@
+@startuml
+title 图 1：xtask 子任务与 CI 工作流生成的关系
+
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam arrow {
+  Color #555555
+  FontColor #555555
+}
+top to bottom direction
+
+package "tooling/xtask" {
+  component "CliCommand\n（命令行子命令入口）" as Cli #EAF2FB
+  component "tasks::*\n（打包、许可证、版本、工作流检查）" as Tasks #E8F3E8
+  component "workflows::Workflow\n（CI 步骤模型）" as Workflow #FFF4E0
+  component "bump / release 子任务\n（改版本、打标签）" as Bump #E8F3E8
+}
+
+package "旁路工具" {
+  component "tooling/compliance\n（逐提交合规检查）" as Compliance #FFF4E0
+  component "tooling/perf\n（测试性能剖析）" as Perf #FFF4E0
+  component "crates/bench_metrics\n（基准测量报告）" as Bench #F2F2F2
+}
+
+package "输出" {
+  component ".github/workflows/*.yml" as Yml #F3EAFA
+  component "构建产物与发布资源" as Artifacts #F3EAFA
+}
+
+Cli --> Tasks : 分发
+Tasks --> Workflow : 组装步骤
+Workflow --> Yml : 渲染为 YAML
+Tasks --> Bump : 版本与标签
+Cli --> Compliance : 单独入口
+Cli --> Perf : 单独入口
+Bench --> Perf : 提供二级测量
+
+note bottom of Workflow
+  新增一个 CI 任务要同时改三处：CliCommand 枚举、
+  tasks 模块注册、workflows/*.rs 的步骤实现。
+end note
+
+@enduml

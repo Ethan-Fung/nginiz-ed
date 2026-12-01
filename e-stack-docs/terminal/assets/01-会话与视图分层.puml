@@ -1,0 +1,44 @@
+@startuml
+title 图 1：终端会话与视图的分层
+
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam arrow {
+  Color #555555
+  FontColor #555555
+}
+top to bottom direction
+
+package "crates/terminal（会话与网格）" {
+  component "TerminalBuilder\n（起 shell 与 PTY）" as Builder #EAF2FB
+  component "Terminal\n（会话状态与操作）" as Terminal #FFF4E0
+  component "Alacritty 终端模拟\n（ANSI 解析成单元格）" as Grid #E8F3E8
+}
+
+package "crates/terminal_view（呈现与接入）" {
+  component "TerminalView\n（Item / Panel 契约）" as View #E8F3E8
+  component "TerminalElement\n（测量、绘制、输入注册）" as Element #E8F3E8
+  component "TerminalPanel\n（停靠面板与任务派发）" as Panel #F3EAFA
+}
+
+package "外部" {
+  component "shell 子进程\n（PTY 另一端）" as Shell #F2F2F2
+  component "project::Project\n（决定 shell、环境、工作目录）" as Project #F2F2F2
+  component "workspace::Workspace\n（Pane 与停靠框架）" as Workspace #F2F2F2
+}
+
+Project --> Builder : 给出 shell 与环境
+Builder --> Shell : 创建 PTY 并启动
+Terminal --> Grid : 写入字节流
+Grid --> Terminal : 单元格、光标、模式位
+View --> Terminal : 读取快照与注入按键
+Element --> View : 绘制网格
+Panel --> View : 托管为面板
+Workspace --> View : 打开终端项
+
+note bottom of Terminal
+  关闭终端时先 terminate 再 kill，等待事件循环收尾；
+  直接丢弃实体不会回收 PTY。
+end note
+
+@enduml

@@ -1,0 +1,38 @@
+@startuml
+title 图 1：单缓冲与多缓冲的坐标体系
+
+skinparam shadowing false
+skinparam class {
+  BackgroundColor #F7F9FC
+  BorderColor #888888
+  ArrowColor #555555
+}
+top to bottom direction
+
+class "text::Buffer\n（单文件）" as Buffer
+class "text::Anchor\n（随编辑自动重定位）" as Anchor
+class "text::BufferSnapshot\n（不可变快照）" as Snapshot
+class "multi_buffer::MultiBuffer\n（编辑视图）" as MB
+class "multi_buffer::Excerpt\n（缓冲中的一段）" as Excerpt
+class "multi_buffer::MultiBufferSnapshot" as MBSnapshot
+class "MultiBufferOffset / MultiBufferRow\n（视图坐标）" as MBCoord
+
+Buffer *-- Snapshot
+Snapshot *-- Anchor : 锚点由快照解析
+MB *-- Excerpt
+Excerpt --> Buffer : 引用区间
+MB *-- MBSnapshot
+MBSnapshot --> MBCoord : 视图坐标
+MBSnapshot ..> Anchor : 显式转换
+
+note bottom of MBSnapshot
+  跨层必须显式转换：MultiBuffer 锚点 ↔ 缓冲锚点。
+  两套坐标直接相减会静默错位，且不会报错。
+end note
+
+note right of Buffer
+  修改只经事务；快照过期后必须重新获取，
+  基于旧快照的编辑要么重放要么放弃。
+end note
+
+@enduml

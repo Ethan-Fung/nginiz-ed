@@ -1,0 +1,42 @@
+@startuml
+title 图 1：GPUI 的模块划分与平台边界
+
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam arrow {
+  Color #555555
+  FontColor #555555
+  FontSize 12
+}
+top to bottom direction
+
+package "crates/gpui（框架本体）" {
+  component "app 模块\nApp、Context、Entity、Task" as AppMod #EAF2FB
+  component "elements 模块\nElement、IntoElement、Render" as ElemMod #E8F3E8
+  component "window 模块\nWindow、焦点、命中测试" as WinMod #E8F3E8
+  component "keymap 模块\n键位解析、动作派发" as KeyMod #F3EAFA
+  component "text_system 模块\n字体、行布局、输入法" as TextMod #F2F2F2
+  component "scene 模块\n图元、纹理图集、提交" as SceneMod #F2F2F2
+}
+
+package "平台抽象与后端" {
+  component "gpui_platform\n编译期选择后端" as Platform #FFF4E0
+  component "gpui_macos / gpui_windows\ngpui_linux / gpui_web / gpui_ios" as Backends #FFF4E0
+  component "gpui_wgpu\nGPU 设备与管线" as Wgpu #F2F2F2
+}
+
+KeyMod --> WinMod : 命中焦点后派发动作
+WinMod --> ElemMod : 每帧重建元素树
+ElemMod --> AppMod : 只读实体状态
+WinMod --> TextMod : 文本测量与输入法
+ElemMod --> SceneMod : 产出图元
+SceneMod --> Platform : 提交绘制
+Platform --> Backends
+SceneMod --> Wgpu
+
+note bottom of ElemMod
+  元素是每帧重建的投影；状态只存在 Entity 里。
+  渲染期间再次 update 同一实体会 panic。
+end note
+
+@enduml

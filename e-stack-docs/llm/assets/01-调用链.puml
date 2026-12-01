@@ -1,0 +1,42 @@
+@startuml
+title 图 1：从注册表到某家供应商的调用链
+
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam arrow {
+  Color #555555
+  FontColor #555555
+}
+top to bottom direction
+
+package "统一抽象（language_model / language_model_core）" {
+  component "LanguageModelRegistry\n（可用模型与选中模型）" as Registry #EAF2FB
+  component "LanguageModel\n（标识、能力、事件流）" as Model #FFF4E0
+  component "LanguageModelProvider\n（默认模型、模型列表、鉴权）" as Provider #FFF4E0
+  component "完成事件与错误\nLanguageModelCompletionEvent / ProviderErrorCategory" as Types #F2F2F2
+}
+
+package "提供方实现（每个 crate 一家）" {
+  component "anthropic / open_ai / bedrock\ngoogle_ai / mistral / ollama / lmstudio\ncopilot / x_ai / open_router …" as Impls #E8F3E8
+  component "language_models\n（内置 provider 装配与设置投影）" as Wiring #E8F3E8
+}
+
+package "基础设施" {
+  component "http_client\n（传输、代理、超时）" as Http #F2F2F2
+  component "credentials_provider\n（密钥与令牌）" as Cred #F2F2F2
+}
+
+Wiring --> Registry : 启动时注册
+Registry --> Model : 当前选中模型
+Model --> Provider : 请求由 provider 构造
+Provider --> Types : 产出事件与错误
+Provider --> Impls : 具体协议实现
+Impls --> Http : 发请求
+Impls --> Cred : 取密钥/刷新令牌
+
+note bottom of Model
+  能力差异必须显式降级：模型不支持工具时，
+  调用方按能力裁剪请求，而不是收到供应商报错。
+end note
+
+@enduml

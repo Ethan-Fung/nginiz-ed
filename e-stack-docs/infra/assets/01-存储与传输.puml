@@ -1,0 +1,46 @@
+@startuml
+title 图 1：存储栈与 HTTP 装饰链
+
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam arrow {
+  Color #555555
+  FontColor #555555
+}
+top to bottom direction
+
+package "存储栈" {
+  component "sqlez::Connection\n（open_file / open_memory）" as Conn #FFF4E0
+  component "ThreadSafeConnection\n（跨线程串行化）" as TsConn #E8F3E8
+  component "db::AppDatabase\n（全局库与作用域）" as AppDb #FFF4E0
+  component "migrator::Migrator\n（迁移注册与顺序）" as Migrator #E8F3E8
+  component "db::kvp::KeyValueStore\n（键值存储）" as Kvp #F3EAFA
+}
+
+package "HTTP 装饰链" {
+  component "HttpClientWithProxy\n（代理）" as Proxy #FFF4E0
+  component "HttpClientWithUrl\n（基址）" as BaseUrl #FFF4E0
+  component "reqwest_client\n（默认传输）" as Reqwest #E8F3E8
+  component "BlockedHttpClient / FakeHttpClient\n（测试替身）" as Fakes #F2F2F2
+}
+
+package "消费方" {
+  component "各功能分系统\n（项目、协作、模型、扩展）" as Consumers #F3EAFA
+}
+
+Consumers --> AppDb : open_db（scope、migrator）
+AppDb --> Conn
+Conn --> TsConn : 跨线程访问
+AppDb --> Migrator : 建连时执行
+AppDb --> Kvp
+Consumers --> Proxy : send
+Proxy --> BaseUrl
+BaseUrl --> Reqwest
+Consumers --> Fakes : 测试中显式装配
+
+note bottom of TsConn
+  直接共享 Connection 会触发 database is locked；
+  跨线程一律走 ThreadSafeConnection。
+end note
+
+@enduml

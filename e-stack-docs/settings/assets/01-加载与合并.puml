@@ -1,0 +1,37 @@
+@startuml
+title 图 1：一次设置加载的合并顺序与失败回退
+
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #444444
+  LifeLineBorderColor #999999
+  ParticipantBorderColor #888888
+  ParticipantBackgroundColor #F5F8FC
+}
+
+participant "SettingsStore\n（加载与缓存）" as Store
+participant "settings_json\n（保留注释的文档）" as Json
+participant "settings_content\n（默认值结构体）" as Defaults
+participant "settings_ui / 消费方\n（重新读取）" as UI
+
+Store -> Json : 读取用户设置文件
+Json --> Store : 文档（含注释与键顺序）
+Store -> Json : 读取项目 .zed/settings.json
+Json --> Store : 项目覆盖值
+Store -> Defaults : 取各设置类型的默认值
+Defaults --> Store : 默认结构体
+Store -> Store : 合并：默认 < 用户 < 项目 < .editorconfig
+Store --> UI : SettingsChanged 事件
+UI -> Store : get::<T>() 重新取快照
+
+alt 某条设置解析失败
+  Store -> Store : 保留旧值，记录错误位置
+  Store --> UI : 提示错误行号（其余设置照常生效）
+end
+
+note over Store
+  写回走同一份文档模型：外部已改动时合并而非覆盖，
+  这样用户注释与键顺序不会丢。
+end note
+
+@enduml

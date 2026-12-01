@@ -1,0 +1,30 @@
+@startuml
+title 图 1：语言服务器的五个状态与迁移条件
+
+skinparam shadowing false
+skinparam state {
+  BackgroundColor #F7F9FC
+  BorderColor #888888
+  ArrowColor #555555
+}
+
+[*] --> 未启动 : 文件打开但无可用服务器
+未启动 --> 启动中 : 适配器解析成功（二进制、参数）
+启动中 --> 已初始化 : initialize 握手成功
+启动中 --> 不可用 : 二进制缺失 / 握手超时 / 协议不兼容
+已初始化 --> 重启中 : 配置或二进制变化
+重启中 --> 已初始化 : 新实例握手完成并重发 didOpen
+已初始化 --> 不可用 : 进程崩溃或退出
+不可用 --> 启动中 : 用户手动重启
+
+note right of 不可用
+  此状态下请求直接返回错误，不排队；
+  诊断清空并提示「语言服务器已停止」。
+end note
+
+note bottom of 已初始化
+  请求前按 ServerCapabilities 判断；
+  未声明的能力走本地退化路径，不发请求。
+end note
+
+@enduml

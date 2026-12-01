@@ -1,0 +1,47 @@
+@startuml
+title 图 2：一次编辑从按键到落盘
+
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #444444
+  LifeLineBorderColor #999999
+  ParticipantBorderColor #888888
+  ParticipantBackgroundColor #F5F8FC
+  GroupBorderColor #AAAAAA
+}
+
+actor "用户" as U
+participant "gpui::Window\n（按键与命中测试）" as W
+participant "vim::Vim\n（模态处理，启用时）" as V
+participant "editor::Editor\n（选区与命令）" as E
+participant "text::Buffer\n（事务与撤销）" as B
+participant "multi_buffer::MultiBuffer\n（摘录与坐标）" as MB
+participant "language::LanguageServer\n（didChange）" as LS
+participant "project::Project\n（保存）" as P
+participant "fs::Fs\n（写盘）" as F
+
+U -> W : 按下键盘
+W -> V : 按键事件（Vim 模式下先经过模态层）
+V -> E : 解析后的动作
+W -> E : 非 Vim 模式直接派发动作
+E -> B : 提交编辑事务 edit
+B -> MB : 通知摘录重算摘要
+MB --> E : 变更事件（重绘脏区）
+B -> LS : textDocument/didChange
+LS --> E : 诊断（异步，可能稍后到达）
+E -> P : 保存请求
+P -> F : 写入文件
+F --> P : 成功 / 失败
+P --> E : 清脏标记或错误提示
+
+note over B, MB
+  编辑器从不直接改 rope：所有修改都经 Buffer 事务，
+  MultiBuffer 只维护摘录映射与摘要。
+end note
+
+note over LS
+  语言服务器失败不阻止编辑与保存，
+  只影响补全与诊断。
+end note
+
+@enduml

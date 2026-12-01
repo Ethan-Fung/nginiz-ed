@@ -1,0 +1,43 @@
+@startuml
+title 图 1：打开与关闭标签时的决策路径
+
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #444444
+  LifeLineBorderColor #999999
+  ParticipantBorderColor #888888
+  ParticipantBackgroundColor #F5F8FC
+}
+
+participant "调用方\n（命令、项目面板、跳转）" as Caller
+participant "workspace::Workspace" as WS
+participant "项目项注册表" as Registry
+participant "workspace::Pane" as Pane
+participant "项目项 Item" as Item
+
+Caller -> WS : open_path / open_item
+WS -> Registry : 按路径与语言选构造器
+Registry --> WS : 构造器
+WS -> WS : 计算 dedup_key
+alt 已有同键标签
+  WS -> Pane : activate_item（激活，不新建）
+else 无同键标签
+  WS -> Item : 构造（可能需要 project 读取）
+  WS -> Pane : 加入活动标签组（预览槽替换或新建）
+end
+
+Caller -> WS : close_item
+WS -> Item : can_close（未保存时弹确认）
+alt 任一项拒绝
+  Item --> WS : 拒绝
+  WS --> Caller : 中止整个关闭，焦点跳到第一个未保存项
+else 全部允许
+  WS -> Pane : 移除并激活相邻项（右优先，其次左）
+end
+
+note over WS, Pane
+  关闭是异步且可取消的；同一项重复关闭返回「正在关闭」，
+  不重复弹确认。
+end note
+
+@enduml

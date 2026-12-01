@@ -1,0 +1,34 @@
+@startuml
+title 图 1：系统分层与依赖方向
+
+skinparam shadowing false
+skinparam rectangle {
+  RoundCorner 8
+  BorderColor #888888
+}
+skinparam arrow {
+  Color #555555
+  FontColor #555555
+  FontSize 12
+}
+top to bottom direction
+
+rectangle "产品装配层\ncrates/zed、onboarding" as L1 #EAF2FB
+rectangle "界面骨架层\nworkspace、sidebar、picker、command_palette、\ncollab_ui、agent_ui、git_ui、project_panel、terminal_view" as L2 #E8F3E8
+rectangle "功能分系统层\neditor、project、language、agent、llm、collab、\ndebugger、terminal、vim、extensions、settings、search" as L3 #FFF4E0
+rectangle "框架与平台层\nui、theme、gpui、gpui_macos、gpui_windows、\ngpui_linux、gpui_web" as L4 #F3EAFA
+rectangle "基础设施层\nutil、collections、db、sqlez、http_client、task、clock" as L5 #F2F2F2
+
+L1 --> L2 : 装配与注册
+L2 --> L3 : 调用
+L3 --> L4 : 渲染与事件
+L4 --> L5 : 工具与存储
+L3 --> L5 : 读写与传输
+
+L5 -[#B00020,dashed]-> L3 : 禁止反向依赖
+note bottom of L5
+  依赖只允许自上而下；下层 crate 若引用上层类型，
+  视为分层破坏，代码审查会拒绝。
+end note
+
+@enduml

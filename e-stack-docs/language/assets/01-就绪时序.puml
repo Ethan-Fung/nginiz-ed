@@ -1,0 +1,40 @@
+@startuml
+title 图 1：打开文件到语言能力就绪
+
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #444444
+  LifeLineBorderColor #999999
+  ParticipantBorderColor #888888
+  ParticipantBackgroundColor #F5F8FC
+}
+
+participant "project::Project\n（工作树与文件实体）" as P
+participant "language::LanguageRegistry\n（注册表）" as Reg
+participant "language::Language\n（语法与适配器）" as Lang
+participant "project::LspStore\n（服务器与诊断）" as Lsp
+participant "lsp::LanguageServer\n（协议客户端）" as Srv
+participant "editor::Editor\n（渲染与请求）" as Ed
+
+P -> Reg : 按路径/扩展名解析语言
+Reg --> P : Language 对象（可能为空）
+P -> Lang : 取适配器与服务器配置
+Lang -> Lsp : 请求该工作树的服务器
+Lsp -> Srv : start（二进制、参数、根路径）
+Srv -> Srv : initialize → initialized
+Srv --> Lsp : ServerCapabilities
+Lsp -> Srv : textDocument/didOpen
+Srv --> Lsp : publishDiagnostics（异步）
+Lsp --> Ed : 诊断集合更新
+Ed -> Srv : completion / definition 等请求
+
+alt 二进制缺失或握手超时
+  Srv --> Lsp : 启动失败（原因）
+  Lsp --> Ed : 标记「语言服务器不可用」，文件仍可编辑
+end
+
+note over Lang, Srv
+  能力未声明的请求不发：调用方先读 ServerCapabilities 再决定走不走本地退化路径。
+end note
+
+@enduml

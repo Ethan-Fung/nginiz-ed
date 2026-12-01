@@ -1,0 +1,42 @@
+@startuml
+title 图 1：应用启动的装配顺序
+
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #444444
+  LifeLineBorderColor #999999
+  ParticipantBorderColor #888888
+  ParticipantBackgroundColor #F5F8FC
+}
+
+participant "main.rs\n（入口）" as Main
+participant "paths / zlog / ztracing\n（目录与日志）" as Logs
+participant "gpui::Application\n（平台与事件循环）" as App
+participant "db::AppDatabase\n（本地库）" as Db
+participant "全局单例注册\n（Settings、Theme、Languages、Client…）" as Globals
+participant "MultiWorkspace\n（窗口与工作区）" as Win
+
+Main -> Logs : 初始化目录约定与日志
+Logs --> Main : 配置、数据、日志目录
+Main -> App : 构建应用（平台后端、GPU）
+Main -> Db : 打开数据库并执行迁移
+alt 数据库不可用
+  Main --> Main : 降级为内存库并提示
+end
+Main -> Main : 单实例判定
+Main -> App : app.run（进入事件循环）
+App -> Globals : 按固定顺序注册全局单例
+Globals --> App : 注册表就绪
+App -> Win : 创建主窗口并恢复布局
+
+note over Globals
+  单例注册顺序是隐式契约：后注册的可以读到先注册的，
+  反过来会 panic 或读到默认值。
+end note
+
+note over Main, Db
+  启动失败不重试：目录不可用时用第二个 Application 弹框，
+  此时日志还没就绪。
+end note
+
+@enduml
