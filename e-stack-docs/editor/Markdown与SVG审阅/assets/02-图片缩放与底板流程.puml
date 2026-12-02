@@ -1,0 +1,46 @@
+@startuml
+title 图 2：图片缩放与 SVG 底板的处理流程
+
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F7F9FC
+  BorderColor #888888
+  ArrowColor #555555
+}
+
+start
+:打开 Markdown 预览;
+:解析 Markdown，得到图片源与 source_offset;
+:解析图片目标（相对 / 绝对 / file://）;
+if (目标可解析且文件存在?) then (是)
+  :构建图片元素与链接包装;
+  :image_wrapper 包装为 ZoomableImage;
+  :首次绘制捕获基准尺寸;
+  if (源是 SVG?) then (是)
+    :按 svg_preview.background 绘制底板;
+  else (否)
+    :不绘制底板;
+  endif
+  if (悬停图片且 Ctrl+滚轮?) then (是)
+    :按光标位置缩放，夹紧到 10%–2000%;
+    :更新状态并重绘预览;
+  else (否)
+    :滚轮交给预览滚动;
+  endif
+  if (图片已放大且左键拖动?) then (是)
+    :平移并夹紧到图片边缘;
+    :更新状态并重绘;
+  endif
+  if (双击?) then (是)
+    :复位到初始尺寸与位置;
+  endif
+  if (普通点击且未拖动?) then (是)
+    :有链接则打开链接;
+  else (否)
+    :不触发链接;
+  endif
+else (否)
+  :显示 alt / 加载失败占位;
+endif
+stop
+@enduml

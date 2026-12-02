@@ -1854,6 +1854,7 @@ pub struct MarkdownElement {
     on_checkbox_toggle: Option<CheckboxToggleCallback>,
     on_mermaid_zoom: Option<MermaidZoomCallback>,
     image_resolver: Option<Box<dyn Fn(&str, &App) -> Option<ImageSource>>>,
+    image_wrapper: Option<ImageWrapperCallback>,
     show_root_block_markers: bool,
     autoscroll: AutoscrollBehavior,
     /// Test-only hook to observe the laid-out text when this element is
@@ -1862,6 +1863,20 @@ pub struct MarkdownElement {
     #[cfg(test)]
     on_render: Option<Box<dyn Fn(RenderedText)>>,
 }
+
+/// Context supplied to [`MarkdownElement::image_wrapper`] for each rendered image.
+#[derive(Clone)]
+pub struct MarkdownImageContext {
+    /// The source offset where the image starts. Callers can use this as a stable
+    /// key for the lifetime of one parsed Markdown document.
+    pub source_offset: usize,
+    pub source: ImageSource,
+    pub destination_url: SharedString,
+    /// The enclosing link target, if the image is wrapped in a link.
+    pub link_url: Option<SharedString>,
+}
+
+type ImageWrapperCallback = Rc<dyn Fn(MarkdownImageContext, AnyElement) -> AnyElement>;
 
 impl MarkdownElement {
     pub fn new(markdown: Entity<Markdown>, style: MarkdownStyle) -> Self {
@@ -1881,6 +1896,7 @@ impl MarkdownElement {
             on_checkbox_toggle: None,
             on_mermaid_zoom: None,
             image_resolver: None,
+            image_wrapper: None,
             show_root_block_markers: false,
             autoscroll: AutoscrollBehavior::Propagate,
             #[cfg(test)]
@@ -1983,6 +1999,17 @@ impl MarkdownElement {
         self
     }
 
+    /// Wraps every rendered image element. The wrapper is called during layout
+    /// and must only build an element; it must not update entities or request a
+    /// redraw.
+    pub fn image_wrapper(
+        mut self,
+        wrapper: impl Fn(MarkdownImageContext, AnyElement) -> AnyElement + 'static,
+    ) -> Self {
+        self.image_wrapper = Some(Rc::new(wrapper));
+        self
+    }
+
     pub fn show_root_block_markers(mut self) -> Self {
         self.show_root_block_markers = true;
         self
@@ -2052,6 +2079,9 @@ impl MarkdownElement {
             .flatten()
             .map(|link| link.destination_url.clone());
         let fallback_opens_image_url = enclosing_link_url.is_none();
+        let source_for_wrapper = source.clone();
+        let link_url_for_wrapper = enclosing_link_url.clone();
+        let destination_url_for_wrapper = dest_url.clone();
 
         let image_element = {
             let image_start = range.start;
@@ -2115,6 +2145,20 @@ impl MarkdownElement {
                         )
                     }),
             )
+        };
+
+        let image_element = if let Some(image_wrapper) = self.image_wrapper.as_ref() {
+            image_wrapper(
+                MarkdownImageContext {
+                    source_offset: range.start,
+                    source: source_for_wrapper,
+                    destination_url: destination_url_for_wrapper,
+                    link_url: link_url_for_wrapper,
+                },
+                image_element.into_any_element(),
+            )
+        } else {
+            image_element.into_any_element()
         };
 
         builder.push_image_child(image_element);
@@ -7860,6 +7904,64 @@ mod tests {
                 style.container_style.text.font_size
             );
         });
+    }
+
+    #[gpui::test]
+    fn test_image_wrapper_receives_image_context(cx: &mut TestAppContext) {
+        ensure_theme_initialized(cx);
+
+        let contexts: Rc<RefCell<Vec<(usize, String, Option<String>)>>> =
+            Rc::new(RefCell::new(Vec::new()));
+
+        struct ImageWrapperTestView {
+            markdown: Entity<Markdown>,
+            contexts: Rc<RefCell<Vec<(usize, String, Option<String>)>>>,
+        }
+
+        impl Render for ImageWrapperTestView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                let contexts = self.contexts.clone();
+                div().size_full().child(
+                    MarkdownElement::new(self.markdown.clone(), MarkdownStyle::default())
+                        .image_resolver(|_, _| Some(loaded_image_source()))
+                        .image_wrapper(move |context, child| {
+                            contexts.borrow_mut().push((
+                                context.source_offset,
+                                context.destination_url.to_string(),
+                                context.link_url.map(|url| url.to_string()),
+                            ));
+                            child
+                        }),
+                )
+            }
+        }
+
+        let source = "[![alt text](img.png)](https://example.com)";
+        let (_, cx) = cx.add_window_view(|_, cx| ImageWrapperTestView {
+            markdown: cx.new(|cx| Markdown::new(source.into(), None, None, cx)),
+            contexts: contexts.clone(),
+        });
+        cx.simulate_resize(size(px(600.), px(600.)));
+        cx.run_until_parked();
+
+        let contexts = contexts.borrow();
+        assert!(!contexts.is_empty());
+        let (source_offset, destination_url, link_url) = &contexts[0];
+        assert!(*source_offset > 0);
+        assert_eq!(destination_url, "img.png");
+        assert_eq!(link_url.as_deref(), Some("https://example.com"));
+        assert!(
+            contexts.iter().all(|context| {
+                context.0 == *source_offset
+                    && context.1 == *destination_url
+                    && context.2 == *link_url
+            }),
+            "every layout pass should describe the same image"
+        );
     }
 
     #[gpui::test]

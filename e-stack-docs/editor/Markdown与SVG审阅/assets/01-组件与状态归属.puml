@@ -1,0 +1,46 @@
+@startuml
+title 图 1：预览缩放与 SVG 底板的状态归属
+
+skinparam shadowing false
+skinparam component {
+  BackgroundColor #F7F9FC
+  BorderColor #888888
+  ArrowColor #555555
+}
+top to bottom direction
+
+package "markdown_preview" {
+  [MarkdownPreviewView\n（持有图片状态表）] as Preview
+  [ZoomableImage\n（缩放 / 平移 / 双击复位）] as Zoom
+  [ImageZoomState\n（zoom / pan / base_size）] as State
+}
+
+package "markdown" {
+  [MarkdownElement\n（图片元素与链接包装）] as Element
+  [image_wrapper 回调] as Hook
+}
+
+package "svg_preview" {
+  [SvgPreviewView] as SvgView
+  [SvgPreviewSettings] as SvgSettings
+}
+
+[settings.json\nsvg_preview.background] as Setting
+
+Preview --> Element : 构建并渲染
+Element --> Hook
+Hook --> Zoom : 每张图片包装一次
+Zoom --> State : 事件读写
+Preview --> State : 内容刷新时清空
+Preview --> SvgSettings : 内嵌 SVG 读取底板色
+SvgView --> SvgSettings : 独立 SVG 读取底板色
+SvgSettings --> Setting : 热加载
+
+note right of State
+  会话内状态，不落库；
+  以 source_offset 为键。
+end note
+note bottom of Hook
+  未注册回调时保持原行为。
+end note
+@enduml
