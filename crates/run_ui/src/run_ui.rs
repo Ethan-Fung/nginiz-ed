@@ -204,7 +204,6 @@ impl RunPanel {
     }
 
     fn run_target(&mut self, label: String, window: &mut Window, cx: &mut Context<Self>) {
-        eprintln!("run_ui: dispatch spawn for {label}");
         window.dispatch_action(
             Box::new(Spawn::ByName {
                 task_name: label,
@@ -421,6 +420,14 @@ impl Panel for RunPanel {
 impl Render for RunPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let statuses = self.statuses(cx);
+        let selected_stop = self.selected.clone();
+        let selected_output = self.selected.clone();
+        let selected_restart = self.selected.clone().and_then(|id| {
+            self.targets
+                .iter()
+                .find(|target| target.task_id == id)
+                .map(|target| (target.task_id.clone(), target.label.clone()))
+        });
         let mut content = v_flex().size_full().gap_1().p_2().key_context("RunPanel");
 
         content = content.child(
@@ -429,6 +436,33 @@ impl Render for RunPanel {
                 .gap_2()
                 .child(Label::new("运行目标"))
                 .child(div().flex_1())
+                .child(
+                    Button::new(SharedString::from("run-stop-selected"), "停止").on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(task_id) = selected_stop.clone() {
+                                this.stop_target(&task_id, cx);
+                            }
+                        }),
+                    ),
+                )
+                .child(
+                    Button::new(SharedString::from("run-restart-selected"), "重启").on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            if let Some((task_id, label)) = selected_restart.clone() {
+                                this.restart_target(&task_id, label, window, cx);
+                            }
+                        }),
+                    ),
+                )
+                .child(
+                    Button::new(SharedString::from("run-output-selected"), "输出").on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            if let Some(task_id) = selected_output.clone() {
+                                this.show_output(&task_id, window, cx);
+                            }
+                        }),
+                    ),
+                )
                 .child(
                     Button::new(SharedString::from("run-edit-config"), "配置").on_click(
                         |_, window, cx| {
@@ -481,12 +515,8 @@ impl Render for RunPanel {
                 .unwrap_or(TargetStatus::Idle);
             let selected = self.selected.as_ref() == Some(&task_id);
 
-            let run_id = task_id.clone();
-            let run_label = label.clone();
-            let stop_id = task_id.clone();
-            let restart_id = task_id.clone();
-            let restart_label = label.clone();
-            let output_id = task_id.clone();
+            let row_task_id = task_id.clone();
+            let row_label = label.clone();
 
             rows = rows.child(
                 h_flex()
@@ -497,45 +527,22 @@ impl Render for RunPanel {
                     .py_1()
                     .rounded_md()
                     .when(selected, |row| row.bg(rgb(0x2f3540)))
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                        this.selected = Some(row_task_id.clone());
+                        cx.notify();
+                        window.dispatch_action(
+                            Box::new(Spawn::ByName {
+                                task_name: row_label.clone(),
+                                reveal_target: None,
+                            }),
+                            cx,
+                        );
+                    }))
                     .child(div().size(px(8.)).rounded_full().bg(status.color()))
                     .child(Label::new(SharedString::from(label.clone())))
                     .child(Label::new(SharedString::from(command.clone())))
                     .child(div().flex_1())
-                    .child(Label::new(status.label()))
-                    .child(
-                        Button::new(SharedString::from(format!("run-run-{index}")), "运行").on_click(
-                            move |_, window, cx| {
-                                window.dispatch_action(
-                                    Box::new(Spawn::ByName {
-                                        task_name: run_label.clone(),
-                                        reveal_target: None,
-                                    }),
-                                    cx,
-                                );
-                            },
-                        ),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("run-stop-{index}")), "停止").on_click(
-                            cx.listener(move |this, _, _window, cx| {
-                                this.stop_target(&stop_id, cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("run-restart-{index}")), "重启").on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.restart_target(&restart_id, restart_label.clone(), window, cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("run-output-{index}")), "输出").on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.show_output(&output_id, window, cx);
-                            }),
-                        ),
-                    ),
+                    .child(Label::new(status.label())),
             );
         }
 
