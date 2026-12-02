@@ -59,6 +59,7 @@ use workspace::{
     notifications::{NotifyResultExt, NotifyTaskExt as _},
 };
 
+use run_ui::Toggle as ToggleRunPanel;
 use zed_actions::OpenRemote;
 
 pub use onboarding_banner::restore_banner;
@@ -399,6 +400,7 @@ impl Render for TitleBar {
                 .pr_1()
                 .gap_1()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(self.render_run_controls())
                 .child(self.render_call_controls(window, cx))
                 .children(self.render_connection_status(status, cx))
                 .child(self.update_version.clone())
@@ -890,6 +892,66 @@ impl TitleBar {
             )
             .anchor(gpui::Anchor::TopLeft)
             .into_any_element()
+    }
+
+    fn render_run_controls(&self) -> impl IntoElement {
+        let workspace = self.workspace.clone();
+        h_flex()
+            .gap_1()
+            .child(
+                PopoverMenu::new("run-configurations-menu")
+                    .menu(move |window, cx| {
+                        let workspace = workspace.upgrade()?;
+                        let project = workspace.read(cx).project().clone();
+                        let tasks = project
+                            .read(cx)
+                            .task_store()
+                            .read(cx)
+                            .task_inventory()
+                            .map(|inventory| inventory.read(cx).recently_used_tasks())
+                            .unwrap_or_default();
+                        Some(ContextMenu::build(window, cx, |mut menu, _window, _cx| {
+                            for task in tasks {
+                                let label = task.resolved_label.clone();
+                                let task_name = label.clone();
+                                menu = menu.entry(label, None, move |window, cx| {
+                                    window.dispatch_action(
+                                        Box::new(zed_actions::Spawn::ByName {
+                                            task_name: task_name.clone(),
+                                            reveal_target: None,
+                                        }),
+                                        cx,
+                                    );
+                                });
+                            }
+                            menu.entry("打开运行面板", None, |window, cx| {
+                                window.dispatch_action(Box::new(ToggleRunPanel), cx);
+                            })
+                            .entry("选择任务…", None, |window, cx| {
+                                window.dispatch_action(
+                                    Box::new(zed_actions::Spawn::ViaModal {
+                                        reveal_target: None,
+                                    }),
+                                    cx,
+                                );
+                            })
+                        }))
+                    })
+                    .trigger(
+                        Button::new("run-configurations-trigger", "运行")
+                            .label_size(LabelSize::Small),
+                    ),
+            )
+            .child(
+                Button::new("debug-panel-trigger", "调试")
+                    .label_size(LabelSize::Small)
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(
+                            Box::new(zed_actions::debug_panel::ToggleFocus),
+                            cx,
+                        );
+                    }),
+            )
     }
 
     fn render_recent_projects_popover(

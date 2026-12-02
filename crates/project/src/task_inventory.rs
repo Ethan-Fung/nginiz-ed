@@ -652,6 +652,22 @@ impl Inventory {
         }
     }
 
+    /// Returns recently used resolved tasks, most recent first, deduplicated by label.
+    pub fn recently_used_tasks(&self) -> Vec<ResolvedTask> {
+        let mut seen = HashSet::default();
+        let mut tasks = Vec::new();
+        for (_, task) in self.last_scheduled_tasks.iter().rev() {
+            if !seen.insert(task.resolved_label.clone()) {
+                continue;
+            }
+            tasks.push(task.clone());
+            if tasks.len() >= 12 {
+                break;
+            }
+        }
+        tasks
+    }
+
     /// Registers task "usage" as being scheduled – to be used for LRU sorting when listing all tasks.
     pub fn task_scheduled(
         &mut self,
