@@ -46,13 +46,22 @@ async fn panel_target_labels(
     let panel = workspace.update_in(cx, |workspace, window, cx| {
         RunPanel::new(workspace, window, cx)
     });
+    let inventory = workspace.update_in(cx, |workspace, _, cx| {
+        workspace
+            .project()
+            .read(cx)
+            .task_store()
+            .read(cx)
+            .task_inventory()
+            .cloned()
+    });
     let task_contexts = workspace
         .update_in(cx, |workspace, window, cx| {
             tasks_ui::task_contexts(workspace, window, cx)
         })
         .await;
     panel.update_in(cx, |panel, window, cx| {
-        panel.refresh(Arc::new(task_contexts), window, cx);
+        panel.resolve_targets(inventory, Arc::new(task_contexts), window, cx);
     });
     cx.run_until_parked();
 

@@ -15755,6 +15755,7 @@ dependencies = [
  "tasks_ui",
  "terminal",
  "terminal_view",
+ "theme",
  "ui",
  "util",
  "workspace",

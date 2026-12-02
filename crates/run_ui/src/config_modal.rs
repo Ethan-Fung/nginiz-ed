@@ -7,6 +7,7 @@ use gpui::{
 };
 use project::Fs;
 use serde_json::{Map, Value, json};
+use theme::ActiveTheme;
 use ui::{Button, Label, prelude::*};
 use util::ResultExt;
 use workspace::{ModalView, Workspace};
@@ -315,9 +316,12 @@ impl Render for TaskConfigModal {
         }
 
         v_flex()
-            .size(px(760.))
+            .w(px(760.))
+            .max_h(px(680.))
             .gap_3()
             .p_4()
+            .bg(cx.theme().colors().elevated_surface_background)
+            .rounded_md()
             .child(
                 h_flex()
                     .items_center()

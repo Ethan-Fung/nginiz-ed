@@ -7,7 +7,7 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, Styled, Task, WeakEntity, Window, div, px, rgb,
 };
-use project::task_inventory::{TaskContexts, TaskSourceKind};
+use project::task_inventory::{Inventory, TaskContexts, TaskSourceKind};
 use task::{ResolvedTask, TaskId};
 use terminal::TaskStatus;
 use terminal_view::{TerminalView, terminal_panel::TerminalPanel};
@@ -124,8 +124,9 @@ impl RunPanel {
         })
     }
 
-    fn refresh(
+    pub(crate) fn resolve_targets(
         &mut self,
+        inventory: Option<Entity<Inventory>>,
         task_contexts: Arc<TaskContexts>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -135,17 +136,6 @@ impl RunPanel {
         }
         self.refreshing = true;
         self.error = None;
-        let Some(workspace) = self.workspace.upgrade() else {
-            self.refreshing = false;
-            return;
-        };
-        let project = workspace.read(cx).project().clone();
-        let inventory = project
-            .read(cx)
-            .task_store()
-            .read(cx)
-            .task_inventory()
-            .cloned();
         let Some(inventory) = inventory else {
             self.refreshing = false;
             self.error = Some("任务存储不可用".into());
@@ -214,6 +204,7 @@ impl RunPanel {
     }
 
     fn run_target(&mut self, label: String, window: &mut Window, cx: &mut Context<Self>) {
+        eprintln!("run_ui: dispatch spawn for {label}");
         window.dispatch_action(
             Box::new(Spawn::ByName {
                 task_name: label,
@@ -320,6 +311,13 @@ fn refresh_panel(workspace: &mut Workspace, window: &mut Window, cx: &mut Contex
         return;
     }
     let task_contexts = tasks_ui::task_contexts(workspace, window, cx);
+    let inventory = workspace
+        .project()
+        .read(cx)
+        .task_store()
+        .read(cx)
+        .task_inventory()
+        .cloned();
     cx.spawn_in(window, async move |workspace, cx| {
         let task_contexts = Arc::new(task_contexts.await);
         workspace
@@ -328,7 +326,7 @@ fn refresh_panel(workspace: &mut Workspace, window: &mut Window, cx: &mut Contex
                     return;
                 };
                 panel.update(cx, |panel, cx| {
-                    panel.refresh(task_contexts, window, cx);
+                    panel.resolve_targets(inventory, task_contexts, window, cx);
                 });
             })
             .log_err();
@@ -483,7 +481,6 @@ impl Render for RunPanel {
                 .unwrap_or(TargetStatus::Idle);
             let selected = self.selected.as_ref() == Some(&task_id);
 
-            let select_id = task_id.clone();
             let run_id = task_id.clone();
             let run_label = label.clone();
             let stop_id = task_id.clone();
@@ -500,10 +497,6 @@ impl Render for RunPanel {
                     .py_1()
                     .rounded_md()
                     .when(selected, |row| row.bg(rgb(0x2f3540)))
-                    .on_click(cx.listener(move |this, _, _window, cx| {
-                        this.selected = Some(select_id.clone());
-                        cx.notify();
-                    }))
                     .child(div().size(px(8.)).rounded_full().bg(status.color()))
                     .child(Label::new(SharedString::from(label.clone())))
                     .child(Label::new(SharedString::from(command.clone())))
@@ -511,10 +504,15 @@ impl Render for RunPanel {
                     .child(Label::new(status.label()))
                     .child(
                         Button::new(SharedString::from(format!("run-run-{index}")), "运行").on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.selected = Some(run_id.clone());
-                                this.run_target(run_label.clone(), window, cx);
-                            }),
+                            move |_, window, cx| {
+                                window.dispatch_action(
+                                    Box::new(Spawn::ByName {
+                                        task_name: run_label.clone(),
+                                        reveal_target: None,
+                                    }),
+                                    cx,
+                                );
+                            },
                         ),
                     )
                     .child(

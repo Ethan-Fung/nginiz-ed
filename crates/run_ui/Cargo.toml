@@ -24,6 +24,7 @@ project.workspace = true
 serde_json.workspace = true
 settings.workspace = true
 task.workspace = true
+theme.workspace = true
 tasks_ui.workspace = true
 terminal.workspace = true
 terminal_view.workspace = true
