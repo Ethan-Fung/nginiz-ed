@@ -10,11 +10,13 @@ use gpui::{
 use language::{Buffer, BufferEvent};
 use multi_buffer::MultiBuffer;
 use project::ProjectPath;
+use settings::Settings as _;
 use ui::prelude::*;
 use workspace::item::Item;
 use workspace::notifications::NotifyResultExt;
 use workspace::{Pane, Workspace};
 
+use crate::svg_preview_settings::SvgPreviewSettings;
 use crate::{OpenFollowingPreview, OpenPreview, OpenPreviewToTheSide};
 
 pub struct SvgPreviewView {
@@ -314,6 +316,7 @@ impl SvgPreviewView {
 
 impl Render for SvgPreviewView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let background = SvgPreviewSettings::get_global(cx).background;
         v_flex()
             .id("SvgPreview")
             .key_context("SvgPreview")
@@ -324,16 +327,16 @@ impl Render for SvgPreviewView {
             .justify_center()
             .items_center()
             .map(|this| match self.current_svg.clone() {
-                Some(Ok(image)) => {
-                    this.child(img(image).max_w_full().max_h_full().with_fallback(|| {
+                Some(Ok(image)) => this.child(div().bg(background).child(
+                    img(image).max_w_full().max_h_full().with_fallback(|| {
                         h_flex()
                             .p_4()
                             .gap_2()
                             .child(Icon::new(IconName::Warning))
                             .child("Failed to load SVG image")
                             .into_any_element()
-                    }))
-                }
+                    }),
+                )),
                 Some(Err(e)) => this.child(div().p_4().child(e).into_any_element()),
                 None => this.child(div().p_4().child("No SVG file selected")),
             })

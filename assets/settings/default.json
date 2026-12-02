@@ -113,6 +113,12 @@
     // The unit for image file sizes: "binary" (KiB, MiB) or decimal (KB, MB)
     "unit": "binary",
   },
+  // SVG preview settings
+  "svg_preview": {
+    // The background color drawn behind transparent SVG content.
+    // Accepts #rgb, #rgba, #rrggbb, or #rrggbbaa. Use #00000000 to disable.
+    "background": "#ffffff",
+  },
   // Markdown preview settings
   "markdown_preview": {
     // The default font size for the markdown preview. Falls back to the UI font size if unset.

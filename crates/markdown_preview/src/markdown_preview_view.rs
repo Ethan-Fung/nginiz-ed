@@ -1,9 +1,11 @@
 use std::any::TypeId;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::cmp::min;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,17 +25,19 @@ use gpui::{
 use language::{Buffer, LanguageRegistry};
 use markdown::{
     CodeBlockRenderer, CopyButtonVisibility, Markdown, MarkdownElement, MarkdownFont,
-    MarkdownOptions, MarkdownStyle,
+    MarkdownImageContext, MarkdownOptions, MarkdownStyle,
 };
 use project::search::SearchQuery;
 use project::{Project, ProjectPath, image_store};
 use settings::{SeedQuerySetting, Settings, update_settings_file};
+use svg_preview::svg_preview_settings::SvgPreviewSettings;
 use theme::{SystemAppearance, Theme, ThemeRegistry};
 use theme_settings::ThemeSettings;
 use ui::utils::WithRemSize;
 use ui::{
     ContextMenu, LinkPreview, ScrollAxes, Scrollbars, WithScrollbar, prelude::*, right_click_menu,
 };
+use url::Url;
 use util::{
     ResultExt,
     markdown::{source_position_from_fragment, split_local_url_fragment},
@@ -54,6 +58,7 @@ use workspace::{
 use zed_actions::{DecreaseBufferFontSize, IncreaseBufferFontSize, ResetBufferFontSize};
 
 use crate::markdown_preview_settings::MarkdownPreviewSettings;
+use crate::zoomable_image::{ImageZoomStates, ZoomableImage};
 use crate::{
     CloseAndReturnToEditor, OpenFollowingPreview, OpenPreview, OpenPreviewToTheSide, ScrollDown,
     ScrollDownByItem,
@@ -79,6 +84,7 @@ pub struct MarkdownPreviewView {
     scroll_handle: ScrollHandle,
     image_cache: Entity<RetainAllImageCache>,
     base_directory: Option<PathBuf>,
+    image_zoom_states: ImageZoomStates,
     pending_update_task: Option<Task<Result<()>>>,
     hovered_url: Option<SharedString>,
     mode: MarkdownPreviewMode,
@@ -424,6 +430,7 @@ impl MarkdownPreviewView {
                 scroll_handle: ScrollHandle::new(),
                 image_cache: RetainAllImageCache::new(cx),
                 base_directory: None,
+                image_zoom_states: Rc::new(RefCell::new(HashMap::default())),
                 pending_update_task: None,
                 hovered_url: None,
                 mode,
@@ -707,6 +714,7 @@ impl MarkdownPreviewView {
             view.update(cx, move |view, cx| {
                 if let Some((contents, selection_start)) = update {
                     view.hovered_url = None;
+                    view.image_zoom_states.borrow_mut().clear();
                     view.markdown.update(cx, |markdown, cx| {
                         markdown.reset(contents, cx);
                     });
@@ -1116,6 +1124,62 @@ impl MarkdownPreviewView {
             MarkdownStyle::themed(MarkdownFont::Preview, window, cx)
         };
 
+        let svg_background = SvgPreviewSettings::get_global(cx).background;
+        let link_click: Rc<dyn Fn(SharedString, &mut Window, &mut App)> = {
+            let view_handle = cx.entity().downgrade();
+            let workspace = self.workspace.clone();
+            let base_directory = self.base_directory.clone();
+            Rc::new(move |url, window, cx| {
+                handle_url_click(
+                    url,
+                    &view_handle,
+                    base_directory.clone(),
+                    &workspace,
+                    window,
+                    cx,
+                );
+            })
+        };
+        let image_zoom_states = self.image_zoom_states.clone();
+        let image_state_changed: Rc<dyn Fn(&mut App)> = {
+            let view_handle = cx.entity().downgrade();
+            Rc::new(move |cx| {
+                view_handle.update(cx, |_view, cx| cx.notify()).log_err();
+            })
+        };
+        let image_wrapper = {
+            let image_state_changed = image_state_changed.clone();
+            let link_click = link_click.clone();
+            move |context: MarkdownImageContext, child: AnyElement| {
+                let state = image_zoom_states
+                    .borrow()
+                    .get(&context.source_offset)
+                    .copied()
+                    .unwrap_or_default();
+                let is_svg = is_svg_image_source(&context.source, context.destination_url.as_ref());
+                let link_url = context.link_url.clone();
+                let on_link_click = link_url.as_ref().map(|url| {
+                    let url = url.clone();
+                    let link_click = link_click.clone();
+                    Rc::new(move |window: &mut Window, cx: &mut App| {
+                        link_click(url.clone(), window, cx);
+                    }) as Rc<dyn Fn(&mut Window, &mut App)>
+                });
+
+                ZoomableImage {
+                    key: context.source_offset,
+                    state,
+                    background: is_svg.then_some(svg_background),
+                    child,
+                    states: image_zoom_states.clone(),
+                    on_notify: image_state_changed.clone(),
+                    link_url,
+                    on_link_click,
+                }
+                .into_any_element()
+            }
+        };
+
         let mut markdown_element = MarkdownElement::new(self.markdown.clone(), markdown_style)
             .input_focus_handle(self.focus_handle.clone())
             .code_block_renderer(CodeBlockRenderer::Default {
@@ -1139,20 +1203,10 @@ impl MarkdownPreviewView {
                     )
                 }
             })
+            .image_wrapper(image_wrapper)
             .on_url_click({
-                let view_handle = cx.entity().downgrade();
-                let workspace = self.workspace.clone();
-                let base_directory = self.base_directory.clone();
-                move |url, window, cx| {
-                    handle_url_click(
-                        url,
-                        &view_handle,
-                        base_directory.clone(),
-                        &workspace,
-                        window,
-                        cx,
-                    );
-                }
+                let link_click = link_click.clone();
+                move |url, window, cx| link_click(url, window, cx)
             })
             .on_url_hover({
                 let view_handle = cx.entity().downgrade();
@@ -1523,6 +1577,47 @@ fn open_preview_path_with_position(
     task.detach_and_notify_err(workspace_for_error, window, cx);
 }
 
+fn local_path_from_file_url(dest_url: &str) -> Option<PathBuf> {
+    let url = Url::parse(dest_url).ok()?;
+    if url.scheme() != "file" {
+        return None;
+    }
+    if let Some(host) = url.host_str()
+        && !host.is_empty()
+        && !host.eq_ignore_ascii_case("localhost")
+    {
+        return None;
+    }
+    url.to_file_path()
+        .ok()
+        .map(|path| dunce::simplified(&path).to_path_buf())
+}
+
+fn is_svg_image_source(source: &ImageSource, destination_url: &str) -> bool {
+    if destination_url.starts_with("data:image/svg+xml") {
+        return true;
+    }
+    if url_path_has_svg_extension(destination_url) {
+        return true;
+    }
+
+    match source {
+        ImageSource::Resource(Resource::Path(path)) => path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("svg")),
+        _ => false,
+    }
+}
+
+fn url_path_has_svg_extension(value: &str) -> bool {
+    let path = value.split(['?', '#']).next().unwrap_or(value);
+    Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+}
+
 fn resolve_preview_image(
     dest_url: &str,
     base_directory: Option<&Path>,
@@ -1540,6 +1635,25 @@ fn resolve_preview_image(
         return Some(ImageSource::Resource(Resource::Uri(SharedUri::from(
             dest_url.to_string(),
         ))));
+    }
+
+    if let Some(path) = local_path_from_file_url(dest_url) {
+        if let Some(project) = project {
+            if project.read(cx).is_remote() {
+                return None;
+            }
+            if let Some(source_project_path) = source_project_path
+                && project
+                    .read(cx)
+                    .worktree_for_id(source_project_path.worktree_id, cx)
+                    .is_some_and(|worktree| !worktree.read(cx).is_local())
+            {
+                return None;
+            }
+        }
+        return path
+            .exists()
+            .then(|| ImageSource::Resource(Resource::Path(Arc::from(path.as_path()))));
     }
 
     let decoded = urlencoding::decode(dest_url)
@@ -2390,7 +2504,7 @@ mod tests {
     };
 
     use super::{
-        MarkdownPreviewView, filter_non_rendered_matches, open_preview_url,
+        MarkdownPreviewView, filter_non_rendered_matches, is_svg_image_source, open_preview_url,
         reset_persisted_font_size,
     };
 
@@ -5010,6 +5124,150 @@ mod tests {
             modifiers: Modifiers::default(),
             click_count,
         });
+    }
+
+    #[gpui::test]
+    fn resolves_file_url_preview_image(cx: &mut App) {
+        let tree = TempTree::new(json!({ "docs": {}, "图片 样例.png": "mock data" }));
+        let workspace_directory = tree.path();
+        let base_directory = markdown_fixture_directory(&tree);
+        let image_file =
+            dunce::simplified(&workspace_directory.join("图片 样例.png")).to_path_buf();
+        let file_url = url::Url::from_file_path(&image_file)
+            .expect("local path should convert to a file URL")
+            .to_string();
+
+        let resolved = resolve_preview_image(
+            &file_url,
+            Some(&base_directory),
+            Some(workspace_directory),
+            None,
+            None,
+            PathStyle::local(),
+            cx,
+        );
+        assert_resolved_preview_image_path(resolved, image_file.as_path());
+    }
+
+    #[gpui::test]
+    fn rejects_non_local_and_malformed_file_urls(cx: &mut App) {
+        let tree = TempTree::new(json!({ "docs": {}, "bitmap.png": "mock data" }));
+        let workspace_directory = tree.path();
+        let base_directory = markdown_fixture_directory(&tree);
+
+        let non_local_host = resolve_preview_image(
+            "file://server/share/image.png",
+            Some(&base_directory),
+            Some(workspace_directory),
+            None,
+            None,
+            PathStyle::local(),
+            cx,
+        );
+        assert!(non_local_host.is_none());
+
+        let malformed = resolve_preview_image(
+            "file://",
+            Some(&base_directory),
+            Some(workspace_directory),
+            None,
+            None,
+            PathStyle::local(),
+            cx,
+        );
+        assert!(malformed.is_none());
+    }
+
+    #[gpui::test]
+    async fn rejects_file_urls_in_remote_projects(cx: &mut TestAppContext) {
+        let _ = init_test(cx);
+        let project = Project::test(FakeFs::new(cx.executor()), [], cx).await;
+        let worktree = project.update(cx, |project, cx| {
+            project.add_test_remote_worktree("/remote/project", cx)
+        });
+        let source_project_path = ProjectPath {
+            worktree_id: worktree.read_with(cx, |worktree, _cx| worktree.id()),
+            path: rel_path("docs/readme.md").into(),
+        };
+
+        let tree = TempTree::new(json!({ "bitmap.png": "mock data" }));
+        let file_url = url::Url::from_file_path(tree.path().join("bitmap.png"))
+            .expect("local path should convert to a file URL")
+            .to_string();
+        let resolved = cx.update(|cx| {
+            resolve_preview_image(
+                &file_url,
+                None,
+                None,
+                Some(&project),
+                Some(&source_project_path),
+                PathStyle::local(),
+                cx,
+            )
+        });
+        assert!(resolved.is_none());
+    }
+
+    #[test]
+    fn detects_svg_image_sources() {
+        let svg_path = ImageSource::Resource(Resource::Path(Arc::from(Path::new("diagram.SVG"))));
+        assert!(is_svg_image_source(&svg_path, "diagram.SVG"));
+
+        let svg_url = ImageSource::Resource(Resource::Uri(gpui::SharedUri::from(
+            "https://example.com/diagram.svg?raw=1",
+        )));
+        assert!(is_svg_image_source(
+            &svg_url,
+            "https://example.com/diagram.svg?raw=1"
+        ));
+
+        let svg_data = ImageSource::Resource(Resource::Embedded("data".into()));
+        assert!(is_svg_image_source(
+            &svg_data,
+            "data:image/svg+xml;base64,abc"
+        ));
+
+        let png_path = ImageSource::Resource(Resource::Path(Arc::from(Path::new("diagram.png"))));
+        assert!(!is_svg_image_source(&png_path, "diagram.png"));
+    }
+
+    #[test]
+    fn svg_preview_background_defaults_and_falls_back() {
+        use settings::{Settings as _, SettingsContent, SvgPreviewSettingsContent, ThemeColor};
+        use svg_preview::svg_preview_settings::SvgPreviewSettings;
+
+        let default_settings = SvgPreviewSettings::from_settings(&SettingsContent::default());
+        assert_eq!(default_settings.background, gpui::white());
+
+        let transparent = SettingsContent {
+            svg_preview: Some(SvgPreviewSettingsContent {
+                background: Some(ThemeColor::from("#00000000")),
+            }),
+            ..Default::default()
+        };
+        let transparent_settings = SvgPreviewSettings::from_settings(&transparent);
+        assert_eq!(transparent_settings.background.a, 0.0);
+
+        let valid = SettingsContent {
+            svg_preview: Some(SvgPreviewSettingsContent {
+                background: Some(ThemeColor::from("#202020")),
+            }),
+            ..Default::default()
+        };
+        let valid_settings = SvgPreviewSettings::from_settings(&valid);
+        assert_eq!(
+            valid_settings.background,
+            gpui::Hsla::from(gpui::Rgba::try_from("#202020").expect("valid color"))
+        );
+
+        let invalid = SettingsContent {
+            svg_preview: Some(SvgPreviewSettingsContent {
+                background: Some(ThemeColor::from("not-a-color")),
+            }),
+            ..Default::default()
+        };
+        let invalid_settings = SvgPreviewSettings::from_settings(&invalid);
+        assert_eq!(invalid_settings.background, gpui::white());
     }
 
     fn markdown_fixture_directory(tree: &TempTree) -> PathBuf {

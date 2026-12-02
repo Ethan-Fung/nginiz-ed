@@ -1,6 +1,7 @@
 use gpui::{App, actions};
 use workspace::Workspace;
 
+pub mod svg_preview_settings;
 pub mod svg_preview_view;
 
 pub use zed_actions::preview::svg::{OpenPreview, OpenPreviewToTheSide};
