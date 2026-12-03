@@ -321,10 +321,11 @@ mod interaction_tests {
     use std::sync::Arc;
 
     use gpui::{
-        App, Context, ImageSource, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+        App, Context, Entity, ImageSource, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
         MouseUpEvent, ParentElement, Render, RenderImage, ScrollDelta, ScrollEvent, ScrollSource,
         Styled, TestAppContext, TouchPhase, VisualTestContext, Window, div, img, point, px, size,
     };
+    use markdown::{Markdown, MarkdownElement, MarkdownStyle};
     use util::ResultExt;
 
     use super::*;
@@ -654,6 +655,126 @@ mod interaction_tests {
             state.zoom > 1.05 && state.zoom < 1.2,
             "one wheel notch should zoom by a small step, got {}",
             state.zoom
+        );
+    }
+
+    struct HighZoomMarkdownView {
+        markdown: Entity<Markdown>,
+        states: ImageZoomStates,
+        image: Arc<RenderImage>,
+    }
+
+    impl Render for HighZoomMarkdownView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let states = self.states.clone();
+            let image = self.image.clone();
+
+            div().w(px(600.)).child(
+                MarkdownElement::new(self.markdown.clone(), MarkdownStyle::default())
+                    .image_resolver(move |_, _| Some(ImageSource::Render(image.clone())))
+                    .image_wrapper(move |context, child| {
+                        let state = states
+                            .borrow()
+                            .get(&context.source_offset)
+                            .copied()
+                            .unwrap_or_default();
+                        ZoomableImage {
+                            key: context.source_offset,
+                            state,
+                            background: None,
+                            child,
+                            states: states.clone(),
+                            on_notify: Rc::new(|_cx: &mut App| {}),
+                            link_url: None,
+                            on_link_click: None,
+                        }
+                        .into_any_element()
+                    }),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn zoom_high_level_keeps_image_scaled(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            if !cx.has_global::<settings::SettingsStore>() {
+                settings::init(cx);
+            }
+            if !cx.has_global::<theme::GlobalTheme>() {
+                theme_settings::init(theme::LoadThemes::JustBase, cx);
+            }
+        });
+
+        let image = cx.update(|cx| {
+            cx.svg_renderer()
+                .render_single_frame(
+                    br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"></svg>"#,
+                    1.0,
+                )
+                .expect("test svg should render")
+        });
+        let states: ImageZoomStates = Rc::new(RefCell::new(HashMap::default()));
+        states.borrow_mut().insert(
+            0,
+            ImageZoomState {
+                zoom: 4.0,
+                pan: point(px(-900.), px(-900.)),
+                base_size: Some(size(px(600.), px(600.))),
+                ..Default::default()
+            },
+        );
+
+        let (_, cx) = cx.add_window_view(|_, cx| HighZoomMarkdownView {
+            markdown: cx.new(|cx| Markdown::new("![](diagram.svg)".into(), None, None, cx)),
+            states: states.clone(),
+            image,
+        });
+        cx.run_until_parked();
+
+        let image = cx
+            .debug_bounds("markdown_image_0")
+            .expect("image should be rendered");
+        assert!(
+            image.size.height > px(1000.),
+            "image should grow with the zoomed content: image {image:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn wrapped_images_keep_their_intrinsic_width_at_default_zoom(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            if !cx.has_global::<settings::SettingsStore>() {
+                settings::init(cx);
+            }
+            if !cx.has_global::<theme::GlobalTheme>() {
+                theme_settings::init(theme::LoadThemes::JustBase, cx);
+            }
+        });
+
+        let image = cx.update(|cx| {
+            cx.svg_renderer()
+                .render_single_frame(
+                    br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"></svg>"#,
+                    1.0,
+                )
+                .expect("test svg should render")
+        });
+        let states: ImageZoomStates = Rc::new(RefCell::new(HashMap::default()));
+        states.borrow_mut().insert(0, ImageZoomState::default());
+
+        let (_, cx) = cx.add_window_view(|_, cx| HighZoomMarkdownView {
+            markdown: cx.new(|cx| Markdown::new("![](diagram.svg)".into(), None, None, cx)),
+            states: states.clone(),
+            image,
+        });
+        cx.run_until_parked();
+
+        let image = cx
+            .debug_bounds("markdown_image_0")
+            .expect("image should be rendered");
+        assert!(
+            image.size.width < px(200.),
+            "a small wrapped image should not stretch to the preview width: image {image:?}"
         );
     }
 }
