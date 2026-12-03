@@ -1,0 +1,20 @@
+@startuml
+skinparam shadowing false
+skinparam defaultFontName "Microsoft YaHei"
+hide empty description
+
+state "隐藏（不可见、无拖动入口）" as Hidden
+state "渐显（按距离调透明度）" as FadingIn
+state "满亮（距离 ≤3px）" as FullBright
+state "拖动中（临时栏宽 + 读数）" as Dragging
+
+[*] --> Hidden : 不限宽或内容区宽 < 栏宽+60
+Hidden --> FadingIn : 光标距线 < 40px
+FadingIn --> FullBright : 距离 ≤ 3px
+FullBright --> FadingIn : 距离 > 3px
+FadingIn --> Hidden : 距离 ≥ 40px（150ms 淡出）
+FullBright --> Dragging : 左键按下（±3px 命中带内）
+Dragging --> FullBright : 松开，写回成功
+Dragging --> Hidden : 窗口变窄致手柄隐藏（中止拖动）
+
+@enduml
