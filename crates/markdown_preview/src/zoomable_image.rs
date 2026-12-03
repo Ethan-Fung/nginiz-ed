@@ -1,9 +1,9 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, CursorStyle, Hsla, InteractiveElement, IntoElement, MouseButton,
+    AnyElement, App, CursorStyle, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, Point, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Size, Styled,
     Window, canvas, div, point, px, size,
 };
@@ -11,14 +11,23 @@ use ui::prelude::*;
 
 const MIN_ZOOM: f32 = 0.1;
 const MAX_ZOOM: f32 = 20.0;
-const SCROLL_LINE_MULTIPLIER: f32 = 20.0;
+const SCROLL_PIXELS_PER_LINE: f32 = 20.0;
+const ZOOM_STEP_PER_LINE: f32 = 1.05;
 const DRAG_THRESHOLD: f32 = 3.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DragState {
+    origin: Point<Pixels>,
+    last_position: Point<Pixels>,
+    moved: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ImageZoomState {
     pub zoom: f32,
     pub pan: Point<Pixels>,
     pub base_size: Option<Size<Pixels>>,
+    drag: Option<DragState>,
 }
 
 impl Default for ImageZoomState {
@@ -27,6 +36,7 @@ impl Default for ImageZoomState {
             zoom: 1.0,
             pan: Point::default(),
             base_size: None,
+            drag: None,
         }
     }
 }
@@ -35,6 +45,41 @@ impl ImageZoomState {
     pub(crate) fn reset(&mut self) {
         self.zoom = 1.0;
         self.pan = Point::default();
+        self.drag = None;
+    }
+
+    fn start_drag(&mut self, position: Point<Pixels>) {
+        self.drag = Some(DragState {
+            origin: position,
+            last_position: position,
+            moved: false,
+        });
+    }
+
+    fn drag_to(&mut self, position: Point<Pixels>) -> Option<Point<Pixels>> {
+        let drag = self.drag.as_mut()?;
+        if !drag.moved {
+            if (position.x - drag.origin.x).as_f32().abs() <= DRAG_THRESHOLD
+                && (position.y - drag.origin.y).as_f32().abs() <= DRAG_THRESHOLD
+            {
+                return None;
+            }
+            drag.moved = true;
+            let delta = point(position.x - drag.origin.x, position.y - drag.origin.y);
+            drag.last_position = position;
+            return Some(delta);
+        }
+
+        let delta = point(
+            position.x - drag.last_position.x,
+            position.y - drag.last_position.y,
+        );
+        drag.last_position = position;
+        Some(delta)
+    }
+
+    fn finish_drag(&mut self) -> Option<bool> {
+        self.drag.take().map(|drag| drag.moved)
     }
 }
 
@@ -65,9 +110,6 @@ impl RenderOnce for ZoomableImage {
             on_link_click,
         } = self;
 
-        let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
-        let last_position = Rc::new(Cell::new(None::<Point<Pixels>>));
-        let dragged = Rc::new(Cell::new(false));
         let is_scaled = state.zoom != 1.0 || state.pan != Point::default();
         let can_pan = state.zoom > 1.0;
 
@@ -109,19 +151,12 @@ impl RenderOnce for ZoomableImage {
 
         let scroll_states = states.clone();
         let scroll_notify = on_notify.clone();
-        let scroll_bounds = bounds.clone();
         let mouse_down_states = states.clone();
         let mouse_down_notify = on_notify.clone();
-        let mouse_down_position = last_position.clone();
-        let mouse_down_dragged = dragged.clone();
         let mouse_move_states = states.clone();
         let mouse_move_notify = on_notify.clone();
-        let mouse_move_position = last_position.clone();
-        let mouse_move_dragged = dragged.clone();
-        let mouse_up_position = last_position;
-        let mouse_up_dragged = dragged;
+        let mouse_up_states = states.clone();
         let mouse_up_link = on_link_click.clone();
-        let canvas_bounds = bounds;
         let canvas_states = states;
 
         viewport
@@ -132,14 +167,11 @@ impl RenderOnce for ZoomableImage {
                     return;
                 }
 
-                let Some(bounds) = scroll_bounds.get() else {
-                    return;
+                let delta_lines = match event.delta {
+                    ScrollDelta::Pixels(pixels) => pixels.y.as_f32() / SCROLL_PIXELS_PER_LINE,
+                    ScrollDelta::Lines(lines) => lines.y,
                 };
-                let delta = match event.delta {
-                    ScrollDelta::Pixels(pixels) => pixels.y.as_f32(),
-                    ScrollDelta::Lines(lines) => lines.y * SCROLL_LINE_MULTIPLIER,
-                };
-                if delta == 0.0 {
+                if delta_lines == 0.0 {
                     cx.stop_propagation();
                     return;
                 }
@@ -153,27 +185,21 @@ impl RenderOnce for ZoomableImage {
                 };
 
                 let old_zoom = state.zoom;
-                let factor = if delta > 0.0 {
-                    1.0 + delta.abs() * 0.01
-                } else {
-                    1.0 / (1.0 + delta.abs() * 0.01)
-                };
-                let new_zoom = (old_zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+                let new_zoom =
+                    (old_zoom * ZOOM_STEP_PER_LINE.powf(delta_lines)).clamp(MIN_ZOOM, MAX_ZOOM);
                 if new_zoom == old_zoom {
                     cx.stop_propagation();
                     return;
                 }
 
-                let relative = point(
-                    event.position.x - bounds.origin.x - bounds.size.width / 2.0,
-                    event.position.y - bounds.origin.y - bounds.size.height / 2.0,
-                );
-                let offset = point(relative.x - state.pan.x, relative.y - state.pan.y);
+                let center = point(base.width / 2.0, base.height / 2.0);
+                let ratio = new_zoom / old_zoom;
                 state.pan = point(
-                    state.pan.x + offset.x * (1.0 - new_zoom / old_zoom),
-                    state.pan.y + offset.y * (1.0 - new_zoom / old_zoom),
+                    center.x - (center.x - state.pan.x) * ratio,
+                    center.y - (center.y - state.pan.y) * ratio,
                 );
                 state.zoom = new_zoom;
+                state.drag = None;
                 clamp_pan(state, base);
                 drop(state_map);
 
@@ -196,31 +222,15 @@ impl RenderOnce for ZoomableImage {
                     return;
                 }
 
-                mouse_down_position.set(Some(event.position));
-                mouse_down_dragged.set(false);
+                let mut state_map = mouse_down_states.borrow_mut();
+                if let Some(state) = state_map.get_mut(&key) {
+                    state.start_drag(event.position);
+                }
+                drop(state_map);
                 cx.stop_propagation();
             })
             .on_mouse_move(move |event, _window, cx| {
-                let Some(last_position) = mouse_move_position.get() else {
-                    return;
-                };
                 if !event.dragging() {
-                    return;
-                }
-
-                let delta = point(
-                    event.position.x - last_position.x,
-                    event.position.y - last_position.y,
-                );
-                if !mouse_move_dragged.get()
-                    && (delta.x.as_f32().abs() > DRAG_THRESHOLD
-                        || delta.y.as_f32().abs() > DRAG_THRESHOLD)
-                {
-                    mouse_move_dragged.set(true);
-                }
-
-                mouse_move_position.set(Some(event.position));
-                if !mouse_move_dragged.get() {
                     return;
                 }
 
@@ -231,6 +241,9 @@ impl RenderOnce for ZoomableImage {
                 let Some(base) = state.base_size else {
                     return;
                 };
+                let Some(delta) = state.drag_to(event.position) else {
+                    return;
+                };
                 state.pan = point(state.pan.x + delta.x, state.pan.y + delta.y);
                 clamp_pan(state, base);
                 drop(state_map);
@@ -239,21 +252,22 @@ impl RenderOnce for ZoomableImage {
                 cx.stop_propagation();
             })
             .on_mouse_up(MouseButton::Left, move |_event, window, cx| {
-                if mouse_up_position.take().is_none() {
+                let moved = mouse_up_states
+                    .borrow_mut()
+                    .get_mut(&key)
+                    .and_then(ImageZoomState::finish_drag);
+                let Some(moved) = moved else {
                     return;
-                }
-
-                let was_dragged = mouse_up_dragged.replace(false);
+                };
                 cx.stop_propagation();
 
-                if !was_dragged && let Some(link_click) = mouse_up_link.as_ref() {
+                if !moved && let Some(link_click) = mouse_up_link.as_ref() {
                     link_click(window, cx);
                 }
             })
             .child(
                 canvas(
                     move |bounds, _window, _cx| {
-                        canvas_bounds.set(Some(bounds));
                         if !is_scaled {
                             let mut state_map = canvas_states.borrow_mut();
                             let state = state_map.entry(key).or_default();
@@ -307,9 +321,9 @@ mod interaction_tests {
     use std::sync::Arc;
 
     use gpui::{
-        App, Context, ImageSource, Modifiers, ParentElement, Render, RenderImage, ScrollDelta,
-        ScrollEvent, ScrollSource, Styled, TestAppContext, TouchPhase, VisualTestContext, Window,
-        div, img, point, px, size,
+        App, Context, ImageSource, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+        MouseUpEvent, ParentElement, Render, RenderImage, ScrollDelta, ScrollEvent, ScrollSource,
+        Styled, TestAppContext, TouchPhase, VisualTestContext, Window, div, img, point, px, size,
     };
     use util::ResultExt;
 
@@ -352,6 +366,7 @@ mod interaction_tests {
                 zoom,
                 pan: Point::default(),
                 base_size: Some(size(px(100.), px(100.))),
+                ..Default::default()
             },
         );
         let link_clicks = Rc::new(Cell::new(0));
@@ -508,6 +523,137 @@ mod interaction_tests {
         assert!(
             image.left() >= container.left() && image.right() <= container.right(),
             "zoomed-out image should remain within the preview: image {image:?}, container {container:?}"
+        );
+    }
+
+    struct ZoomInteractionView {
+        states: ImageZoomStates,
+    }
+
+    impl Render for ZoomInteractionView {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let states = self.states.clone();
+            let state = states.borrow().get(&7).copied().unwrap_or_default();
+            let view_handle = cx.entity().downgrade();
+
+            div().size(px(100.)).child(ZoomableImage {
+                key: 7,
+                state,
+                background: None,
+                child: div().size(px(100.)).into_any_element(),
+                states,
+                on_notify: Rc::new(move |cx: &mut App| {
+                    view_handle.update(cx, |_view, cx| cx.notify()).log_err();
+                }),
+                link_url: None,
+                on_link_click: None,
+            })
+        }
+    }
+
+    fn add_interaction_view(
+        zoom: f32,
+        cx: &mut TestAppContext,
+    ) -> (&mut VisualTestContext, ImageZoomStates) {
+        let states: ImageZoomStates = Rc::new(RefCell::new(HashMap::default()));
+        states.borrow_mut().insert(
+            7,
+            ImageZoomState {
+                zoom,
+                pan: Point::default(),
+                base_size: Some(size(px(100.), px(100.))),
+                ..Default::default()
+            },
+        );
+        let (_, cx) = cx.add_window_view(|_, _| ZoomInteractionView {
+            states: states.clone(),
+        });
+        cx.run_until_parked();
+        (cx, states)
+    }
+
+    fn control_wheel(delta: ScrollDelta, position: Point<Pixels>) -> ScrollEvent {
+        ScrollEvent {
+            position,
+            delta,
+            modifiers: Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        }
+    }
+
+    #[gpui::test]
+    fn zoom_centers_on_the_image(cx: &mut TestAppContext) {
+        let (cx, states) = add_interaction_view(1.0, cx);
+
+        cx.simulate_event(control_wheel(
+            ScrollDelta::Lines(point(0.0, 3.0)),
+            point(px(10.), px(10.)),
+        ));
+
+        let state = states.borrow().get(&7).copied().expect("image state");
+        assert!(state.zoom > 1.0, "control+wheel should zoom in");
+        let expected_pan = px(50.0) * (1.0 - state.zoom);
+        assert!(
+            (state.pan.x - expected_pan).abs() <= px(1.0)
+                && (state.pan.y - expected_pan).abs() <= px(1.0),
+            "zoom should stay centered on the image: pan {:?}, zoom {}",
+            state.pan,
+            state.zoom
+        );
+    }
+
+    #[gpui::test]
+    fn zoom_drag_pans_the_image(cx: &mut TestAppContext) {
+        let (cx, states) = add_interaction_view(2.0, cx);
+
+        cx.simulate_event(MouseDownEvent {
+            position: point(px(50.), px(50.)),
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        for x in [px(40.), px(30.)] {
+            cx.simulate_event(MouseMoveEvent {
+                position: point(x, px(50.)),
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            });
+            cx.run_until_parked();
+        }
+        cx.simulate_event(MouseUpEvent {
+            position: point(px(30.), px(50.)),
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+
+        let state = states.borrow().get(&7).copied().expect("image state");
+        assert_eq!(
+            state.pan.x,
+            px(-20.0),
+            "dragging after zooming should pan the image"
+        );
+    }
+
+    #[gpui::test]
+    fn zoom_wheel_step_is_smooth(cx: &mut TestAppContext) {
+        let (cx, states) = add_interaction_view(1.0, cx);
+
+        cx.simulate_event(control_wheel(
+            ScrollDelta::Lines(point(0.0, 3.0)),
+            point(px(50.), px(50.)),
+        ));
+
+        let state = states.borrow().get(&7).copied().expect("image state");
+        assert!(
+            state.zoom > 1.05 && state.zoom < 1.2,
+            "one wheel notch should zoom by a small step, got {}",
+            state.zoom
         );
     }
 }
