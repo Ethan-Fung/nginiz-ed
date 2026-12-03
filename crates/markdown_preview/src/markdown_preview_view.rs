@@ -18,10 +18,11 @@ use editor::{
 };
 use gpui::{
     Action, Animation, AnimationExt as _, AnyElement, App, Bounds, ClipboardItem, Context,
-    CursorStyle, Entity, EntityId, EventEmitter, FocusHandle, Focusable, Global, ImageSource,
+    CursorStyle, Entity, EntityId, EventEmitter, FocusHandle, Focusable, Global, Hsla, ImageSource,
     InteractiveElement, IntoElement, IsZero, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Render, Resource, RetainAllImageCache, ScrollHandle,
-    SharedString, SharedUri, Subscription, Task, WeakEntity, Window, canvas, point, px,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Resource, RetainAllImageCache,
+    ScrollHandle, SharedString, SharedUri, Subscription, Task, WeakEntity, Window, canvas,
+    linear_color_stop, linear_gradient, point, px,
 };
 use language::{Buffer, LanguageRegistry};
 use markdown::{
@@ -75,9 +76,11 @@ use crate::{ScrollPageDown, ScrollPageUp, ScrollToBottom, ScrollToTop, ScrollUp,
 const REPARSE_DEBOUNCE: Duration = Duration::from_millis(200);
 
 const WIDTH_HANDLE_GAP: f32 = 30.;
+const WIDTH_HANDLE_LINE_WIDTH: f32 = 2.;
 const WIDTH_HANDLE_HIT_WIDTH: f32 = 6.;
 const WIDTH_HANDLE_HIT_TOLERANCE: f32 = 3.;
 const WIDTH_HANDLE_FADE_RADIUS: f32 = 40.;
+const WIDTH_HANDLE_VERTICAL_FADE: f32 = 250.;
 const WIDTH_HANDLE_MIN_WIDTH: f32 = 480.;
 const WIDTH_HANDLE_FADE_DURATION: Duration = Duration::from_millis(150);
 
@@ -95,8 +98,37 @@ struct WidthDrag {
 
 #[derive(Clone, Copy, Debug)]
 struct WidthHandleFade {
-    from: f32,
+    left: f32,
+    right: f32,
+    pointer_y: Pixels,
     generation: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct WidthHandleHover {
+    left: f32,
+    right: f32,
+}
+
+impl WidthHandleHover {
+    fn any_visible(self) -> bool {
+        self.left > 0. || self.right > 0.
+    }
+
+    fn for_edge(edge: WidthHandleEdge) -> Self {
+        Self {
+            left: if edge == WidthHandleEdge::Left {
+                1.
+            } else {
+                0.
+            },
+            right: if edge == WidthHandleEdge::Right {
+                1.
+            } else {
+                0.
+            },
+        }
+    }
 }
 
 struct WidthHandleLayout {
@@ -140,8 +172,61 @@ fn width_handle_opacity(distance: Pixels) -> f32 {
     }
 }
 
+fn width_handle_vertical_opacity(distance: Pixels) -> f32 {
+    (1. - f32::from(distance) / WIDTH_HANDLE_VERTICAL_FADE).clamp(0., 1.)
+}
+
+fn width_handle_opacities(center_x: Pixels, pointer_x: Pixels, width: Pixels) -> WidthHandleHover {
+    let half = width / 2. + px(WIDTH_HANDLE_GAP);
+    WidthHandleHover {
+        left: width_handle_opacity((pointer_x - (center_x - half)).abs()),
+        right: width_handle_opacity((pointer_x - (center_x + half)).abs()),
+    }
+}
+
 fn width_handle_reading(width: Pixels) -> String {
     format!("{}px", f32::from(width).round() as i32)
+}
+
+fn width_handle_line_element(
+    edge: WidthHandleEdge,
+    opacity: f32,
+    pointer_y: Pixels,
+    line_color: Hsla,
+) -> AnyElement {
+    let width = px(WIDTH_HANDLE_LINE_WIDTH);
+    let fade = px(WIDTH_HANDLE_VERTICAL_FADE);
+    let edge_alpha = opacity * width_handle_vertical_opacity(fade);
+    let center_alpha = opacity * width_handle_vertical_opacity(px(0.));
+    let top_gradient = linear_gradient(
+        180.,
+        linear_color_stop(line_color.opacity(edge_alpha), 0.),
+        linear_color_stop(line_color.opacity(center_alpha), 1.),
+    );
+    let bottom_gradient = linear_gradient(
+        180.,
+        linear_color_stop(line_color.opacity(center_alpha), 0.),
+        linear_color_stop(line_color.opacity(edge_alpha), 1.),
+    );
+    let anchor = match edge {
+        WidthHandleEdge::Left => div().left_0(),
+        WidthHandleEdge::Right => div().right_0(),
+    };
+    anchor
+        .absolute()
+        .top(pointer_y - fade)
+        .w(width)
+        .h(fade * 2.)
+        .child(div().absolute().top_0().w(width).h(fade).bg(top_gradient))
+        .child(
+            div()
+                .absolute()
+                .top(fade)
+                .w(width)
+                .h(fade)
+                .bg(bottom_gradient),
+        )
+        .into_any_element()
 }
 
 fn reset_persisted_font_size(settings: &mut settings::SettingsContent) {
@@ -170,9 +255,11 @@ pub struct MarkdownPreviewView {
     markdown_parse_pending: bool,
     nav_history: Option<ItemNavHistory>,
     width_content_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    width_root_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     width_drag: Option<WidthDrag>,
     width_pending: Option<Pixels>,
-    width_hover_opacity: f32,
+    width_hover: WidthHandleHover,
+    width_pointer_y: Option<Pixels>,
     width_fade: Option<WidthHandleFade>,
     width_fade_generation: usize,
 }
@@ -520,9 +607,11 @@ impl MarkdownPreviewView {
                 markdown_parse_pending: false,
                 nav_history: None,
                 width_content_bounds: Rc::new(Cell::new(None)),
+                width_root_bounds: Rc::new(Cell::new(None)),
                 width_drag: None,
                 width_pending: None,
-                width_hover_opacity: 0.,
+                width_hover: WidthHandleHover::default(),
+                width_pointer_y: None,
                 width_fade: None,
                 width_fade_generation: 0,
             };
@@ -1039,18 +1128,43 @@ impl MarkdownPreviewView {
         .h(px(0.))
     }
 
+    fn render_width_handle_root_probe(&self) -> impl IntoElement {
+        let root_bounds = self.width_root_bounds.clone();
+        canvas(
+            move |bounds, _window, _cx| {
+                root_bounds.set(Some(bounds));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .right_0()
+    }
+
     fn render_width_handles(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let layout = self.width_handle_layout(cx)?;
+        let root_bounds = self.width_root_bounds.get()?;
         let line_color = cx.theme().colors().border;
         let readout_background = cx.theme().colors().element_background;
         let readout_text = cx.theme().colors().text;
-        let opacity = if self.width_fade.is_some() {
-            0.
-        } else {
-            self.width_hover_opacity
-        };
-        let fade = self.width_fade;
         let drag = self.width_drag;
+        let fade = self.width_fade;
+        let (hover, pointer_y) = match fade {
+            Some(fade) => (
+                WidthHandleHover {
+                    left: fade.left,
+                    right: fade.right,
+                },
+                fade.pointer_y,
+            ),
+            None => (self.width_hover, self.width_pointer_y?),
+        };
+        if !hover.any_visible() {
+            return None;
+        }
+        let pointer_y = pointer_y - root_bounds.origin.y;
 
         let lines = div()
             .absolute()
@@ -1058,35 +1172,32 @@ impl MarkdownPreviewView {
             .bottom_0()
             .left_0()
             .right_0()
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left_0()
-                    .w(px(1.))
-                    .bg(line_color),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .w(px(1.))
-                    .bg(line_color),
-            );
+            .when(hover.left > 0., |this| {
+                this.child(width_handle_line_element(
+                    WidthHandleEdge::Left,
+                    hover.left,
+                    pointer_y,
+                    line_color,
+                ))
+            })
+            .when(hover.right > 0., |this| {
+                this.child(width_handle_line_element(
+                    WidthHandleEdge::Right,
+                    hover.right,
+                    pointer_y,
+                    line_color,
+                ))
+            });
         let lines: AnyElement = if let Some(fade) = fade {
-            let from = fade.from;
             lines
                 .with_animation(
                     ("markdown-preview-width-handle-fade", fade.generation),
                     Animation::new(WIDTH_HANDLE_FADE_DURATION),
-                    move |lines, delta| lines.opacity(from * (1. - delta)),
+                    move |lines, delta| lines.opacity(1. - delta),
                 )
                 .into_any_element()
         } else {
-            lines.opacity(opacity).into_any_element()
+            lines.into_any_element()
         };
 
         let readout = drag.map(|drag| {
@@ -1119,6 +1230,7 @@ impl MarkdownPreviewView {
                 .bottom_0()
                 .left_0()
                 .right_0()
+                .overflow_hidden()
                 .flex()
                 .justify_center()
                 .child(
@@ -1139,7 +1251,7 @@ impl MarkdownPreviewView {
         edge: WidthHandleEdge,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let hit_offset = px(WIDTH_HANDLE_HIT_WIDTH / 2.);
+        let hit_offset = px((WIDTH_HANDLE_HIT_WIDTH - WIDTH_HANDLE_LINE_WIDTH) / 2.);
         let area = div()
             .absolute()
             .top_0()
@@ -1153,8 +1265,8 @@ impl MarkdownPreviewView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(
-                    move |view: &mut Self, _: &MouseDownEvent, _: &mut Window, cx| {
-                        view.start_width_drag(edge, cx);
+                    move |view: &mut Self, event: &MouseDownEvent, _: &mut Window, cx| {
+                        view.start_width_drag(edge, event.position, cx);
                     },
                 ),
             )
@@ -1170,7 +1282,12 @@ impl MarkdownPreviewView {
         }
     }
 
-    fn start_width_drag(&mut self, edge: WidthHandleEdge, cx: &mut Context<Self>) {
+    fn start_width_drag(
+        &mut self,
+        edge: WidthHandleEdge,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(layout) = self.width_handle_layout(cx) else {
             return;
         };
@@ -1179,7 +1296,8 @@ impl MarkdownPreviewView {
             width: layout.width,
         });
         self.width_pending = None;
-        self.width_hover_opacity = 1.;
+        self.width_hover = WidthHandleHover::for_edge(edge);
+        self.width_pointer_y = Some(position.y);
         self.width_fade = None;
         cx.stop_propagation();
         cx.notify();
@@ -1189,7 +1307,6 @@ impl MarkdownPreviewView {
         let Some(drag) = self.width_drag.take() else {
             return;
         };
-        self.width_hover_opacity = 1.;
         self.width_fade = None;
         let width = px(f32::from(drag.width).round());
         self.width_pending = Some(width);
@@ -1252,15 +1369,21 @@ impl MarkdownPreviewView {
     }
 
     fn fade_width_handles(&mut self, cx: &mut Context<Self>) {
-        if self.width_hover_opacity <= 0. {
+        let hover = self.width_hover;
+        if !hover.any_visible() {
             return;
         }
+        let Some(pointer_y) = self.width_pointer_y else {
+            return;
+        };
         self.width_fade_generation = self.width_fade_generation.wrapping_add(1);
         self.width_fade = Some(WidthHandleFade {
-            from: self.width_hover_opacity,
+            left: hover.left,
+            right: hover.right,
+            pointer_y,
             generation: self.width_fade_generation,
         });
-        self.width_hover_opacity = 0.;
+        self.width_hover = WidthHandleHover::default();
         cx.notify();
     }
 
@@ -1284,11 +1407,17 @@ impl MarkdownPreviewView {
                 drag.edge,
                 layout.available_width,
             );
-            if width != drag.width {
+            let hover = WidthHandleHover::for_edge(drag.edge);
+            let pointer_y = Some(event.position.y);
+            if width != drag.width || hover != self.width_hover || pointer_y != self.width_pointer_y
+            {
                 self.width_drag = Some(WidthDrag {
                     edge: drag.edge,
                     width,
                 });
+                self.width_hover = hover;
+                self.width_pointer_y = pointer_y;
+                self.width_fade = None;
                 cx.notify();
             }
             return;
@@ -1300,15 +1429,19 @@ impl MarkdownPreviewView {
             self.fade_width_handles(cx);
             return;
         };
-        let half = layout.width / 2. + px(WIDTH_HANDLE_GAP);
-        let distance = (event.position.x - (layout.center_x + half))
-            .abs()
-            .min((event.position.x - (layout.center_x - half)).abs());
-        let opacity = width_handle_opacity(distance);
-        if opacity <= 0. {
+        let hover = width_handle_opacities(layout.center_x, event.position.x, layout.width);
+        let pointer_y = Some(event.position.y);
+        if !hover.any_visible() {
+            self.width_pointer_y = pointer_y;
             self.fade_width_handles(cx);
-        } else if self.width_fade.is_some() || (opacity - self.width_hover_opacity).abs() > 0.001 {
-            self.width_hover_opacity = opacity;
+            return;
+        }
+        if self.width_fade.is_some()
+            || hover != self.width_hover
+            || pointer_y != self.width_pointer_y
+        {
+            self.width_hover = hover;
+            self.width_pointer_y = pointer_y;
             self.width_fade = None;
             cx.notify();
         }
@@ -2570,6 +2703,7 @@ impl Render for MarkdownPreviewView {
                         }),
                 ),
             )
+            .child(self.render_width_handle_root_probe())
             .when_some(width_handles, |this, width_handles| {
                 this.child(width_handles)
             })
@@ -5779,6 +5913,33 @@ mod width_handle_tests {
         assert_eq!(width_handle_opacity(px(100.)), 0.);
         assert!((width_handle_opacity(px(21.5)) - 0.5).abs() < 0.01);
         assert!(width_handle_opacity(px(10.)) > width_handle_opacity(px(30.)));
+    }
+
+    #[test]
+    fn vertical_opacity_fades_from_pointer_row() {
+        assert_eq!(width_handle_vertical_opacity(px(0.)), 1.);
+        assert_eq!(width_handle_vertical_opacity(px(250.)), 0.);
+        assert_eq!(width_handle_vertical_opacity(px(500.)), 0.);
+        assert!((width_handle_vertical_opacity(px(125.)) - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn only_the_near_side_becomes_visible() {
+        let center = px(700.);
+        let width = px(800.);
+        let left_line = center - width / 2. - px(WIDTH_HANDLE_GAP);
+
+        let near_left = width_handle_opacities(center, left_line + px(10.), width);
+        assert!(near_left.left > 0.);
+        assert_eq!(near_left.right, 0.);
+
+        let near_right =
+            width_handle_opacities(center, center + width / 2. + px(WIDTH_HANDLE_GAP), width);
+        assert_eq!(near_right.left, 0.);
+        assert_eq!(near_right.right, 1.);
+
+        let centered = width_handle_opacities(center, center, width);
+        assert!(!centered.any_visible());
     }
 
     #[test]
