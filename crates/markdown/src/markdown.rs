@@ -2132,6 +2132,10 @@ impl MarkdownElement {
                     .id(("markdown-image", range.start))
                     .min_w_0()
                     .max_w_full()
+                    .when(
+                        self.image_wrapper.is_some() && width.is_none() && height.is_none(),
+                        |this| this.w_full(),
+                    )
                     .when(self.style.rounded_images, |this| this.rounded_md())
                     .mr_1()
                     .mb_1()
