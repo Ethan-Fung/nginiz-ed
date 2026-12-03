@@ -94,6 +94,7 @@ impl RenderOnce for ZoomableImage {
             div()
                 .relative()
                 .self_start()
+                .min_w_0()
                 .when_some(background, |this, color| this.bg(color))
                 .child(child)
         };
@@ -303,11 +304,14 @@ mod tests {
 #[cfg(test)]
 mod interaction_tests {
     use std::cell::Cell;
+    use std::sync::Arc;
 
     use gpui::{
-        App, Context, Modifiers, ParentElement, Render, ScrollDelta, ScrollEvent, ScrollSource,
-        Styled, TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px, size,
+        App, Context, ImageSource, Modifiers, ParentElement, Render, RenderImage, ScrollDelta,
+        ScrollEvent, ScrollSource, Styled, TestAppContext, TouchPhase, VisualTestContext, Window,
+        div, img, point, px, size,
     };
+    use util::ResultExt;
 
     use super::*;
 
@@ -386,5 +390,124 @@ mod interaction_tests {
         cx.run_until_parked();
 
         assert_eq!(link_clicks.get(), 1);
+    }
+
+    struct ZoomLayoutView {
+        states: ImageZoomStates,
+        wide_image: Arc<RenderImage>,
+    }
+
+    impl Render for ZoomLayoutView {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let states = self.states.clone();
+            let state = states.borrow().get(&7).copied().unwrap_or_default();
+            let wide_image = self.wide_image.clone();
+            let view_handle = cx.entity().downgrade();
+
+            div()
+                .w(px(600.))
+                .debug_selector(|| "zoom-layout-container".to_string())
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_start()
+                .child(ZoomableImage {
+                    key: 7,
+                    state,
+                    background: None,
+                    child: div()
+                        .min_w_0()
+                        .debug_selector(|| "zoom-layout-image".to_string())
+                        .child(
+                            img(ImageSource::Render(wide_image))
+                                .max_w_full()
+                                .mr_1()
+                                .mb_1(),
+                        )
+                        .into_any_element(),
+                    states,
+                    on_notify: Rc::new(move |cx: &mut App| {
+                        view_handle.update(cx, |_view, cx| cx.notify()).log_err();
+                    }),
+                    link_url: None,
+                    on_link_click: None,
+                })
+        }
+    }
+
+    fn add_zoom_layout_view(cx: &mut TestAppContext) -> (&mut VisualTestContext, ImageZoomStates) {
+        let wide_image = cx.update(|cx| {
+            cx.svg_renderer()
+                .render_single_frame(
+                    br#"<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="10"></svg>"#,
+                    1.0,
+                )
+                .expect("test svg should render")
+        });
+        let states: ImageZoomStates = Rc::new(RefCell::new(HashMap::default()));
+        let (_, cx) = cx.add_window_view(|_, _| ZoomLayoutView {
+            states: states.clone(),
+            wide_image,
+        });
+        cx.run_until_parked();
+        (cx, states)
+    }
+
+    #[gpui::test]
+    fn wide_images_fit_the_preview_width_and_stay_centered_when_zoomed_out(
+        cx: &mut TestAppContext,
+    ) {
+        let (cx, states) = add_zoom_layout_view(cx);
+
+        let image = cx
+            .debug_bounds("zoom-layout-image")
+            .expect("image should be rendered");
+        let container = cx
+            .debug_bounds("zoom-layout-container")
+            .expect("container should be rendered");
+        assert!(
+            image.size.width <= container.size.width,
+            "wide image should fit the preview width: image {image:?}, container {container:?}"
+        );
+        assert!(
+            image.size.height < px(10.),
+            "wide image should be scaled down proportionally: image {image:?}"
+        );
+
+        let base_size = states
+            .borrow()
+            .get(&7)
+            .and_then(|state| state.base_size)
+            .expect("image base size should be captured");
+        assert_eq!(
+            base_size.width,
+            px(600.),
+            "image base width should be the preview width"
+        );
+
+        for _ in 0..6 {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(50.), px(1.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-10.))),
+                modifiers: Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+                touch_phase: TouchPhase::Moved,
+                source: ScrollSource::Pointer,
+            });
+            cx.run_until_parked();
+        }
+
+        let image = cx
+            .debug_bounds("zoom-layout-image")
+            .expect("zoomed image should be rendered");
+        let container = cx
+            .debug_bounds("zoom-layout-container")
+            .expect("container should be rendered");
+        assert!(
+            image.left() >= container.left() && image.right() <= container.right(),
+            "zoomed-out image should remain within the preview: image {image:?}, container {container:?}"
+        );
     }
 }
