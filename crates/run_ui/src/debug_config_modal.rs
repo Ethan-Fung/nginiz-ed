@@ -237,7 +237,7 @@ impl Render for DebugConfigModal {
                 .child(entry.adapter.clone())
                 .child(Label::new("请求类型"))
                 .child(entry.request.clone())
-                .child(Label::new("其余字段（JSON 对象）"))
+                .child(Label::new(i18n::tr!("其余字段（JSON 对象）")))
                 .child(entry.extra.clone());
         }
 

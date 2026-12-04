@@ -17,6 +17,7 @@ use command_palette_hooks::{
 use command_palette_settings::CommandPaletteSettings;
 
 use fuzzy_nucleo::{StringMatch, StringMatchCandidate};
+use i18n::translate_action_label;
 use gpui::{
     Action, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
     ParentElement, Render, Styled, Task, TaskExt, WeakEntity, Window, actions,
@@ -127,8 +128,10 @@ impl CommandPalette {
                     return None;
                 }
 
+                let search_name = humanize_action_name(action.name());
                 Some(Command {
-                    name: SharedString::from(humanize_action_name(action.name())),
+                    name: translate_action_label(&search_name),
+                    search_name: search_name.into(),
                     action,
                     usage: None,
                 })
@@ -165,7 +168,7 @@ impl CommandPalette {
             let Some(command_name) = delegate
                 .selected_command()
                 .filter(|command| command.usage.is_some())
-                .map(|command| command.name.clone())
+                .map(|command| command.search_name.clone())
             else {
                 return;
             };
@@ -211,6 +214,7 @@ pub struct CommandPaletteDelegate {
 
 struct Command {
     name: SharedString,
+    search_name: SharedString,
     action: Box<dyn Action>,
     usage: Option<CommandUsage>,
 }
@@ -310,6 +314,7 @@ impl Clone for Command {
     fn clone(&self) -> Self {
         Self {
             name: self.name.clone(),
+            search_name: self.search_name.clone(),
             action: self.action.boxed_clone(),
             usage: self.usage,
         }
@@ -365,6 +370,7 @@ impl CommandPaletteDelegate {
             let string = SharedString::from(string);
             commands.push(Command {
                 name: string.clone(),
+                search_name: string.clone(),
                 action,
                 usage: None,
             });
@@ -458,7 +464,7 @@ impl CommandPaletteDelegate {
             })
             .child(
                 ButtonLike::new(("remove-command-history", ix))
-                    .aria_label("Remove from Command History")
+                    .aria_label(i18n::tr!("Remove from Command History"))
                     .tooltip(Tooltip::for_action_title(
                         "Remove from Command History",
                         &RemoveSelected,
@@ -605,9 +611,14 @@ impl PickerDelegate for CommandPaletteDelegate {
             let query_for_link = query_str.to_string();
             async move {
                 for command in &mut commands {
-                    command.usage = command_usage.get(&command.name).copied();
+                    command.usage = command_usage.get(&command.search_name).copied();
                 }
                 commands.sort_by_key(|command| (Reverse(command.usage), command.name.clone()));
+
+                let match_options = || fuzzy_nucleo::StringMatchOptions {
+                    max_results: fuzzy_nucleo::MaxResults::limit::<10_000>(),
+                    ..Default::default()
+                };
 
                 let candidates = commands
                     .iter()
@@ -618,13 +629,45 @@ impl PickerDelegate for CommandPaletteDelegate {
                 let mut matches = fuzzy_nucleo::match_strings_async(
                     &candidates,
                     &query,
-                    fuzzy_nucleo::StringMatchOptions {
-                        max_results: fuzzy_nucleo::MaxResults::limit::<10_000>(),
-                        ..Default::default()
-                    },
-                    executor,
+                    match_options(),
+                    executor.clone(),
                 )
                 .await;
+
+                // English search aliases: a Chinese query never matches them, so
+                // only run the second pass for ASCII queries.
+                if !query.is_empty() && query.is_ascii() {
+                    let english_candidates = commands
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, command)| command.search_name != command.name)
+                        .map(|(ix, command)| StringMatchCandidate::new(ix, &command.search_name))
+                        .collect::<Vec<_>>();
+
+                    if !english_candidates.is_empty() {
+                        let english_matches = fuzzy_nucleo::match_strings_async(
+                            &english_candidates,
+                            &query,
+                            match_options(),
+                            executor,
+                        )
+                        .await;
+
+                        for english_match in english_matches {
+                            match matches.iter_mut().find(|existing| {
+                                existing.candidate_id == english_match.candidate_id
+                            }) {
+                                Some(existing) if english_match.score > existing.score => {
+                                    existing.score = english_match.score;
+                                    existing.positions = english_match.positions;
+                                    existing.string = english_match.string;
+                                }
+                                Some(_) => {}
+                                None => matches.push(english_match),
+                            }
+                        }
+                    }
+                }
 
                 let used_commands = commands
                     .iter()
@@ -740,11 +783,11 @@ impl PickerDelegate for CommandPaletteDelegate {
         telemetry::event!(
             "Action Invoked",
             source = "command palette",
-            action = command.name
+            action = command.search_name
         );
         self.matches.clear();
         self.commands.clear();
-        let command_name = command.name.clone();
+        let command_name = command.search_name.clone();
         let latest_query = self.latest_query.clone();
         let db = CommandPaletteDB::global(cx);
         cx.background_spawn(async move {
@@ -767,6 +810,13 @@ impl PickerDelegate for CommandPaletteDelegate {
     ) -> Option<Self::ListItem> {
         let matching_command = self.matches.get(ix)?;
         let command = self.commands.get(matching_command.candidate_id)?;
+        // Positions refer to the matched candidate string; an English alias
+        // match must not highlight offsets in the Chinese display name.
+        let highlight_positions = if matching_command.string == command.name {
+            matching_command.positions.clone()
+        } else {
+            Vec::new()
+        };
 
         Some(
             ListItem::new(ix)
@@ -780,11 +830,8 @@ impl PickerDelegate for CommandPaletteDelegate {
                         .justify_between()
                         .gap_2()
                         .child(
-                            HighlightedLabel::new(
-                                command.name.clone(),
-                                matching_command.positions.clone(),
-                            )
-                            .truncate(),
+                            HighlightedLabel::new(command.name.clone(), highlight_positions)
+                                .truncate(),
                         )
                         .child(
                             h_flex()
@@ -818,7 +865,7 @@ impl PickerDelegate for CommandPaletteDelegate {
 
         let focus_handle = &self.previous_focus_handle;
         let keybinding_buttons = if keybind.has_binding(window) {
-            Button::new("change", "Change Keybinding…")
+            Button::new("change", i18n::tr!("Change Keybinding…"))
                 .key_binding(
                     KeyBinding::for_action_in(&menu::SecondaryConfirm, focus_handle, cx)
                         .map(|kb| kb.size(rems_from_px(12_f32))),
@@ -827,7 +874,7 @@ impl PickerDelegate for CommandPaletteDelegate {
                     window.dispatch_action(menu::SecondaryConfirm.boxed_clone(), cx);
                 })
         } else {
-            Button::new("add", "Add Keybinding…")
+            Button::new("add", i18n::tr!("Add Keybinding…"))
                 .key_binding(
                     KeyBinding::for_action_in(&menu::SecondaryConfirm, focus_handle, cx)
                         .map(|kb| kb.size(rems_from_px(12_f32))),
@@ -847,7 +894,7 @@ impl PickerDelegate for CommandPaletteDelegate {
                 .border_color(cx.theme().colors().border_variant)
                 .child(keybinding_buttons)
                 .child(
-                    Button::new("run-action", "Run")
+                    Button::new("run-action", i18n::tr!("Run"))
                         .key_binding(
                             KeyBinding::for_action_in(&menu::Confirm, &focus_handle, cx)
                                 .map(|kb| kb.size(rems_from_px(12_f32))),
@@ -1375,6 +1422,7 @@ mod tests {
                 .enumerate()
                 .map(|(index, (name, action))| Command {
                     name: SharedString::from(name),
+                    search_name: SharedString::from(name),
                     action,
                     usage: (index < 2).then_some(CommandUsage {
                         last_invoked: 0,

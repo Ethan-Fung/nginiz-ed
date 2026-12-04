@@ -18,6 +18,7 @@ agent_settings.workspace = true
 collections.workspace = true
 fs.workspace = true
 fuzzy.workspace = true
+i18n.workspace = true
 gpui.workspace = true
 language_model.workspace = true
 ordered-float.workspace = true

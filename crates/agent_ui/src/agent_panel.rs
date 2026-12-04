@@ -5623,11 +5623,11 @@ impl AgentPanel {
                             .into_any_element()
                     }
                 } else {
-                    Label::new("Terminal").into_any_element()
+                    Label::new(i18n::tr!("Terminal")).into_any_element()
                 }
             }
 
-            VisibleSurface::Uninitialized => Label::new("Agent").truncate().into_any_element(),
+            VisibleSurface::Uninitialized => Label::new(i18n::tr!("Agent")).truncate().into_any_element(),
         };
 
         let toolbar_bg = cx.theme().colors().tab_bar_background;
@@ -5661,7 +5661,7 @@ impl AgentPanel {
                             .child(
                                 IconButton::new("edit_tile", IconName::Pencil)
                                     .icon_size(IconSize::Small)
-                                    .tooltip(Tooltip::text("Edit Thread Title")),
+                                    .tooltip(Tooltip::text(i18n::tr!("Edit Thread Title"))),
                             ),
                     )
             })
@@ -5778,7 +5778,7 @@ impl AgentPanel {
                         menu = menu.context(menu_action_context.clone());
 
                         if has_thread_messages {
-                            menu = menu.header("Current Thread");
+                            menu = menu.header(i18n::tr!("Current Thread"));
 
                             if let Some(conversation_view) = conversation_view.as_ref() {
                                 if can_regenerate_thread_title {
@@ -5820,7 +5820,7 @@ impl AgentPanel {
 
                         if !showing_terminal {
                             menu = menu
-                                .header("MCP Servers")
+                                .header(i18n::tr!("MCP Servers"))
                                 .action(
                                     "Add Server…",
                                     Box::new(zed_actions::OpenSettingsAt {
@@ -5838,7 +5838,7 @@ impl AgentPanel {
                                     }),
                                 )
                                 .separator()
-                                .header("Context")
+                                .header(i18n::tr!("Context"))
                                 .action("Skills", Box::new(ManageSkills));
 
                             if project_agents_md_path.is_some() || global_agents_md_loaded {
@@ -5850,9 +5850,9 @@ impl AgentPanel {
                                             h_flex()
                                                 .w_full()
                                                 .gap_1()
-                                                .child(Label::new("Open Global Rules"))
+                                                .child(Label::new(i18n::tr!("Open Global Rules")))
                                                 .child(
-                                                    Label::new("(AGENTS.md)")
+                                                    Label::new(i18n::tr!("(AGENTS.md)"))
                                                         .color(Color::Muted)
                                                         .size(LabelSize::Small),
                                                 )
@@ -5875,9 +5875,9 @@ impl AgentPanel {
                                             h_flex()
                                                 .w_full()
                                                 .gap_1()
-                                                .child(Label::new("Open Project Rules"))
+                                                .child(Label::new(i18n::tr!("Open Project Rules")))
                                                 .child(
-                                                    Label::new("(AGENTS.md)")
+                                                    Label::new(i18n::tr!("(AGENTS.md)"))
                                                         .color(Color::Muted)
                                                         .size(LabelSize::Small),
                                                 )
@@ -5999,7 +5999,7 @@ impl AgentPanel {
                 Some(ContextMenu::build(window, cx, |menu, _window, cx| {
                     menu.context(focus_handle.clone())
                         .item(
-                            ContextMenuEntry::new("Zed Agent")
+                            ContextMenuEntry::new(i18n::tr!("Zed Agent"))
                                 .when(
                                     !showing_terminal && is_agent_selected(Agent::NativeAgent),
                                     |this| this.action(Box::new(NewThread)),
@@ -6031,7 +6031,7 @@ impl AgentPanel {
                         )
                         .when(supports_terminal, |menu| {
                             menu.item(
-                                ContextMenuEntry::new("Terminal")
+                                ContextMenuEntry::new(i18n::tr!("Terminal"))
                                     .when(showing_terminal, |this| this.action(Box::new(NewThread)))
                                     .when(!showing_terminal, |this| {
                                         this.action(Box::new(NewTerminalThread))
@@ -6092,7 +6092,7 @@ impl AgentPanel {
                                 .collect::<Vec<_>>();
 
                             if !agent_items.is_empty() {
-                                menu = menu.separator().header("External Agents");
+                                menu = menu.separator().header(i18n::tr!("External Agents"));
                             }
                             for item in &agent_items {
                                 let mut entry = ContextMenuEntry::new(item.display_name.clone());
@@ -6152,7 +6152,7 @@ impl AgentPanel {
                         })
                         .separator()
                         .item(
-                            ContextMenuEntry::new("Add More Agents")
+                            ContextMenuEntry::new(i18n::tr!("Add More Agents"))
                                 .icon(IconName::Plus)
                                 .icon_color(Color::Muted)
                                 .handler({

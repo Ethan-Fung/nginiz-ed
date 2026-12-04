@@ -399,7 +399,7 @@ impl Component for AiSettingItem {
                                 "Failed to connect: connection refused",
                             )
                             .child(
-                                Button::new("logout", "Log Out")
+                                Button::new("logout", i18n::tr!("Log Out"))
                                     .style(ButtonStyle::Outlined)
                                     .label_size(LabelSize::Small),
                             ),

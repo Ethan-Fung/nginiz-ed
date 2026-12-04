@@ -132,14 +132,14 @@ impl MenuPreview {
         menu.keep_open_on_confirm(true)
             .header(format!("Confirmed {confirmations} times"))
             .item(
-                ContextMenuEntry::new("Include archived")
+                ContextMenuEntry::new(i18n::tr!("Include archived"))
                     .toggleable(IconPosition::Start, values.archived)
                     .handler(Self::handler(preview, |values| {
                         values.archived = !values.archived;
                     })),
             )
             .item(
-                ContextMenuEntry::new("Archived-only option")
+                ContextMenuEntry::new(i18n::tr!("Archived-only option"))
                     .disabled(!values.archived)
                     .handler(Self::handler(preview, |_| {})),
             )
@@ -150,7 +150,7 @@ impl MenuPreview {
                         .w_full()
                         .gap_3()
                         .justify_between()
-                        .child(Label::new("Custom counter row"))
+                        .child(Label::new(i18n::tr!("Custom counter row")))
                         .child(Label::new(confirmations.to_string()).color(Color::Muted))
                         .into_any_element()
                 },
@@ -163,14 +163,14 @@ impl MenuPreview {
         match this.example {
             Example::Standard => menu
                 .context(this.focus_handle.clone())
-                .header("Commands")
+                .header(i18n::tr!("Commands"))
                 .action("Dispatch preview action", Box::new(PreviewAction))
                 .item(
-                    ContextMenuEntry::new("Disabled command")
+                    ContextMenuEntry::new(i18n::tr!("Disabled command"))
                         .disabled(true)
                         .handler(Self::handler(preview, |_| {})),
                 )
-                .label("This label is not selectable")
+                .label(i18n::tr!("This label is not selectable"))
                 .separator()
                 .submenu("Ordinary submenu", {
                     let preview = preview.clone();
@@ -180,7 +180,7 @@ impl MenuPreview {
                 })
                 .item(
                     ContextMenuSubmenu::new("Disabled submenu", |menu, _, _| {
-                        menu.label("This submenu should not open")
+                        menu.label(i18n::tr!("This submenu should not open"))
                     })
                     .disabled(true),
                 )
@@ -199,7 +199,7 @@ impl MenuPreview {
                         let values = &preview.read(cx).values;
                         menu.keep_open_on_confirm(true)
                             .header(format!("{} remaining", values.filters.len()))
-                            .label("Select a filter to remove it")
+                            .label(i18n::tr!("Select a filter to remove it"))
                             .extend(values.filters.iter().map(|&filter| {
                                 ContextMenuEntry::new(filter)
                                     .toggleable(IconPosition::End, true)
@@ -266,7 +266,7 @@ impl MenuPreview {
                                     .w_full()
                                     .gap_3()
                                     .justify_between()
-                                    .child(Label::new("Filters").color(if disabled {
+                                    .child(Label::new(i18n::tr!("Filters")).color(if disabled {
                                         Color::Disabled
                                     } else {
                                         Color::Default
@@ -302,15 +302,15 @@ impl MenuPreview {
                 }
             }),
             Example::Content => menu
-                .header("Content variants")
+                .header(i18n::tr!("Content variants"))
                 .item(
-                    ContextMenuEntry::new("Leading colored icon")
+                    ContextMenuEntry::new(i18n::tr!("Leading colored icon"))
                         .icon(IconName::Filter)
                         .icon_color(Color::Accent)
                         .handler(Self::handler(preview, |_| {})),
                 )
                 .item(
-                    ContextMenuEntry::new("Trailing icon")
+                    ContextMenuEntry::new(i18n::tr!("Trailing icon"))
                         .icon(IconName::ArrowUpRight)
                         .icon_position(IconPosition::End)
                         .handler(Self::handler(preview, |_| {})),
@@ -324,14 +324,14 @@ impl MenuPreview {
                 )
                 .separator()
                 .item(
-                    ContextMenuEntry::new("Documentation on the right")
+                    ContextMenuEntry::new(i18n::tr!("Documentation on the right"))
                         .documentation_aside(DocumentationSide::Right, |_| {
                             v_flex()
                                 .p_3()
                                 .gap_1()
-                                .child(Label::new("Documentation aside"))
+                                .child(Label::new(i18n::tr!("Documentation aside")))
                                 .child(
-                                    Label::new("Shown on hover or keyboard selection.")
+                                    Label::new(i18n::tr!("Shown on hover or keyboard selection."))
                                         .size(LabelSize::Small),
                                 )
                                 .into_any_element()
@@ -339,17 +339,17 @@ impl MenuPreview {
                         .handler(Self::handler(preview, |_| {})),
                 )
                 .item(
-                    ContextMenuEntry::new("Disabled with documentation")
+                    ContextMenuEntry::new(i18n::tr!("Disabled with documentation"))
                         .disabled(true)
                         .documentation_aside(DocumentationSide::Left, |_| {
                             div()
                                 .p_3()
-                                .child(Label::new("Unavailable, but still explains why."))
+                                .child(Label::new(i18n::tr!("Unavailable, but still explains why.")))
                                 .into_any_element()
                         }),
                 )
                 .custom_row(|_, _| {
-                    Label::new("Non-selectable custom row")
+                    Label::new(i18n::tr!("Non-selectable custom row"))
                         .color(Color::Muted)
                         .size(LabelSize::Small)
                         .into_any_element()
@@ -359,7 +359,7 @@ impl MenuPreview {
                         h_flex()
                             .gap_2()
                             .child(Icon::new(IconName::Check).color(Color::Success))
-                            .child(Label::new("Selectable custom row"))
+                            .child(Label::new(i18n::tr!("Selectable custom row")))
                             .into_any_element()
                     },
                     Self::handler(preview, |_| {}),
@@ -383,7 +383,7 @@ impl MenuPreview {
                     Self::handler(preview, |_| {}),
                 ),
             Example::Placement => menu
-                .header("Window edges")
+                .header(i18n::tr!("Window edges"))
                 .entry("First command", None, Self::handler(preview, |_| {}))
                 .submenu("Open toward available space", {
                     let preview = preview.clone();
@@ -489,7 +489,7 @@ impl Render for MenuPreview {
                                     .border_1()
                                     .border_color(cx.theme().colors().border)
                                     .rounded_md()
-                                    .child(Label::new("Right-click menu").color(Color::Muted))
+                                    .child(Label::new(i18n::tr!("Right-click menu")).color(Color::Muted))
                             })
                             .menu(move |window, cx| {
                                 Self::open_menu(&preview, ListItemSpacing::Dense, None, window, cx)

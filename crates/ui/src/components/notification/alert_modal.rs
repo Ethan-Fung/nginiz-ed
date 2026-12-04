@@ -211,7 +211,7 @@ impl Component for AlertModal {
                                     .child(
                                         h_flex()
                                             .pl(IconSize::default().rems() + rems(0.5))
-                                            .child(Label::new("~/projects/my-project").color(Color::Muted))
+                                            .child(Label::new(i18n::tr!("~/projects/my-project")).color(Color::Muted))
                                     )
                             )
                             .child(
@@ -221,7 +221,7 @@ Review .zed/settings.json for any extensions or commands configured by this proj
                             .child(
                                 v_flex()
                                     .mt_1()
-                                    .child(Label::new("Restricted mode prevents:").color(Color::Muted))
+                                    .child(Label::new(i18n::tr!("Restricted mode prevents:")).color(Color::Muted))
                                     .child(ListBulletItem::new("Project settings from being applied"))
                                     .child(ListBulletItem::new("Language servers from running"))
                                     .child(ListBulletItem::new("MCP integrations from installing"))
@@ -232,13 +232,13 @@ Review .zed/settings.json for any extensions or commands configured by this proj
                                     .justify_between()
                                     .child(
                                         Checkbox::new("trust-parent", ToggleState::Unselected)
-                                            .label("Trust all projects in parent directory")
+                                            .label(i18n::tr!("Trust all projects in parent directory"))
                                     )
                                     .child(
                                         h_flex()
                                             .gap_1()
-                                            .child(Button::new("restricted", "Stay in Restricted Mode").color(Color::Muted))
-                                            .child(Button::new("trust", "Trust and Continue").style(ButtonStyle::Filled))
+                                            .child(Button::new("restricted", i18n::tr!("Stay in Restricted Mode")).color(Color::Muted))
+                                            .child(Button::new("trust", i18n::tr!("Trust and Continue")).style(ButtonStyle::Filled))
                                     )
                             )
                             .width(rems(40.))

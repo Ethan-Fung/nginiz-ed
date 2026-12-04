@@ -849,7 +849,7 @@ pub mod simple_message_notification {
                     )
                     .icon_size(IconSize::XSmall)
                     .icon_color(Color::Muted),
-                    Tooltip::text("More Options"),
+                    Tooltip::text(i18n::tr!("More Options")),
                 )
                 .menu(move |window, cx| {
                     let entries = entries.clone();
@@ -1636,7 +1636,7 @@ where
             Ok(value) => Some(value),
             Err(err) => {
                 log::error!("Showing error notification in workspace: {err:?}");
-                workspace.show_error(format!("Error: {err}"), cx);
+                workspace.show_error(i18n::tr!("Error: {err}", err = err).to_string(), cx);
                 None
             }
         }

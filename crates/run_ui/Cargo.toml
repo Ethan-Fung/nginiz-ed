@@ -19,6 +19,7 @@ test-support = ["gpui/test-support", "workspace/test-support"]
 anyhow.workspace = true
 collections.workspace = true
 editor.workspace = true
+i18n.workspace = true
 gpui.workspace = true
 project.workspace = true
 serde_json.workspace = true

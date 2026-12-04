@@ -2614,7 +2614,7 @@ mod tests {
                     .custom_trigger(|_, _| {
                         div()
                             .debug_selector(|| "disabled-trigger".into())
-                            .child(Label::new("Unavailable").color(Color::Disabled))
+                            .child(Label::new(i18n::tr!("Unavailable")).color(Color::Disabled))
                             .into_any_element()
                     }),
                 )
@@ -2627,8 +2627,8 @@ mod tests {
                             .debug_selector(|| "custom-trigger".into())
                             .w_full()
                             .justify_between()
-                            .child(Label::new("Group by"))
-                            .child(Label::new("Project").color(Color::Muted))
+                            .child(Label::new(i18n::tr!("Group by")))
+                            .child(Label::new(i18n::tr!("Project")).color(Color::Muted))
                             .into_any_element()
                     }),
                 )
@@ -2708,7 +2708,7 @@ mod tests {
                         menu.keep_open_on_confirm(true)
                             .header(format!("Changes: {count}"))
                             .item(
-                                ContextMenuEntry::new("Toggle")
+                                ContextMenuEntry::new(i18n::tr!("Toggle"))
                                     .toggleable(IconPosition::End, count % 2 != 0)
                                     .handler({
                                         let changes = changes.clone();
@@ -2809,14 +2809,14 @@ mod tests {
                 let remaining = remaining.clone();
                 move |menu, _, _| {
                     menu.submenu("Filters", move |menu, _, _| {
-                        let mut menu = menu.keep_open_on_confirm(true).header("Available filters");
+                        let mut menu = menu.keep_open_on_confirm(true).header(i18n::tr!("Available filters"));
                         for index in 0..remaining.get() {
                             let remaining = remaining.clone();
                             menu = menu.entry(format!("Filter {index}"), None, move |_, _| {
                                 remaining.set(remaining.get() - 1);
                             });
                         }
-                        menu.item(ContextMenuEntry::new("Unavailable").disabled(true))
+                        menu.item(ContextMenuEntry::new(i18n::tr!("Unavailable")).disabled(true))
                     })
                 }
             })
@@ -2852,8 +2852,8 @@ mod tests {
                 move |menu, _, _| {
                     let count = remaining.get();
                     menu.entry("Before", None, |_, _| {})
-                        .when(count < 2, |menu| menu.header("Updated"))
-                        .when(count == 0, |menu| menu.header("No filters"))
+                        .when(count < 2, |menu| menu.header(i18n::tr!("Updated")))
+                        .when(count == 0, |menu| menu.header(i18n::tr!("No filters")))
                         .item(
                             ContextMenuSubmenu::new(format!("Filters ({count})"), {
                                 let remaining = remaining.clone();
@@ -3511,11 +3511,11 @@ mod tests {
                 cx.open_window(Default::default(), |window, cx| {
                     let build_menu =
                         |menu: ContextMenu, _: &mut Window, _: &mut Context<ContextMenu>| {
-                            menu.header("Options")
+                            menu.header(i18n::tr!("Options"))
                                 .entry("First", None, |_, _| {})
                                 .separator()
                                 .item(
-                                    ContextMenuEntry::new("Checked")
+                                    ContextMenuEntry::new(i18n::tr!("Checked"))
                                         .toggleable(IconPosition::Start, true),
                                 )
                         };
@@ -3619,7 +3619,7 @@ mod tests {
             ContextMenu::build(window, cx, {
                 let entry_handler_calls = entry_handler_calls.clone();
                 move |menu, _, _| {
-                    menu.header("Header").entry("Entry", None, move |_, _| {
+                    menu.header(i18n::tr!("Header")).entry("Entry", None, move |_, _| {
                         entry_handler_calls.set(entry_handler_calls.get() + 1);
                     })
                 }
@@ -3657,13 +3657,13 @@ mod tests {
         let cx = cx.add_empty_window();
         let context_menu = cx.update(|window, cx| {
             ContextMenu::build(window, cx, |menu, _, _| {
-                menu.header("First header")
+                menu.header(i18n::tr!("First header"))
                     .separator()
                     .entry("First entry", None, |_, _| {})
                     .separator()
                     .separator()
                     .entry("Last entry", None, |_, _| {})
-                    .header("Last header")
+                    .header(i18n::tr!("Last header"))
             })
         });
 

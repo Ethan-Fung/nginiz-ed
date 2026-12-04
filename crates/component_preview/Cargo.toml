@@ -23,6 +23,7 @@ client.workspace = true
 collections.workspace = true
 component.workspace = true
 db.workspace = true
+i18n.workspace = true
 gpui.workspace = true
 language.workspace = true
 log.workspace = true

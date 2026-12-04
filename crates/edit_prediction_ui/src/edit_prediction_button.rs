@@ -110,7 +110,7 @@ impl Render for EditPredictionButton {
                         IconButton::new("copilot-error", icon)
                             .icon_size(IconSize::Small)
                             .tab_index(0isize)
-                            .aria_label("GitHub Copilot")
+                            .aria_label(i18n::tr!("GitHub Copilot"))
                             .on_click(cx.listener(move |_, _, window, cx| {
                                 if let Some(workspace) = Workspace::for_window(window, cx) {
                                     workspace.update(cx, |workspace, cx| {
@@ -184,7 +184,7 @@ impl Render for EditPredictionButton {
                         .trigger_with_tooltip(
                             IconButton::new("copilot-icon", icon)
                                 .tab_index(0isize)
-                                .aria_label("GitHub Copilot"),
+                                .aria_label(i18n::tr!("GitHub Copilot")),
                             |_window, cx| {
                                 Tooltip::for_action(
                                     "GitHub Copilot Edit Predictions",
@@ -237,7 +237,7 @@ impl Render for EditPredictionButton {
                             IconButton::new("codestral-icon", IconName::AiMistral)
                                 .shape(IconButtonShape::Square)
                                 .tab_index(0isize)
-                                .aria_label("Edit Prediction")
+                                .aria_label(i18n::tr!("Edit Prediction"))
                                 .when(!has_api_key, |this| {
                                     this.indicator(Indicator::dot().color(Color::Error))
                                         .indicator_border_color(Some(
@@ -283,7 +283,7 @@ impl Render for EditPredictionButton {
                             IconButton::new("openai-compatible-api-icon", IconName::AiOpenAiCompat)
                                 .shape(IconButtonShape::Square)
                                 .tab_index(0isize)
-                                .aria_label("Edit Prediction")
+                                .aria_label(i18n::tr!("Edit Prediction"))
                                 .when(!enabled, |this| {
                                     this.indicator(Indicator::dot().color(Color::Ignored))
                                         .indicator_border_color(Some(
@@ -315,7 +315,7 @@ impl Render for EditPredictionButton {
                             IconButton::new("ollama-icon", IconName::AiOllama)
                                 .shape(IconButtonShape::Square)
                                 .tab_index(0isize)
-                                .aria_label("Edit Prediction")
+                                .aria_label(i18n::tr!("Edit Prediction"))
                                 .when(!enabled, |this| {
                                     this.indicator(Indicator::dot().color(Color::Ignored))
                                         .indicator_border_color(Some(
@@ -405,11 +405,11 @@ impl Render for EditPredictionButton {
                         IconButton::new("zed-predict-pending-button", ep_icon)
                             .shape(IconButtonShape::Square)
                             .tab_index(0isize)
-                            .aria_label("Edit Predictions")
+                            .aria_label(i18n::tr!("Edit Predictions"))
                             .indicator(Indicator::dot().color(Color::Muted))
                             .indicator_border_color(Some(cx.theme().colors().status_bar_background))
                             .tooltip(move |_window, cx| {
-                                Tooltip::with_meta("Edit Predictions", None, tooltip_meta, cx)
+                                Tooltip::with_meta(i18n::tr!("Edit Predictions"), None, tooltip_meta, cx)
                             })
                             .on_click(cx.listener(move |_, _, window, cx| {
                                 telemetry::event!(
@@ -477,7 +477,7 @@ impl Render for EditPredictionButton {
                 let icon_button = IconButton::new("zed-predict-pending-button", ep_icon)
                     .shape(IconButtonShape::Square)
                     .tab_index(0isize)
-                    .aria_label("Edit Prediction")
+                    .aria_label(i18n::tr!("Edit Prediction"))
                     .when_some(indicator_color, |this, color| {
                         this.indicator(Indicator::dot().color(color))
                             .indicator_border_color(Some(cx.theme().colors().status_bar_background))
@@ -638,7 +638,7 @@ impl EditPredictionButton {
             .collect();
 
         if !providers.is_empty() {
-            menu = menu.separator().header("Providers");
+            menu = menu.separator().header(i18n::tr!("Providers"));
 
             for provider in providers {
                 let Some(name) = provider.display_name() else {
@@ -662,7 +662,7 @@ impl EditPredictionButton {
                         .disabled(is_disabled_zed_provider)
                         .when(is_disabled_zed_provider, |item| {
                             item.documentation_aside(DocumentationSide::Left, move |_cx| {
-                                Label::new("Edit predictions are disabled for this organization.")
+                                Label::new(i18n::tr!("Edit predictions are disabled for this organization."))
                                     .into_any_element()
                             })
                         })
@@ -678,7 +678,7 @@ impl EditPredictionButton {
 
     fn add_configure_providers_item(&self, menu: ContextMenu) -> ContextMenu {
         menu.separator().item(
-            ContextMenuEntry::new("Configure Providers")
+            ContextMenuEntry::new(i18n::tr!("Configure Providers"))
                 .icon(IconName::Settings)
                 .icon_position(IconPosition::Start)
                 .icon_color(Color::Muted)
@@ -756,7 +756,7 @@ impl EditPredictionButton {
         let fs = self.fs.clone();
         let line_height = window.line_height();
 
-        menu = menu.header("Show Edit Predictions For");
+        menu = menu.header(i18n::tr!("Show Edit Predictions For"));
 
         let language_state = self.language.as_ref().map(|language| {
             (
@@ -766,7 +766,7 @@ impl EditPredictionButton {
         });
 
         if let Some(editor_focus_handle) = self.editor_focus_handle.clone() {
-            let entry = ContextMenuEntry::new("This Buffer")
+            let entry = ContextMenuEntry::new(i18n::tr!("This Buffer"))
                 .toggleable(IconPosition::Start, self.editor_show_predictions)
                 .action(Box::new(editor::actions::ToggleEditPrediction))
                 .handler(move |window, cx| {
@@ -818,7 +818,7 @@ impl EditPredictionButton {
         let settings = AllLanguageSettings::get_global(cx);
 
         let globally_enabled = settings.show_edit_predictions(None, cx);
-        let entry = ContextMenuEntry::new("All Files")
+        let entry = ContextMenuEntry::new(i18n::tr!("All Files"))
             .toggleable(IconPosition::Start, globally_enabled)
             .action(workspace::ToggleEditPrediction.boxed_clone())
             .handler(|window, cx| {
@@ -833,12 +833,12 @@ impl EditPredictionButton {
 
         menu = menu
                 .separator()
-                .header("Display Modes")
+                .header(i18n::tr!("Display Modes"))
                 .item(
-                    ContextMenuEntry::new("Eager")
+                    ContextMenuEntry::new(i18n::tr!("Eager"))
                         .toggleable(IconPosition::Start, eager_mode)
                         .documentation_aside(DocumentationSide::Left, move |_| {
-                            Label::new("Display predictions inline when there are no language server completions available.").into_any_element()
+                            Label::new(i18n::tr!("Display predictions inline when there are no language server completions available.")).into_any_element()
                         })
                         .handler({
                             let fs = fs.clone();
@@ -853,7 +853,7 @@ impl EditPredictionButton {
                         }),
                 )
                 .item(
-                    ContextMenuEntry::new("Subtle")
+                    ContextMenuEntry::new(i18n::tr!("Subtle"))
                         .toggleable(IconPosition::Start, subtle_mode)
                         .documentation_aside(DocumentationSide::Left, move |_| {
                             Label::new(concat!(
@@ -876,7 +876,7 @@ impl EditPredictionButton {
                         }),
                 );
 
-        menu = menu.separator().header("Privacy");
+        menu = menu.separator().header(i18n::tr!("Privacy"));
 
         if matches!(provider, EditPredictionProvider::Zed) {
             if let Some(provider) = &self.edit_prediction_provider {
@@ -894,7 +894,7 @@ impl EditPredictionButton {
                     };
 
                     menu = menu.item(
-                        ContextMenuEntry::new("Training Data Collection")
+                        ContextMenuEntry::new(i18n::tr!("Training Data Collection"))
                             .toggleable(IconPosition::Start, data_collection.is_enabled())
                             .icon(icon_name)
                             .icon_color(icon_color)
@@ -968,7 +968,7 @@ impl EditPredictionButton {
 
                     if is_collecting && !is_open_source {
                         menu = menu.item(
-                            ContextMenuEntry::new("No data captured.")
+                            ContextMenuEntry::new(i18n::tr!("No data captured."))
                                 .disabled(true)
                                 .icon(IconName::Close)
                                 .icon_color(Color::Error)
@@ -980,7 +980,7 @@ impl EditPredictionButton {
         }
 
         menu = menu.item(
-            ContextMenuEntry::new("Configure Excluded Files")
+            ContextMenuEntry::new(i18n::tr!("Configure Excluded Files"))
                 .icon(IconName::Lock)
                 .icon_color(Color::Muted)
                 .documentation_aside(DocumentationSide::Left, |_| {
@@ -1005,7 +1005,7 @@ impl EditPredictionButton {
                     }
                 }),
         ).item(
-            ContextMenuEntry::new("View Docs")
+            ContextMenuEntry::new(i18n::tr!("View Docs"))
                 .icon(IconName::FileGeneric)
                 .icon_color(Color::Muted)
                 .handler(move |_, cx| {
@@ -1026,7 +1026,7 @@ impl EditPredictionButton {
                     edit_prediction_types::EditPredictionIconSet::new(IconName::ZedPredict)
                 });
             menu = menu.item(
-                ContextMenuEntry::new("This file is excluded.")
+                ContextMenuEntry::new(i18n::tr!("This file is excluded."))
                     .disabled(true)
                     .icon(icons.disabled)
                     .icon_size(IconSize::Small),
@@ -1043,9 +1043,9 @@ impl EditPredictionButton {
                         .current_organization_has_no_active_subscription();
             menu = menu
                 .separator()
-                .header("Actions")
+                .header(i18n::tr!("Actions"))
                 .item(
-                    ContextMenuEntry::new("Predict Edit at Cursor")
+                    ContextMenuEntry::new(i18n::tr!("Predict Edit at Cursor"))
                         .action(Box::new(ShowEditPrediction))
                         .disabled(zed_cloud_has_no_active_subscription)
                         .handler({
@@ -1099,7 +1099,7 @@ impl EditPredictionButton {
             let menu = menu
                 .separator()
                 .item(
-                    ContextMenuEntry::new("Copilot: Next Edit Suggestions")
+                    ContextMenuEntry::new(i18n::tr!("Copilot: Next Edit Suggestions"))
                         .toggleable(IconPosition::Start, next_edit_suggestions)
                         .handler({
                             let fs = self.fs.clone();
@@ -1174,7 +1174,7 @@ impl EditPredictionButton {
                             .max_w_64()
                             .h(rems_from_px(148_f32))
                             .child(render_zeta_tab_animation(cx))
-                            .child(Label::new("Edit Prediction"))
+                            .child(Label::new(i18n::tr!("Edit Prediction")))
                             .child(
                                 Label::new(description)
                                     .color(Color::Muted)
@@ -1222,8 +1222,8 @@ impl EditPredictionButton {
 
                 if mercury_payment_required {
                     menu = menu
-                        .header("Mercury")
-                        .item(ContextMenuEntry::new("Free tier limit reached").disabled(true))
+                        .header(i18n::tr!("Mercury"))
+                        .item(ContextMenuEntry::new(i18n::tr!("Free tier limit reached")).disabled(true))
                         .item(
                             ContextMenuEntry::new(
                                 "Upgrade to a paid plan to continue using the service",
@@ -1242,7 +1242,7 @@ impl EditPredictionButton {
 
                 if zed_cloud_has_no_active_subscription {
                     menu = menu
-                        .header("Zed AI")
+                        .header(i18n::tr!("Zed AI"))
                         .item(
                             ContextMenuEntry::new(
                                 "This organization has no active subscription",
@@ -1263,7 +1263,7 @@ impl EditPredictionButton {
                     menu = menu
                         .custom_entry(
                             |_window, _cx| {
-                                Label::new("Zed's edit predictions not included in the Free plan.")
+                                Label::new(i18n::tr!("Zed's edit predictions not included in the Free plan."))
                                     .size(LabelSize::Small)
                                     .color(Color::Muted)
                                     .into_any_element()
@@ -1284,7 +1284,7 @@ impl EditPredictionButton {
                     .as_ref()
                     .and_then(|provider| provider.usage(cx))
                 {
-                    menu = menu.header("Usage");
+                    menu = menu.header(i18n::tr!("Usage"));
                     menu = menu
                         .custom_entry(
                             move |_window, cx| {
@@ -1332,7 +1332,7 @@ impl EditPredictionButton {
                     menu = menu
                         .custom_entry(
                             |_window, _cx| {
-                                Label::new("Your GitHub account is less than 30 days old.")
+                                Label::new(i18n::tr!("Your GitHub account is less than 30 days old."))
                                     .size(LabelSize::Small)
                                     .color(Color::Warning)
                                     .into_any_element()
@@ -1352,7 +1352,7 @@ impl EditPredictionButton {
                     menu = menu
                         .custom_entry(
                             |_window, _cx| {
-                                Label::new("You have an outstanding invoice")
+                                Label::new(i18n::tr!("You have an outstanding invoice"))
                                     .size(LabelSize::Small)
                                     .color(Color::Warning)
                                     .into_any_element()

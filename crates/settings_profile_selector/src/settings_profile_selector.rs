@@ -345,7 +345,7 @@ impl PickerDelegate for SettingsProfileSelectorDelegate {
                 .border_t_1()
                 .border_color(cx.theme().colors().border_variant)
                 .child(
-                    Button::new("settings-profile-preview", "Preview")
+                    Button::new("settings-profile-preview", i18n::tr!("Preview"))
                         .when(self.preview.enabled, |button| button.color(Color::Accent))
                         .key_binding(
                             KeyBinding::for_action(&TogglePreview, cx).size(rems_from_px(12_f32)),

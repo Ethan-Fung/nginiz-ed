@@ -547,7 +547,7 @@ mod tests {
                     .debug_selector(|| "TRIGGER".into())
                     .child(
                         PopoverMenu::new("popover")
-                            .trigger(Button::new("trigger", "Open"))
+                            .trigger(Button::new("trigger", i18n::tr!("Open")))
                             .menu(|_, cx| {
                                 Some(cx.new(|cx| TestMenu {
                                     focus_handle: cx.focus_handle(),

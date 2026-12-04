@@ -196,8 +196,8 @@ impl ApplicationMenu {
                         .style(ButtonStyle::Subtle)
                         .icon_size(IconSize::Small)
                         .tab_index(0isize)
-                        .aria_label("Application menu"),
-                        Tooltip::text("Open Application Menu"),
+                        .aria_label(i18n::tr!("Application menu")),
+                        Tooltip::text(i18n::tr!("Open Application Menu")),
                     )
                     .with_handle(handle),
             )
@@ -525,7 +525,7 @@ mod tests {
 
         cx.update(|cx| {
             cx.set_menus(vec![
-                Menu::new("Zed").items([MenuItem::action(
+                Menu::new(i18n::tr!("Zed")).items([MenuItem::action(
                     "Settings",
                     OpenApplicationMenu(String::new()),
                 )]),

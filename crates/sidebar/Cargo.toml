@@ -29,6 +29,7 @@ editor.workspace = true
 feature_flags.workspace = true
 fs.workspace = true
 git.workspace = true
+i18n.workspace = true
 gpui.workspace = true
 itertools.workspace = true
 language_model.workspace = true

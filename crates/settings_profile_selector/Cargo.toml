@@ -14,6 +14,7 @@ doctest = false
 
 [dependencies]
 fuzzy.workspace = true
+i18n.workspace = true
 gpui.workspace = true
 picker.workspace = true
 settings.workspace = true

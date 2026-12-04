@@ -19,6 +19,7 @@ test-support = []
 anyhow.workspace = true
 db.workspace = true
 language.workspace = true
+i18n.workspace = true
 gpui.workspace = true
 menu.workspace = true
 project.workspace = true

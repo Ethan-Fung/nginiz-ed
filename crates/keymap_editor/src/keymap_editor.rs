@@ -1171,7 +1171,7 @@ impl KeymapEditor {
             base_button_style(index, IconName::Warning)
                 .icon_color(Color::Warning)
                 .disabled(true)
-                .tooltip(Tooltip::text("This action is unbound"))
+                .tooltip(Tooltip::text(i18n::tr!("This action is unbound")))
         } else if self.filter_state != FilterState::Conflicts
             && let Some(conflict) = conflict
         {
@@ -1644,7 +1644,7 @@ impl KeymapEditor {
 
                         menu = menu
                             .context(focus_handle.clone())
-                            .header("Filters")
+                            .header(i18n::tr!("Filters"))
                             .map(add_filter(
                                 "Conflicts",
                                 matches!(filter_state, FilterState::Conflicts),
@@ -1662,7 +1662,7 @@ impl KeymapEditor {
                                 None,
                             ))
                             .separator()
-                            .header("Categories")
+                            .header(i18n::tr!("Categories"))
                             .map(add_filter(
                                 "User",
                                 source_filters.user,
@@ -1709,7 +1709,7 @@ impl KeymapEditor {
                         self.keybinding_conflict_state.any_user_binding_conflicts(),
                         |this| this.indicator(Indicator::dot().color(Color::Warning)),
                     ),
-                Tooltip::text("Filters"),
+                Tooltip::text(i18n::tr!("Filters")),
             );
 
         fn add_filter(
@@ -1749,9 +1749,10 @@ struct HumanizedActionNameCache {
 impl HumanizedActionNameCache {
     fn new(cx: &App) -> Self {
         let cache = HashMap::from_iter(cx.all_action_names().iter().map(|&action_name| {
+            let humanized = command_palette::humanize_action_name(action_name);
             (
                 action_name,
-                command_palette::humanize_action_name(action_name).into(),
+                i18n::translate_action_label(&humanized),
             )
         }));
         Self { cache }
@@ -2098,7 +2099,7 @@ impl Render for KeymapEditor {
                                         self.render_filter_dropdown(focus_handle, cx)
                                     )
                                     .child(
-                                        Button::new("edit-in-json", "Edit in JSON")
+                                        Button::new("edit-in-json", i18n::tr!("Edit in JSON"))
                                             .key_binding(
                                                 ui::KeyBinding::for_action_in(&zed_actions::OpenKeymapFile, &focus_handle, cx)
                                                     .map(|kb| kb.size(rems_from_px(10_f32))),
@@ -2111,7 +2112,7 @@ impl Render for KeymapEditor {
                                             })
                                     )
                                     .child(
-                                        Button::new("create", "Create Keybinding")
+                                        Button::new("create", i18n::tr!("Create Keybinding"))
                                             .style(ButtonStyle::Outlined)
                                             .key_binding(
                                                 ui::KeyBinding::for_action_in(&OpenCreateKeybindingModal, &focus_handle, cx)
@@ -2359,7 +2360,7 @@ impl Render for KeymapEditor {
                                             },
                                         )
                                         .when(is_unbound_by_unbind, |row| {
-                                            row.tooltip(Tooltip::text("This action is unbound"))
+                                            row.tooltip(Tooltip::text(i18n::tr!("This action is unbound")))
                                         }),
                                 )
                                 .border_2()
@@ -2527,7 +2528,7 @@ impl KeybindingEditorModal {
 
         let context_editor: Entity<InputField> = cx.new(|cx| {
             let input = InputField::new(window, cx, "Keybinding Context")
-                .label("Edit Context")
+                .label(i18n::tr!("Edit Context"))
                 .label_size(LabelSize::Default);
 
             if let Some(context) = editing_keybind
@@ -2573,7 +2574,10 @@ impl KeybindingEditorModal {
 
             let humanized_names: HashMap<&'static str, SharedString> = actions
                 .iter()
-                .map(|&name| (name, command_palette::humanize_action_name(name).into()))
+                .map(|&name| {
+                    let humanized = command_palette::humanize_action_name(name);
+                    (name, i18n::translate_action_label(&humanized))
+                })
                 .collect();
 
             let action_name_to_static: HashMap<String, &'static str> = actions
@@ -2583,7 +2587,7 @@ impl KeybindingEditorModal {
 
             let editor = cx.new(|cx| {
                 let input = InputField::new(window, cx, "Type an action name")
-                    .label("Action")
+                    .label(i18n::tr!("Action"))
                     .label_size(LabelSize::Default);
 
                 let editor_entity = input.editor();
@@ -2875,8 +2879,9 @@ impl KeybindingEditorModal {
             .get_selected_action_name(cx)
             .map_err(InputError::error)?;
 
-        let humanized_action_name: SharedString =
-            command_palette::humanize_action_name(action_name).into();
+        let humanized_action_name = i18n::translate_action_label(
+            &command_palette::humanize_action_name(action_name),
+        );
 
         let action_information = ActionInformation::new(
             action_name,
@@ -3124,7 +3129,7 @@ impl Render for KeybindingEditorModal {
                                     )
                                 })
                                 .when(self.creating, |this| {
-                                    this.child(Label::new("Create Keybinding"))
+                                    this.child(Label::new(i18n::tr!("Create Keybinding")))
                                 }),
                         ),
                     )
@@ -3141,7 +3146,7 @@ impl Render for KeybindingEditorModal {
                                 .child(
                                     v_flex()
                                         .gap_1()
-                                        .child(Label::new("Edit Keystroke"))
+                                        .child(Label::new(i18n::tr!("Edit Keystroke")))
                                         .child(self.keybind_editor.clone())
                                         .child(h_flex().gap_px().when(
                                             matching_bindings_count > 0,
@@ -3167,7 +3172,7 @@ impl Render for KeybindingEditorModal {
                                                         .color(Color::Muted),
                                                 )
                                                 .child(
-                                                    Button::new("show_matching", "View")
+                                                    Button::new("show_matching", i18n::tr!("View"))
                                                         .label_size(LabelSize::Small)
                                                         .end_icon(
                                                             Icon::new(IconName::ArrowUpRight)
@@ -3189,7 +3194,7 @@ impl Render for KeybindingEditorModal {
                                     this.child(
                                         v_flex()
                                             .gap_1()
-                                            .child(Label::new("Edit Arguments"))
+                                            .child(Label::new(i18n::tr!("Edit Arguments")))
                                             .child(editor),
                                     )
                                 })
@@ -3208,10 +3213,10 @@ impl Render for KeybindingEditorModal {
                             h_flex()
                                 .gap_1()
                                 .child(
-                                    Button::new("cancel", "Cancel")
+                                    Button::new("cancel", i18n::tr!("Cancel"))
                                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                                 )
-                                .child(Button::new("save-btn", "Save").on_click(cx.listener(
+                                .child(Button::new("save-btn", i18n::tr!("Save")).on_click(cx.listener(
                                     |this, _event, _window, cx| {
                                         this.save_or_display_error(cx);
                                     },

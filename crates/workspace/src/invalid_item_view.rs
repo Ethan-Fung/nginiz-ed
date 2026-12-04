@@ -148,7 +148,7 @@ impl Render for InvalidItemView {
                         .when(self.is_local, |contents| {
                             contents.child(
                                 h_flex().justify_center().child(
-                                    Button::new("open-with-system", "Open in Default App")
+                                    Button::new("open-with-system", i18n::tr!("Open in Default App"))
                                         .on_click(move |_, _, cx| {
                                             cx.open_with_system(&abs_path);
                                         })

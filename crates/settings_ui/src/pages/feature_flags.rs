@@ -1,3 +1,4 @@
+use i18n::tr;
 use feature_flags::{FeatureFlagDescriptor, FeatureFlagStore, FeatureFlagVariant};
 use fs::Fs;
 use gpui::{ScrollHandle, prelude::*};
@@ -59,7 +60,7 @@ fn render_flag_row(
                     ))
                     .when(forced_on, |this| {
                         this.child(
-                            Label::new("enabled for all")
+                            Label::new(tr!("enabled for all"))
                                 .size(LabelSize::Small)
                                 .color(Color::Muted),
                         )

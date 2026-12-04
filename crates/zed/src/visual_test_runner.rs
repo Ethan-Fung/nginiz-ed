@@ -2866,14 +2866,14 @@ impl gpui::Render for ErrorWrappingTestView {
                     .icon(IconName::XCircle)
                     .title("An Error Happened")
                     .description(long_error_message)
-                    .actions_slot(Button::new("dismiss", "Dismiss").label_size(LabelSize::Small)),
+                    .actions_slot(Button::new("dismiss", i18n::tr!("Dismiss")).label_size(LabelSize::Small)),
             )
             .child(
                 Callout::new()
                     .severity(Severity::Error)
                     .icon(IconName::XCircle)
                     .title(long_error_message)
-                    .actions_slot(Button::new("retry", "Retry").label_size(LabelSize::Small)),
+                    .actions_slot(Button::new("retry", i18n::tr!("Retry")).label_size(LabelSize::Small)),
             )
     }
 }
@@ -2913,7 +2913,7 @@ impl gpui::Render for ThreadItemBranchNameTestView {
             .p_4()
             .gap_3()
             .child(
-                Label::new("ThreadItem Branch Names")
+                Label::new(i18n::tr!("ThreadItem Branch Names"))
                     .size(LabelSize::Large)
                     .color(Color::Default),
             )
@@ -3163,7 +3163,7 @@ impl gpui::Render for ThreadItemIconDecorationsTestView {
             .p_4()
             .gap_3()
             .child(
-                Label::new("ThreadItem Icon Decorations")
+                Label::new(i18n::tr!("ThreadItem Icon Decorations"))
                     .size(LabelSize::Large)
                     .color(Color::Default),
             )

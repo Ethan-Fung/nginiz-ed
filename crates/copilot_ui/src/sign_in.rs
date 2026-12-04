@@ -294,7 +294,7 @@ impl CopilotCodeVerification {
             )
             .child(Self::render_device_code(data, cx))
             .child(
-                Label::new("Paste this code into GitHub after clicking the button below.")
+                Label::new(i18n::tr!("Paste this code into GitHub after clicking the button below."))
                     .color(Color::Muted),
             )
             .child(
@@ -356,7 +356,7 @@ impl CopilotCodeVerification {
                             }),
                     )
                     .child(
-                        Button::new("copilot-enable-cancel-button", "Cancel")
+                        Button::new("copilot-enable-cancel-button", i18n::tr!("Cancel"))
                             .full_width()
                             .size(ButtonSize::Medium)
                             .on_click(cx.listener(|_, _, _, cx| {
@@ -373,10 +373,10 @@ impl CopilotCodeVerification {
             .justify_center()
             .child(Headline::new("Copilot Edit Predictions Enabled!").size(HeadlineSize::Large))
             .child(
-                Label::new("You're all set to use Copilot edit predictions.").color(Color::Muted),
+                Label::new(i18n::tr!("You're all set to use Copilot edit predictions.")).color(Color::Muted),
             )
             .child(
-                Button::new("copilot-enabled-done-button", "Done")
+                Button::new("copilot-enabled-done-button", i18n::tr!("Done"))
                     .full_width()
                     .style(ButtonStyle::Outlined)
                     .size(ButtonSize::Medium)
@@ -402,14 +402,14 @@ impl CopilotCodeVerification {
             )
             .child(Label::new(description).color(Color::Warning))
             .child(
-                Button::new("copilot-subscribe-button", "Subscribe on GitHub")
+                Button::new("copilot-subscribe-button", i18n::tr!("Subscribe on GitHub"))
                     .full_width()
                     .style(ButtonStyle::Outlined)
                     .size(ButtonSize::Medium)
                     .on_click(move |_, _, cx| cx.open_url(&sign_up_url)),
             )
             .child(
-                Button::new("copilot-subscribe-cancel-button", "Cancel")
+                Button::new("copilot-subscribe-cancel-button", i18n::tr!("Cancel"))
                     .full_width()
                     .size(ButtonSize::Medium)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
@@ -608,12 +608,12 @@ impl CopilotChatCodeVerification {
             .text_center()
             .child(Headline::new("Use GitHub Copilot Chat in Zed").size(HeadlineSize::Large))
             .child(
-                Label::new("Using Copilot Chat requires an active subscription on GitHub.")
+                Label::new(i18n::tr!("Using Copilot Chat requires an active subscription on GitHub."))
                     .color(Color::Muted),
             )
             .child(Self::render_device_code(&device_flow.user_code, cx))
             .child(
-                Label::new("Paste this code into GitHub after clicking the button below.")
+                Label::new(i18n::tr!("Paste this code into GitHub after clicking the button below."))
                     .color(Color::Muted),
             )
             .child(
@@ -634,7 +634,7 @@ impl CopilotChatCodeVerification {
                             }),
                     )
                     .child(
-                        Button::new("copilot-chat-enable-cancel-button", "Cancel")
+                        Button::new("copilot-chat-enable-cancel-button", i18n::tr!("Cancel"))
                             .full_width()
                             .size(ButtonSize::Medium)
                             .on_click(cx.listener(|_, _, _, cx| {
@@ -650,9 +650,9 @@ impl CopilotChatCodeVerification {
             .text_center()
             .justify_center()
             .child(Headline::new("Copilot Chat Enabled!").size(HeadlineSize::Large))
-            .child(Label::new("You're all set to use Copilot Chat.").color(Color::Muted))
+            .child(Label::new(i18n::tr!("You're all set to use Copilot Chat.")).color(Color::Muted))
             .child(
-                Button::new("copilot-chat-enabled-done-button", "Done")
+                Button::new("copilot-chat-enabled-done-button", i18n::tr!("Done"))
                     .full_width()
                     .style(ButtonStyle::Outlined)
                     .size(ButtonSize::Medium)
@@ -668,7 +668,7 @@ impl CopilotChatCodeVerification {
             .child(Headline::new("An Error Happened").size(HeadlineSize::Large))
             .child(Label::new(message.to_owned()).color(Color::Muted))
             .child(
-                Button::new("copilot-chat-error-cancel-button", "Cancel")
+                Button::new("copilot-chat-error-cancel-button", i18n::tr!("Cancel"))
                     .full_width()
                     .style(ButtonStyle::Outlined)
                     .size(ButtonSize::Medium)
@@ -955,7 +955,7 @@ impl ConfigurationView {
                     v_flex()
                         .w_full()
                         .max_w_1_2()
-                        .child(Label::new("Authenticate To Use"))
+                        .child(Label::new(i18n::tr!("Authenticate To Use")))
                         .child(
                             Label::new(description)
                                 .color(Color::Muted)

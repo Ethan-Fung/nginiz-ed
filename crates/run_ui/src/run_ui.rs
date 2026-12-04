@@ -500,7 +500,7 @@ impl Render for RunPanel {
                 v_flex()
                     .gap_1()
                     .child(Label::new(message))
-                    .child(Label::new("在 .zed/tasks.json 中配置，或点「刷新」重新读取。")),
+                    .child(Label::new(i18n::tr!("在 .zed/tasks.json 中配置，或点「刷新」重新读取。"))),
             );
         }
 

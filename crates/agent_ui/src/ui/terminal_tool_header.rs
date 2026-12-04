@@ -341,7 +341,7 @@ impl Component for TerminalToolHeader {
                 .child(
                     header.command_slot(
                         div().px_1p5().pb_1().child(
-                            Label::new("cargo build --release")
+                            Label::new(i18n::tr!("cargo build --release"))
                                 .buffer_font(cx)
                                 .size(LabelSize::XSmall),
                         ),

@@ -20,6 +20,7 @@ default = []
 client.workspace = true
 cloud_api_types.workspace = true
 component.workspace = true
+i18n.workspace = true
 gpui.workspace = true
 language_model.workspace = true
 smallvec.workspace = true

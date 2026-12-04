@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn test_single_line_leaves_printable_text_alone() {
-        let label = Label::new("main.rs").single_line();
+        let label = Label::new(i18n::tr!("main.rs")).single_line();
         assert_eq!(label.label, "main.rs");
     }
 
@@ -400,28 +400,28 @@ impl Component for Label {
                     example_group_with_title(
                         "Sizes",
                         vec![
-                            single_example("Default", Label::new("Project Explorer").into_any_element()),
-                            single_example("Small", Label::new("File: main.rs").size(LabelSize::Small).into_any_element()),
-                            single_example("Large", Label::new("Welcome to Zed").size(LabelSize::Large).into_any_element()),
+                            single_example("Default", Label::new(i18n::tr!("Project Explorer")).into_any_element()),
+                            single_example("Small", Label::new(i18n::tr!("File: main.rs")).size(LabelSize::Small).into_any_element()),
+                            single_example("Large", Label::new(i18n::tr!("Welcome to Zed")).size(LabelSize::Large).into_any_element()),
                         ],
                     ),
                     example_group_with_title(
                         "Colors",
                         vec![
-                            single_example("Default", Label::new("Status: Ready").into_any_element()),
-                            single_example("Accent", Label::new("New Update Available").color(Color::Accent).into_any_element()),
-                            single_example("Error", Label::new("Build Failed").color(Color::Error).into_any_element()),
+                            single_example("Default", Label::new(i18n::tr!("Status: Ready")).into_any_element()),
+                            single_example("Accent", Label::new(i18n::tr!("New Update Available")).color(Color::Accent).into_any_element()),
+                            single_example("Error", Label::new(i18n::tr!("Build Failed")).color(Color::Error).into_any_element()),
                         ],
                     ),
                     example_group_with_title(
                         "Styles",
                         vec![
-                            single_example("Default", Label::new("Normal Text").into_any_element()),
-                            single_example("Bold", Label::new("Important Notice").weight(gpui::FontWeight::BOLD).into_any_element()),
-                            single_example("Italic", Label::new("Code Comment").italic().into_any_element()),
-                            single_example("Strikethrough", Label::new("Deprecated Feature").strikethrough().into_any_element()),
-                            single_example("Underline", Label::new("Clickable Link").underline().into_any_element()),
-                            single_example("Inline Code", Label::new("fn main() {}").inline_code(cx).into_any_element()),
+                            single_example("Default", Label::new(i18n::tr!("Normal Text")).into_any_element()),
+                            single_example("Bold", Label::new(i18n::tr!("Important Notice")).weight(gpui::FontWeight::BOLD).into_any_element()),
+                            single_example("Italic", Label::new(i18n::tr!("Code Comment")).italic().into_any_element()),
+                            single_example("Strikethrough", Label::new(i18n::tr!("Deprecated Feature")).strikethrough().into_any_element()),
+                            single_example("Underline", Label::new(i18n::tr!("Clickable Link")).underline().into_any_element()),
+                            single_example("Inline Code", Label::new(i18n::tr!("fn main() {}")).inline_code(cx).into_any_element()),
                         ],
                     ),
                     example_group_with_title(
@@ -435,8 +435,8 @@ impl Component for Label {
                         "Special Cases",
                         vec![
                             single_example("Single Line", Label::new("Line 1\nLine 2\nLine 3").single_line().into_any_element()),
-                            single_example("Regular Truncation", div().max_w_24().child(Label::new("This is a very long file name that should be truncated: very_long_file_name_with_many_words.rs").truncate()).into_any_element()),
-                            single_example("Start Truncation", div().max_w_24().child(Label::new("zed/crates/ui/src/components/label/truncate/label/label.rs").truncate_start()).into_any_element()),
+                            single_example("Regular Truncation", div().max_w_24().child(Label::new(i18n::tr!("This is a very long file name that should be truncated: very_long_file_name_with_many_words.rs")).truncate()).into_any_element()),
+                            single_example("Start Truncation", div().max_w_24().child(Label::new(i18n::tr!("zed/crates/ui/src/components/label/truncate/label/label.rs")).truncate_start()).into_any_element()),
                         ],
                     ),
                 ])

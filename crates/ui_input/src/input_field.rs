@@ -242,11 +242,11 @@ impl Component for InputField {
 
     fn preview(window: &mut Window, cx: &mut App) -> AnyElement {
         let input_small =
-            cx.new(|cx| InputField::new(window, cx, "placeholder").label("Small Label"));
+            cx.new(|cx| InputField::new(window, cx, "placeholder").label(i18n::tr!("Small Label")));
 
         let input_regular = cx.new(|cx| {
             InputField::new(window, cx, "placeholder")
-                .label("Regular Label")
+                .label(i18n::tr!("Regular Label"))
                 .label_size(LabelSize::Default)
         });
 

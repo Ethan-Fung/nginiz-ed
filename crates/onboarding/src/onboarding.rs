@@ -8,6 +8,7 @@ use gpui::{
     FocusHandle, Focusable, Global, IntoElement, KeyContext, Render, ScrollHandle, SharedString,
     Subscription, Task, WeakEntity, Window, actions,
 };
+use i18n::tr;
 use notifications::status_toast::StatusToast;
 use project::agent_server_store::AllAgentServersSettings;
 use schemars::JsonSchema;
@@ -352,11 +353,11 @@ impl Render for Onboarding {
                                     .child(
                                         v_flex()
                                             .child(
-                                                Headline::new("Welcome to Zed")
+                                                Headline::new(tr!("Welcome to Zed"))
                                                     .size(HeadlineSize::Small),
                                             )
                                             .child(
-                                                Label::new("The editor for what's next")
+                                                Label::new(tr!("The editor for what's next"))
                                                     .color(Color::Muted)
                                                     .size(LabelSize::Small)
                                                     .italic(),
@@ -364,7 +365,7 @@ impl Render for Onboarding {
                                     ),
                             )
                             .child({
-                                Button::new("finish_setup", "Finish Setup")
+                                Button::new("finish_setup", tr!("Finish Setup"))
                                     .style(ButtonStyle::Filled)
                                     .size(ButtonSize::Medium)
                                     .width(rems_from_px(200_f32))
@@ -498,7 +499,10 @@ pub async fn handle_import_vscode_settings(
                 zlog::error!("{err:?}");
                 let _ = cx.prompt(
                     gpui::PromptLevel::Info,
-                    &format!("Could not find or load a {source} settings file"),
+                    &tr!(
+                        "Could not find or load a {source} settings file",
+                        source = source
+                    ),
                     None,
                     &["OK"],
                 );
@@ -509,14 +513,16 @@ pub async fn handle_import_vscode_settings(
     if !skip_prompt {
         let prompt = cx.prompt(
             gpui::PromptLevel::Warning,
-            &format!(
-                "Importing {} settings may overwrite your existing settings. \
-                Will import settings from {}",
-                vscode_settings.source,
-                truncate_and_remove_front(&vscode_settings.path.to_string_lossy(), 128),
+            &tr!(
+                "Importing {source} settings may overwrite your existing settings. Will import settings from {path}",
+                source = vscode_settings.source,
+                path = truncate_and_remove_front(&vscode_settings.path.to_string_lossy(), 128),
             ),
             None,
-            &["Import", "Cancel"],
+            &[
+                gpui::PromptButton::new(tr!("Import")),
+                gpui::PromptButton::new(tr!("Cancel")),
+            ],
         );
         let result = cx.spawn(async move |_| prompt.await.ok()).await;
         if result != Some(0) {
@@ -541,7 +547,10 @@ pub async fn handle_import_vscode_settings(
         .update_in(cx, |workspace, _, cx| match result {
             Ok(_) => {
                 let confirmation_toast = StatusToast::new(
-                    format!("Your {} settings were successfully imported.", source),
+                    tr!(
+                        "Your {source} settings were successfully imported.",
+                        source = source
+                    ),
                     cx,
                     |this, _| {
                         this.icon(
@@ -564,7 +573,7 @@ pub async fn handle_import_vscode_settings(
             }
             Err(_) => {
                 let error_toast = StatusToast::new(
-                    "Failed to import settings. See log for details",
+                    tr!("Failed to import settings. See log for details"),
                     cx,
                     |this, _| {
                         this.icon(
@@ -572,7 +581,7 @@ pub async fn handle_import_vscode_settings(
                                 .size(IconSize::Small)
                                 .color(Color::Error),
                         )
-                        .action("Open Log", |window, cx| {
+                        .action(tr!("Open Log"), |window, cx| {
                             window.dispatch_action(workspace::OpenLog.boxed_clone(), cx)
                         })
                         .dismiss_button(true)

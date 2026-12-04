@@ -169,11 +169,50 @@ pub enum ReduceMotionMode {
     Off,
 }
 
+/// The language used for first-party UI strings.
+///
+/// Only Simplified Chinese is available in this release. English remains the
+/// source-string fallback for missing entries, but it is not a user-selectable
+/// locale.
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    Default,
+    Serialize,
+    Deserialize,
+    PartialEq,
+    Eq,
+    JsonSchema,
+    MergeFrom,
+    strum::VariantArray,
+)]
+pub enum UiLocale {
+    /// Simplified Chinese (`zh-CN`).
+    #[default]
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+}
+
+impl UiLocale {
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::ZhCn => "zh-CN",
+        }
+    }
+}
+
+impl strum::VariantNames for UiLocale {
+    const VARIANTS: &'static [&'static str] = &["简体中文"];
+}
+
 #[with_fallible_options]
 #[derive(Debug, PartialEq, Default, Clone, Serialize, JsonSchema, MergeFrom)]
 pub struct SettingsContent {
     #[serde(flatten)]
     pub project: ProjectSettingsContent,
+
+    pub ui_locale: Option<UiLocale>,
 
     #[serde(flatten)]
     pub theme: Box<ThemeSettingsContent>,
@@ -409,7 +448,7 @@ impl SettingsContent {
 fallible_options::flattened_deserialize!(SettingsContent {
     sections: { project, theme, extension, workspace, editor, remote },
     options: {
-        call_hierarchy, command_palette, file_finder, git_panel, git_graph, tabs, tab_bar, tab_switcher, status_bar, preview_tabs, agent,
+        ui_locale, call_hierarchy, command_palette, file_finder, git_panel, git_graph, tabs, tab_bar, tab_switcher, status_bar, preview_tabs, agent,
         agent_servers, audio, auto_update, base_keymap, collaboration_panel, debugger, diagnostics,
         git,
         global_lsp_settings, image_viewer, markdown_preview, svg_preview, repl, helix_mode, hide_mouse,
@@ -1724,5 +1763,17 @@ impl std::str::FromStr for DelayMs {
             .parse::<u64>()
             .map(DelayMs)
             .with_context(|| format!("failed to parse delay duration: {s}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UiLocale;
+
+    #[test]
+    fn ui_locale_defaults_to_chinese_and_has_chinese_label() {
+        assert_eq!(UiLocale::default(), UiLocale::ZhCn);
+        assert_eq!(UiLocale::ZhCn.tag(), "zh-CN");
+        assert_eq!(<UiLocale as strum::VariantNames>::VARIANTS, &["简体中文"]);
     }
 }

@@ -204,7 +204,7 @@ impl AddToolchainState {
                             .p_1()
                             .justify_between()
                             .gap_2()
-                            .child(Label::new("Select Toolchain Path").color(Color::Muted).map(
+                            .child(Label::new(i18n::tr!("Select Toolchain Path")).color(Color::Muted).map(
                                 |this| {
                                     if is_loading {
                                         this.with_animation(
@@ -467,7 +467,7 @@ impl Render for AddToolchainState {
                             .child(
                                 v_flex()
                                     .child(
-                                        Label::new("Scope")
+                                        Label::new(i18n::tr!("Scope"))
                                             .size(LabelSize::Small)
                                             .color(Color::Muted)
                                             .mt_1()
@@ -1144,7 +1144,7 @@ impl PickerDelegate for ToolchainSelectorDelegate {
                                 }),
                         )
                         .child(
-                            Button::new("select", "Select")
+                            Button::new("select", i18n::tr!("Select"))
                                 .key_binding(KeyBinding::for_action_in(
                                     &menu::Confirm,
                                     &self.focus_handle,

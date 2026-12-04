@@ -537,11 +537,35 @@ fn general_page(cx: &App) -> SettingsPage {
         ]
     }
 
+    fn language_section() -> [SettingsPageItem; 2] {
+        [
+            SettingsPageItem::SectionHeader("Language"),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Interface language",
+                description: "The language used by the interface. Changes take effect after restarting Zed.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("ui_locale"),
+                    pick: |settings_content| settings_content.ui_locale.as_ref(),
+                    write: |settings_content, value, _| {
+                        settings_content.ui_locale = value;
+                    },
+                }),
+                metadata: Some(Box::new(SettingsFieldMetadata {
+                    should_do_titlecase: Some(false),
+                    ..Default::default()
+                })),
+                files: USER,
+            }),
+        ]
+    }
+
     SettingsPage {
         title: "General",
         items: concat_sections!(
             @vec,
             general_settings_section(cx),
+            language_section(),
             security_section(),
             workspace_restoration_section(),
             scoped_settings_section(),

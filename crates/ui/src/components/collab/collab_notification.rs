@@ -79,10 +79,10 @@ impl Component for CollabNotification {
                     .child(
                         CollabNotification::new(
                             avatar,
-                            Button::new("accept", "Accept"),
-                            Button::new("decline", "Decline"),
+                            Button::new("accept", i18n::tr!("Accept")),
+                            Button::new("decline", i18n::tr!("Decline")),
                         )
-                        .child(Label::new("the user is inviting you to a call")),
+                        .child(Label::new(i18n::tr!("the user is inviting you to a call"))),
                     )
                     .into_any_element(),
             ),
@@ -92,10 +92,10 @@ impl Component for CollabNotification {
                     .child(
                         CollabNotification::new(
                             avatar,
-                            Button::new("accept", "View"),
-                            Button::new("decline", "Ignore"),
+                            Button::new("accept", i18n::tr!("View")),
+                            Button::new("decline", i18n::tr!("Ignore")),
                         )
-                        .child(Label::new("the user is sharing their screen")),
+                        .child(Label::new(i18n::tr!("the user is sharing their screen"))),
                     )
                     .into_any_element(),
             ),
@@ -105,11 +105,11 @@ impl Component for CollabNotification {
                     .child(
                         CollabNotification::new(
                             avatar,
-                            Button::new("accept", "Open"),
-                            Button::new("decline", "Dismiss"),
+                            Button::new("accept", i18n::tr!("Open")),
+                            Button::new("decline", i18n::tr!("Dismiss")),
                         )
-                        .child(Label::new("the user is sharing a project"))
-                        .child(Label::new("zed").color(Color::Muted)),
+                        .child(Label::new(i18n::tr!("the user is sharing a project")))
+                        .child(Label::new(i18n::tr!("zed")).color(Color::Muted)),
                     )
                     .into_any_element(),
             ),
@@ -119,14 +119,14 @@ impl Component for CollabNotification {
                     .child(
                         CollabNotification::new(
                             avatar,
-                            Button::new("accept", "Accept"),
-                            Button::new("decline", "Decline"),
+                            Button::new("accept", i18n::tr!("Accept")),
+                            Button::new("decline", i18n::tr!("Decline")),
                         )
                         .child(Label::new(
                             "a_very_long_username_that_might_overflow is sharing a project in Zed:",
                         ))
                         .child(
-                            Label::new("zed-cloud, zed, edit-prediction-bench, zed.dev")
+                            Label::new(i18n::tr!("zed-cloud, zed, edit-prediction-bench, zed.dev"))
                                 .color(Color::Muted),
                         ),
                     )
@@ -141,10 +141,10 @@ impl Component for CollabNotification {
                     .child(
                         CollabNotification::new(
                             avatar,
-                            Button::new("accept", "Accept"),
-                            Button::new("decline", "Decline"),
+                            Button::new("accept", i18n::tr!("Accept")),
+                            Button::new("decline", i18n::tr!("Decline")),
                         )
-                        .child(Label::new("maxbrunsfeld wants to add you as a contact")),
+                        .child(Label::new(i18n::tr!("maxbrunsfeld wants to add you as a contact"))),
                     )
                     .into_any_element(),
             ),
@@ -154,10 +154,10 @@ impl Component for CollabNotification {
                     .child(
                         CollabNotification::new(
                             avatar,
-                            Button::new("dismiss", "Dismiss"),
-                            Button::new("close", "Close"),
+                            Button::new("dismiss", i18n::tr!("Dismiss")),
+                            Button::new("close", i18n::tr!("Close")),
                         )
-                        .child(Label::new("maxbrunsfeld accepted your contact request")),
+                        .child(Label::new(i18n::tr!("maxbrunsfeld accepted your contact request"))),
                     )
                     .into_any_element(),
             ),
@@ -167,8 +167,8 @@ impl Component for CollabNotification {
                     .child(
                         CollabNotification::new(
                             avatar,
-                            Button::new("accept", "Accept"),
-                            Button::new("decline", "Decline"),
+                            Button::new("accept", i18n::tr!("Accept")),
+                            Button::new("decline", i18n::tr!("Decline")),
                         )
                         .child(Label::new(
                             "maxbrunsfeld invited you to join the #zed channel",

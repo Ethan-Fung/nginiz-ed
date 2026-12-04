@@ -1,0 +1,80 @@
+# i18n 门禁配置
+#
+# `untranslated` 中的源文案允许译文与英文源相同（产品名、技术缩写等）。
+# 这些是「保留英文」清单，不是漏翻的豁免；新增条目需要说明理由。
+
+untranslated = [
+    "Zed",
+    "Zed Twitter",
+    "GitHub",
+    "Git",
+    "LSP",
+    "JSON",
+    "API",
+    "URL",
+    "OpenAI",
+    "Anthropic",
+    "AI",
+    "Display P3",
+    "Prettier",
+    "Shell",
+    "Vim",
+    "-click",
+    "notes",
+    "git commit --no-verify",
+    "SEARCH",
+    "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
+    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.",
+    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.",
+    "Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.",
+    "Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.",
+    "Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.",
+    "(AGENTS.md)",
+    "~/projects/my-project",
+    "其余字段（JSON 对象）",
+    "在 .zed/tasks.json 中配置，或点「刷新」重新读取。",
+    "API URL",
+    "cargo build --release",
+    "fn main() {}",
+    "GitHub Copilot",
+    "llama serve",
+    "llama.cpp",
+    "LM Studio",
+    "lms get qwen2.5-coder-7b",
+    "main.rs",
+    "Mercury",
+    "Ollama",
+    "ollama run gpt-oss:20b",
+    "Open WebUI",
+    "Pro",
+    "zed",
+    "Zed AI",
+    "zed-cloud, zed, edit-prediction-bench, zed.dev",
+    "zed/crates/ui/src/components/label/truncate/label/label.rs",
+]
+
+# 这些 namespace 的 key 在运行时查找（例如命令面板的 action 显示名），
+# `tr!` 扫描无法发现，因此不参与未使用 key 判定。
+exempt_namespaces = ["action"]
+
+# 硬编码扫描中允许保留英文的用户可见字符串（产品名、固定标识等）。
+# 新增条目必须写清为什么不需要翻译。
+hardcoded = [
+    "App",
+    "Action 1",
+    "Test Action",
+    "a\nb\rc\td",
+    "Multi-line\nText\nExample",
+    "Compact\nUI\nLabel",
+    "Line 1\nLine 2\nLine 3",
+]
+
+# 这些文件的硬编码扫描结果整体忽略。
+hardcoded_files = []
+
+# 这些文件把英文源文案放进数据里，由渲染器按 namespace 统一翻译，
+# 不逐条包 `tr!`。严格模式会把其中的 title/description/SectionHeader
+# 计为对应 namespace 的已使用 key。
+dynamic_files = [
+    "crates/settings_ui/src/page_data.rs",
+]
