@@ -1,0 +1,32 @@
+@startuml
+title 一次界面文案的查找与回退
+
+skinparam maxMessageSize 130
+
+participant "UI 调用点\n(Label / Button / Menu…)" as UI
+participant "本地化入口\ntr! / trc! / tr_dyn" as API
+participant "翻译器\nTranslator" as T
+participant "zh-CN 资源\n(编译期内嵌)" as R
+participant "英文源文案" as S
+
+UI -> API: 传入源文案、可选上下文、命名参数
+API -> T: 查找 key
+T -> R: 读取 zh-CN 译文
+alt 命中
+  R --> T: 中文模板
+  T -> T: 替换 {name} 占位符
+  T --> API: 中文 SharedString
+else 未命中 / 资源缺失
+  T -> S: 取英文源文案
+  S --> T: 英文模板
+  T -> T: 替换 {name} 占位符
+  T --> API: 英文 SharedString
+end
+API --> UI: 交给控件渲染
+
+note right of T
+  key = 源文案
+  上下文用于区分同文不同义
+  缺失时不暴露 key
+end note
+@enduml

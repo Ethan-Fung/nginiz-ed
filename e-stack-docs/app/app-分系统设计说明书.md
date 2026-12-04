@@ -7,7 +7,7 @@
 本分系统是依赖树的根：不实现编辑、协作或语言能力，只决定这些能力在什么时机、以什么顺序被创建，以及进程怎样开始和结束。
 
 1. **进程启动序列**：解析命令行、建数据目录、初始化日志、判定单实例、安装崩溃处理器、生成 `system_id`、`installation_id` 与 `Session`，然后进入 GPUI 的 `Application::run`。
-2. **全局单例注册**：在 `app.run` 的首个回调里按固定顺序注册 `SettingsStore`、`ReleaseChannel`、`Client`、`<dyn Fs>`、`GitHostingProviderRegistry`、`ThemeRegistry`/`GlobalTheme`、`AppState`、`OpenListener`、`CrashHandler` 等全局，其余 crate 用 `global(cx)` 读取。
+2. **全局单例注册**：在 `app.run` 的首个回调里按固定顺序注册 `SettingsStore`、`ReleaseChannel`、`Client`、`<dyn Fs>`、`GitHostingProviderRegistry`、`ThemeRegistry`/`GlobalTheme`、`AppState`、`OpenListener`、`CrashHandler` 等全局，其余 crate 用 `global(cx)` 读取。在 `SettingsStore` 就绪后、构建菜单/窗口之前初始化界面语言（读取 `ui_locale`，加载内嵌 `zh-CN` 资源；非法值回退并记录警告），运行期不热切换。
 3. **窗口与工作区装配**：决定窗口外观（`build_window_options`）、给每个新窗口装 `Sidebar`、给每个 `Workspace` 装状态栏项与面板（`ProjectPanel`、`OutlinePanel`、`TerminalPanel`、`GitPanel`、`CollabPanel`、`DebugPanel`、`AgentPanel`），并注册工作区级动作。
 4. **启动恢复策略**：按 `restore_on_startup` 与上次会话记录决定恢复哪些窗口；没有可恢复内容时用 `first_open` 键决定显示引导页还是普通空窗口。
 5. **打开请求路由**：把命令行参数、系统 URL、`zed://` 深链与 CLI IPC 统一收敛成 `OpenRequest`，再派发给打开路径、diff、远程、扩展、设置、git、agent 等具体功能。
@@ -18,6 +18,7 @@
 - 工作区、面板、编辑器的行为与数据 → `workspace`、`editor` 与各面板 crate；本层只做装配与生命周期。
 - 设置项定义、JSON 合并、键位文件格式与迁移 → `settings`；本层只监听变化并触发重载。
 - 主题、字体与样式 → `theme`、`theme_settings`、`ui`。
+- 界面文案的翻译与语言资源维护 → `i18n`/`ui`；本层只负责启动时初始化语言，见[《界面中文本地化-功能设计说明书》](../ui/界面中文本地化/界面中文本地化-功能设计说明书.md)。
 - 会话序列化格式与 SQLite 表结构 → `workspace`（`WorkspaceDb`、`MultiWorkspace`）；本层只调用恢复入口。
 - 登录、协作与 AI 协议 → `client`、`collab`、`agent_ui`。
 - 引导页的具体界面 → `onboarding`；本层只决定何时调用 `show_onboarding_view`。
