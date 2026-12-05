@@ -1424,7 +1424,7 @@ impl RenderOnce for BreakpointOptionsStrip {
                         .on_click(self.on_click_callback(ActiveBreakpointStripMode::Log))
                         .tooltip(|_window, cx|  {
                             Tooltip::with_meta(
-                                "Set Log Message",
+                                i18n::tr!("Set Log Message"),
                                 None,
                                 "Set log message to display (instead of stopping) when a breakpoint is hit.",
                                 cx,
@@ -1460,7 +1460,7 @@ impl RenderOnce for BreakpointOptionsStrip {
                             .on_click(self.on_click_callback(ActiveBreakpointStripMode::Condition))
                             .tooltip(|_window, cx|  {
                                 Tooltip::with_meta(
-                                    "Set Condition",
+                                    i18n::tr!("Set Condition"),
                                     None,
                                     "Set condition to evaluate when a breakpoint is hit. Program execution will stop only when the condition is met.",
                                     cx,
@@ -1495,7 +1495,7 @@ impl RenderOnce for BreakpointOptionsStrip {
                         .on_click(self.on_click_callback(ActiveBreakpointStripMode::HitCondition))
                         .tooltip(|_window, cx|  {
                             Tooltip::with_meta(
-                                "Set Hit Condition",
+                                i18n::tr!("Set Hit Condition"),
                                 None,
                                 "Set expression that controls how many hits of the breakpoint are ignored.",
                                 cx,

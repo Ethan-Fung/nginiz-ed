@@ -826,7 +826,7 @@ impl PickerDelegate for ProfilePickerDelegate {
                                             .color(Color::Warning),
                                     )
                                     .tooltip(Tooltip::text(
-                                        "Some tools are disabled. Click to review trust settings.",
+                                        i18n::tr!("Some tools are disabled. Click to review trust settings."),
                                     ))
                                     .on_click(|_, window, cx| {
                                         window.dispatch_action(

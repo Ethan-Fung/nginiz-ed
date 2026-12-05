@@ -827,9 +827,10 @@ impl Render for ConfigurationView {
                                     .child(Label::new(i18n::tr!("lms get qwen2.5-coder-7b")).inline_code(cx).color(Color::Muted).ml_1()),
                             ),
                     )
-                    .child(Label::new(
+                    .child(Label::new(i18n::tr!(
                         "Alternatively, you can connect to an LM Studio server by specifying its \
-                        URL and API key (may not be required):",
+                        URL and API key (may not be required):"
+                    )
                     ).color(Color::Muted)),
             )
             .child(self.render_api_url_editor(cx))
@@ -865,7 +866,7 @@ impl Render for ConfigurationView {
                                     this.child(
                                         Button::new(
                                             "download_lmstudio_button",
-                                            "Download LM Studio",
+                                            i18n::tr!("Download LM Studio"),
                                         )
                                         .style(ButtonStyle::OutlinedGhost)
                                         .size(ButtonSize::Medium)

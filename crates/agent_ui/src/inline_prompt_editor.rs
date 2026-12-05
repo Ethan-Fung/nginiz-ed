@@ -919,7 +919,7 @@ impl<T: 'static> PromptEditor<T> {
                                                     .icon_color(Color::Disabled)
                                                     .tooltip(move |_, cx| {
                                                         Tooltip::with_meta(
-                                                            "Good Result",
+                                                            i18n::tr!("Good Result"),
                                                             None,
                                                             "You already rated this result",
                                                             cx,
@@ -929,7 +929,7 @@ impl<T: 'static> PromptEditor<T> {
                                                 this.icon_color(Color::Muted).tooltip(
                                                     move |_, cx| {
                                                         Tooltip::for_action(
-                                                            "Good Result",
+                                                            i18n::tr!("Good Result"),
                                                             &ThumbsUpResult,
                                                             cx,
                                                         )
@@ -950,7 +950,7 @@ impl<T: 'static> PromptEditor<T> {
                                                     .icon_color(Color::Disabled)
                                                     .tooltip(move |_, cx| {
                                                         Tooltip::with_meta(
-                                                            "Bad Result",
+                                                            i18n::tr!("Bad Result"),
                                                             None,
                                                             "You already rated this result",
                                                             cx,
@@ -960,7 +960,7 @@ impl<T: 'static> PromptEditor<T> {
                                                 this.icon_color(Color::Muted).tooltip(
                                                     move |_, cx| {
                                                         Tooltip::for_action(
-                                                            "Bad Result",
+                                                            i18n::tr!("Bad Result"),
                                                             &ThumbsDownResult,
                                                             cx,
                                                         )
@@ -986,7 +986,7 @@ impl<T: 'static> PromptEditor<T> {
                                     .shape(IconButtonShape::Square)
                                     .tooltip(|_window, cx| {
                                         Tooltip::for_action(
-                                            "Execute Generated Command",
+                                            i18n::tr!("Execute Generated Command"),
                                             &menu::SecondaryConfirm,
                                             cx,
                                         )
@@ -1043,7 +1043,7 @@ impl<T: 'static> PromptEditor<T> {
             .tooltip({
                 move |_window, cx| {
                     Tooltip::for_action_in(
-                        "Close Assistant",
+                        i18n::tr!("Close Assistant"),
                         &editor::actions::Cancel,
                         &focus_handle,
                         cx,

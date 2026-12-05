@@ -160,7 +160,7 @@ impl Component for StatusToast {
         let text_example = StatusToast::new("Operation completed", cx, |this, _| this);
 
         let action_example = StatusToast::new("Update ready to install", cx, |this, _cx| {
-            this.action("Restart", |_, _| {})
+            this.action(i18n::tr!("Restart"), |_, _| {})
         });
 
         let dismiss_button_example =
@@ -195,7 +195,7 @@ impl Component for StatusToast {
                         .size(IconSize::Small)
                         .color(Color::Error),
                 )
-                .action("More Info", |_, _| {})
+                .action(i18n::tr!("More Info"), |_, _| {})
             },
         );
 
@@ -205,7 +205,7 @@ impl Component for StatusToast {
                     .size(IconSize::Small)
                     .color(Color::Warning),
             )
-            .action("More Info", |_, _| {})
+            .action(i18n::tr!("More Info"), |_, _| {})
         });
 
         let pr_example =
@@ -215,7 +215,7 @@ impl Component for StatusToast {
                         .size(IconSize::Small)
                         .color(Color::Muted),
                 )
-                .action("Open Pull Request", |_, cx| {
+                .action(i18n::tr!("Open Pull Request"), |_, cx| {
                     cx.open_url("https://github.com/")
                 })
             });

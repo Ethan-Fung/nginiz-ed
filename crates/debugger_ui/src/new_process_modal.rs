@@ -640,7 +640,7 @@ impl Render for NewProcessModal {
                             )
                             .tooltip(move |_, cx| {
                                 Tooltip::for_action_in(
-                                    "Run predefined task",
+                                    i18n::tr!("Run predefined task"),
                                     &ActivateTaskTab,
                                     &task_focus_handle,
                                     cx,
@@ -656,7 +656,7 @@ impl Render for NewProcessModal {
                             )
                             .tooltip(move |_, cx| {
                                 Tooltip::for_action_in(
-                                    "Start a predefined debug scenario",
+                                    i18n::tr!("Start a predefined debug scenario"),
                                     &ActivateDebugTab,
                                     &debug_focus_handle,
                                     cx,
@@ -681,7 +681,7 @@ impl Render for NewProcessModal {
                             )
                             .tooltip(move |_, cx| {
                                 Tooltip::for_action_in(
-                                    "Attach the debugger to a running process",
+                                    i18n::tr!("Attach the debugger to a running process"),
                                     &ActivateAttachTab,
                                     &attach_focus_handle,
                                     cx,
@@ -697,7 +697,7 @@ impl Render for NewProcessModal {
                             )
                             .tooltip(move |_, cx| {
                                 Tooltip::for_action_in(
-                                    "Launch a new process with a debugger",
+                                    i18n::tr!("Launch a new process with a debugger"),
                                     &ActivateLaunchTab,
                                     &launch_focus_handle,
                                     cx,

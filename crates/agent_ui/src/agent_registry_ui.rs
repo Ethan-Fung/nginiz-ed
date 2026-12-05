@@ -417,7 +417,7 @@ impl AgentRegistryPage {
             .icon_size(IconSize::Small)
             .tooltip(move |_, cx| {
                 Tooltip::with_meta(
-                    "Visit Agent Repository",
+                    i18n::tr!("Visit Agent Repository"),
                     None,
                     repository_for_tooltip.clone(),
                     cx,
@@ -454,7 +454,7 @@ impl AgentRegistryPage {
             .icon_size(IconSize::Small)
             .tooltip(move |_, cx| {
                 Tooltip::with_meta(
-                    "View Agent License or Terms of Service",
+                    i18n::tr!("View Agent License or Terms of Service"),
                     None,
                     license_url.clone(),
                     cx,
@@ -604,7 +604,7 @@ impl Render for AgentRegistryPage {
                             .w_full()
                             .gap_1p5()
                             .justify_between()
-                            .child(Headline::new("ACP Registry").size(HeadlineSize::Large))
+                            .child(Headline::new(i18n::tr!("ACP Registry")).size(HeadlineSize::Large))
                             .child(
                                 Button::new("learn-more", i18n::tr!("Learn More"))
                                     .style(ButtonStyle::Outlined)

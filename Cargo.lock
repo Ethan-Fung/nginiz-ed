@@ -7417,6 +7417,7 @@ version = "0.1.0"
 dependencies = [
  "editor",
  "gpui",
+ "i18n",
  "indoc",
  "language",
  "menu",
@@ -9902,6 +9903,7 @@ dependencies = [
  "file_icons",
  "fuzzy",
  "gpui",
+ "i18n",
  "language",
  "open_path_prompt",
  "picker",
@@ -10172,6 +10174,7 @@ version = "0.1.0"
 dependencies = [
  "editor",
  "gpui",
+ "i18n",
  "language",
  "picker",
  "project",
@@ -10756,6 +10759,7 @@ dependencies = [
  "editor",
  "fs",
  "gpui",
+ "i18n",
  "language",
  "log",
  "markdown",
@@ -13792,6 +13796,7 @@ name = "platform_title_bar"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "i18n",
  "project",
  "settings",
  "smallvec",
@@ -14326,6 +14331,7 @@ dependencies = [
  "git_ui",
  "git_ui_core",
  "gpui",
+ "i18n",
  "itertools 0.14.0",
  "language",
  "log",
@@ -17889,6 +17895,7 @@ version = "0.1.0"
 dependencies = [
  "file_icons",
  "gpui",
+ "i18n",
  "language",
  "log",
  "multi_buffer",
@@ -18172,6 +18179,7 @@ dependencies = [
  "editor",
  "fuzzy_nucleo",
  "gpui",
+ "i18n",
  "menu",
  "picker",
  "project",

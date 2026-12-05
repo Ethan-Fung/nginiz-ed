@@ -466,7 +466,7 @@ impl CommandPaletteDelegate {
                 ButtonLike::new(("remove-command-history", ix))
                     .aria_label(i18n::tr!("Remove from Command History"))
                     .tooltip(Tooltip::for_action_title(
-                        "Remove from Command History",
+                        i18n::tr!("Remove from Command History"),
                         &RemoveSelected,
                     ))
                     .child(

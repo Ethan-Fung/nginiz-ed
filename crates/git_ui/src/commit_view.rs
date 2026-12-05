@@ -168,7 +168,7 @@ impl Addon for CommitDiffAddon {
         menu.when_some(file_to_open, |menu, file| {
             let commit_view = self.commit_view.clone();
             menu.entry(
-                "Open File in Project",
+                i18n::tr!("Open File in Project"),
                 Some(Box::new(OpenFileAtHead)),
                 move |window, cx| {
                     commit_view
@@ -689,7 +689,7 @@ impl CommitView {
             )
             .child(
                 Label::new(
-                    "Its parent history was not fetched, so the changes it introduced cannot be shown.",
+                    i18n::tr!("Its parent history was not fetched, so the changes it introduced cannot be shown."),
                 )
                 .color(Color::Muted),
             )
@@ -714,7 +714,7 @@ impl CommitView {
                                 .style(ButtonStyle::Filled)
                                 .disabled(fetch_in_flight)
                                 .tooltip(Tooltip::text(
-                                    "Run `git fetch --unshallow` to download the full history, then show this commit's changes.",
+                                    i18n::tr!("Run `git fetch --unshallow` to download the full history, then show this commit's changes."),
                                 ))
                                 .on_click(move |_, window, cx| {
                                     let fetch = crate::commit_tooltip::fetch_unshallow(
@@ -983,7 +983,7 @@ impl CommitView {
                                     let commit_sha = commit_sha.clone();
                                     move |_, cx| {
                                         Tooltip::with_meta(
-                                            "Copy Commit SHA",
+                                            i18n::tr!("Copy Commit SHA"),
                                             None,
                                             commit_sha.clone(),
                                             cx,
@@ -1608,7 +1608,7 @@ impl Render for CommitViewToolbar {
                     .icon_size(IconSize::Small)
                     .tooltip(move |_, cx| {
                         Tooltip::for_action(
-                            "Buffer Search",
+                            i18n::tr!("Buffer Search"),
                             &zed_actions::buffer_search::Deploy::find(),
                             cx,
                         )

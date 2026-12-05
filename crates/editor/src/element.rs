@@ -2868,7 +2868,7 @@ impl EditorElement {
                         });
                     })
                     .tooltip(Tooltip::for_action_title(
-                        "Expand Excerpt",
+                        i18n::tr!("Expand Excerpt"),
                         &crate::actions::ExpandExcerpts::default(),
                     ))
                     .into_any_element();

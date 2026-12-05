@@ -207,7 +207,7 @@ impl RenderOnce for TerminalToolHeader {
                                     .icon_color(Color::Error)
                                     .tooltip(move |_window, cx| {
                                         Tooltip::with_meta(
-                                            "Stop This Command",
+                                            i18n::tr!("Stop This Command"),
                                             None,
                                             stop_description.clone(),
                                             cx,

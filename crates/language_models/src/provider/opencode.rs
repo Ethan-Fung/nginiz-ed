@@ -851,7 +851,7 @@ impl Render for ConfigurationView {
         let api_key_section = v_flex()
             .on_action(cx.listener(Self::save_api_key))
             .child(Label::new(
-                "To use OpenCode models in Zed, you need an API key:",
+                i18n::tr!("To use OpenCode models in Zed, you need an API key:"),
             ).color(Color::Muted))
             .child(
                 List::new()
@@ -921,7 +921,7 @@ impl Render for ConfigurationView {
 
             let no_subscriptions_warning = if !show_zen && !show_go {
                 Some(Banner::new().severity(Severity::Warning).child(Label::new(
-                    "No subscriptions enabled. Enable at least one subscription to use OpenCode.",
+                    i18n::tr!("No subscriptions enabled. Enable at least one subscription to use OpenCode."),
                 )))
             } else {
                 None

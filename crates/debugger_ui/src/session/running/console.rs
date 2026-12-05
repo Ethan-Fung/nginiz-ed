@@ -363,7 +363,7 @@ impl Console {
                                 .when_some(keybinding_target.clone(), |el, keybinding_target| {
                                     el.context(keybinding_target)
                                 })
-                                .action("Watch Expression", WatchExpression.boxed_clone())
+                                .action(i18n::tr!("Watch Expression"), WatchExpression.boxed_clone())
                         }))
                     })
                 },
@@ -482,7 +482,7 @@ impl Render for Console {
 
                                 move |_window, cx| {
                                     Tooltip::for_action_in(
-                                        "Evaluate",
+                                        i18n::tr!("Evaluate"),
                                         &Confirm,
                                         &query_focus_handle,
                                         cx,

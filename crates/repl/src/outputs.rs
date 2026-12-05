@@ -198,7 +198,7 @@ impl Output {
 
                     el.child(
                         CopyButton::new(("copy-output", v.entity_id()), "")
-                            .tooltip_label("Copy Output")
+                            .tooltip_label(i18n::tr!("Copy Output"))
                             .custom_on_click(move |window, cx| {
                                 if let Some(clipboard_item) = v.clipboard_content(window, cx) {
                                     cx.write_to_clipboard(clipboard_item);
@@ -320,7 +320,7 @@ impl Output {
                             let full_error = format!("{}: {}\n{}", ename, evalue, traceback_text);
 
                             CopyButton::new("copy-full-error", full_error)
-                                .tooltip_label("Copy Full Error")
+                                .tooltip_label(i18n::tr!("Copy Full Error"))
                         })
                         .child(
                             IconButton::new(

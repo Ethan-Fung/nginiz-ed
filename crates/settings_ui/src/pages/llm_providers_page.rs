@@ -833,7 +833,7 @@ fn render_model(
         .child(render_model_capabilities(kind, model, index, window, cx))
         .when(model_count > 1, |this| {
             this.child(
-                Button::new(("remove-model", index), "Remove Model")
+                Button::new(("remove-model", index), i18n::tr!("Remove Model"))
                     .start_icon(
                         Icon::new(IconName::Trash)
                             .size(IconSize::XSmall)

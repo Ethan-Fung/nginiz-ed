@@ -140,7 +140,7 @@ impl Render for EditPredictionButton {
                             }))
                             .tooltip(|_window, cx| {
                                 Tooltip::for_action(
-                                    "GitHub Copilot Edit Predictions",
+                                    i18n::tr!("GitHub Copilot Edit Predictions"),
                                     &ToggleMenu,
                                     cx,
                                 )
@@ -187,7 +187,7 @@ impl Render for EditPredictionButton {
                                 .aria_label(i18n::tr!("GitHub Copilot")),
                             |_window, cx| {
                                 Tooltip::for_action(
-                                    "GitHub Copilot Edit Predictions",
+                                    i18n::tr!("GitHub Copilot Edit Predictions"),
                                     &ToggleMenu,
                                     cx,
                                 )
@@ -252,7 +252,7 @@ impl Render for EditPredictionButton {
                                 }),
                             move |_window, cx| {
                                 Tooltip::with_meta(
-                                    "Edit Prediction",
+                                    i18n::tr!("Edit Prediction"),
                                     Some(&ToggleMenu),
                                     tooltip_meta,
                                     cx,
@@ -335,7 +335,7 @@ impl Render for EditPredictionButton {
                                 };
 
                                 Tooltip::with_meta(
-                                    "Edit Prediction",
+                                    i18n::tr!("Edit Prediction"),
                                     Some(&ToggleMenu),
                                     tooltip_meta,
                                     cx,
@@ -499,7 +499,7 @@ impl Render for EditPredictionButton {
                             };
 
                             Tooltip::with_meta(
-                                "Edit Prediction",
+                                i18n::tr!("Edit Prediction"),
                                 Some(&ToggleMenu),
                                 description,
                                 cx,
@@ -709,7 +709,7 @@ impl EditPredictionButton {
         ContextMenu::build(window, cx, |menu, _, cx| {
             let menu = menu
                 .entry(
-                    "Sign In to Copilot Edit Predictions",
+                    i18n::tr!("Sign In to Copilot Edit Predictions"),
                     None,
                     move |window, cx| {
                         telemetry::event!(
@@ -728,7 +728,7 @@ impl EditPredictionButton {
                         }
                     },
                 )
-                .entry("Disable Copilot Edit Predictions", None, {
+                .entry(i18n::tr!("Disable Copilot Edit Predictions"), None, {
                     let fs = fs.clone();
                     move |_window, cx| {
                         telemetry::event!(
@@ -1066,7 +1066,7 @@ impl EditPredictionButton {
                 .context(editor_focus_handle)
                 .when(
                     cx.has_flag::<PredictEditsRatePredictionsFeatureFlag>(),
-                    |this| this.action("Rate Predictions", RatePredictions.boxed_clone()),
+                    |this| this.action(i18n::tr!("Rate Predictions"), RatePredictions.boxed_clone()),
                 );
         }
 
@@ -1123,7 +1123,7 @@ impl EditPredictionButton {
                     "Go to Copilot Settings",
                     OpenBrowser { url: settings_url }.boxed_clone(),
                 )
-                .entry("Sign Out", None, |window, cx| {
+                .entry(i18n::tr!("Sign Out"), None, |window, cx| {
                     if let Some(auth) = copilot::GlobalCopilotAuth::try_global(cx) {
                         copilot_ui::initiate_sign_out(auth.0.clone(), window, cx);
                     }
@@ -1183,7 +1183,7 @@ impl EditPredictionButton {
                             .into_any_element()
                     })
                     .separator()
-                    .entry("Sign In", None, |window, cx| {
+                    .entry(i18n::tr!("Sign In"), None, |window, cx| {
                         telemetry::event!(
                             "Edit Prediction Menu Action",
                             action = "sign_in",
@@ -1226,7 +1226,7 @@ impl EditPredictionButton {
                         .item(ContextMenuEntry::new(i18n::tr!("Free tier limit reached")).disabled(true))
                         .item(
                             ContextMenuEntry::new(
-                                "Upgrade to a paid plan to continue using the service",
+                                i18n::tr!("Upgrade to a paid plan to continue using the service"),
                             )
                             .disabled(true),
                         )
@@ -1245,13 +1245,13 @@ impl EditPredictionButton {
                         .header(i18n::tr!("Zed AI"))
                         .item(
                             ContextMenuEntry::new(
-                                "This organization has no active subscription",
+                                i18n::tr!("This organization has no active subscription"),
                             )
                             .disabled(true),
                         )
                         .item(
                             ContextMenuEntry::new(
-                                "Switch organizations or configure another provider to use edit predictions",
+                                i18n::tr!("Switch organizations or configure another provider to use edit predictions"),
                             )
                             .disabled(true),
                         )
@@ -1270,7 +1270,7 @@ impl EditPredictionButton {
                             },
                             |_window, cx| cx.open_url(&zed_urls::upgrade_to_zed_pro_url(cx)),
                         )
-                        .entry("Upgrade to Pro", None, |_window, cx| {
+                        .entry(i18n::tr!("Upgrade to Pro"), None, |_window, cx| {
                             telemetry::event!(
                                 "Edit Prediction Menu Action",
                                 action = "upsell_clicked",
@@ -1318,7 +1318,7 @@ impl EditPredictionButton {
                             move |_, cx| cx.open_url(&zed_urls::account_url(cx)),
                         )
                         .when(usage.over_limit(), |menu| -> ContextMenu {
-                            menu.entry("Subscribe to increase your limit", None, |_window, cx| {
+                            menu.entry(i18n::tr!("Subscribe to increase your limit"), None, |_window, cx| {
                                 telemetry::event!(
                                     "Edit Prediction Menu Action",
                                     action = "upsell_clicked",
@@ -1339,7 +1339,7 @@ impl EditPredictionButton {
                             },
                             |_window, cx| cx.open_url(&zed_urls::account_url(cx)),
                         )
-                        .entry("Upgrade to Zed Pro or contact us.", None, |_window, cx| {
+                        .entry(i18n::tr!("Upgrade to Zed Pro or contact us."), None, |_window, cx| {
                             telemetry::event!(
                                 "Edit Prediction Menu Action",
                                 action = "upsell_clicked",
@@ -1362,7 +1362,7 @@ impl EditPredictionButton {
                             },
                         )
                         .entry(
-                            "Check your payment status or contact us at billing-support@zed.dev to continue using this feature.",
+                            i18n::tr!("Check your payment status or contact us at billing-support@zed.dev to continue using this feature."),
                             None,
                             |_window, cx| {
                                 cx.open_url(&zed_urls::account_url(cx))
@@ -1390,9 +1390,9 @@ impl EditPredictionButton {
                     let preferred_for_submenu = preferred.clone();
                     menu = menu
                         .separator()
-                        .submenu("Experiment", move |menu, _window, _cx| {
+                        .submenu(i18n::tr!("Experiment"), move |menu, _window, _cx| {
                             let mut menu = menu.toggleable_entry(
-                                "Default",
+                                i18n::tr!("Default"),
                                 preferred_for_submenu.is_none(),
                                 IconPosition::Start,
                                 None,

@@ -471,7 +471,7 @@ impl TitleBar {
                         if is_muted {
                             if is_deafened {
                                 Tooltip::with_meta(
-                                    "Unmute Microphone",
+                                    i18n::tr!("Unmute Microphone"),
                                     None,
                                     "Audio will be unmuted",
                                     cx,
@@ -581,7 +581,7 @@ impl TitleBar {
                                 if is_shared {
                                     this.tooltip(move |_, cx| {
                                         Tooltip::with_meta(
-                                            "Unshare Project",
+                                            i18n::tr!("Unshare Project"),
                                             None,
                                             unshare_meta.clone(),
                                             cx,
@@ -594,12 +594,12 @@ impl TitleBar {
                                     ))
                                 } else if is_sharing_disabled {
                                     this.disabled(true).tooltip(Tooltip::text(
-                                        "This project may not be shared in a public channel.",
+                                        i18n::tr!("This project may not be shared in a public channel."),
                                     ))
                                 } else {
                                     this.tooltip(move |_, cx| {
                                         Tooltip::with_meta(
-                                            "Share Project",
+                                            i18n::tr!("Share Project"),
                                             None,
                                             share_meta.clone(),
                                             cx,

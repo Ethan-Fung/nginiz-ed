@@ -738,7 +738,7 @@ impl GitPanel {
             // The check goes at the end so "Uncommitted" lines up with the
             // submenu trigger, which has no check slot.
             menu.toggleable_entry(
-                "Uncommitted",
+                i18n::tr!("Uncommitted"),
                 !is_branch_mode,
                 IconPosition::End,
                 Some(ShowUncommittedChanges.boxed_clone()),
@@ -753,7 +753,7 @@ impl GitPanel {
                     }
                 },
             )
-            .submenu("Compare Against Base", move |menu, window, cx| {
+            .submenu(i18n::tr!("Compare Against Base"), move |menu, window, cx| {
                 Self::compare_against_base_submenu(menu, panel.clone(), window, cx)
             })
         })
@@ -861,7 +861,7 @@ impl GitPanel {
                 .context(self.focus_handle.clone())
                 .when(is_file_or_bulk, |context_menu| {
                     context_menu
-                        .action("Open Diff", menu::Confirm.boxed_clone())
+                        .action(i18n::tr!("Open Diff"), menu::Confirm.boxed_clone())
                         .action(titles.view_file, ViewFile.boxed_clone())
                         .separator()
                 })

@@ -384,24 +384,47 @@ fn find_hardcoded_strings(paths: &[PathBuf], allowlist: &Allowlist) -> Result<Ve
             if display.contains("/tests/")
                 || display.contains("/fixtures/")
                 || display.contains("/examples/")
+                || display.ends_with("_tests.rs")
+                || display.ends_with("_test.rs")
             {
                 continue;
             }
             let source = fs::read_to_string(&file)
                 .with_context(|| format!("failed to read {}", file.display()))?;
-            for (line_number, line) in source.lines().enumerate() {
-                if line.trim_start().starts_with("//") {
-                    continue;
-                }
-                for pattern in &patterns {
-                    let Some(captures) = pattern.captures(line) else {
-                        continue;
-                    };
+            let test_ranges = test_module_ranges(&source);
+            let mut reported: HashSet<(usize, String)> = HashSet::new();
+            for pattern in &patterns {
+                // Scan the whole file rather than line by line: menu builders
+                // routinely put the label on the line after `entry(`/`action(`,
+                // and a per-line scan silently accepts those literals.
+                for captures in pattern.captures_iter(&source) {
                     let literal = unescape_rust_literal(&captures[1]);
                     if !needs_translation(&literal) || allowed.contains(literal.as_str()) {
                         continue;
                     }
-                    findings.push(format!("{display}:{} `{literal}`", line_number + 1));
+                    let match_start = captures
+                        .get(0)
+                        .map(|whole| whole.start())
+                        .unwrap_or_else(|| captures.get(1).map(|m| m.start()).unwrap_or(0));
+                    let line_number = source[..match_start].matches('\n').count() + 1;
+                    let line_start = source[..match_start].rfind('\n').map_or(0, |i| i + 1);
+                    let line_end = source[match_start..]
+                        .find('\n')
+                        .map_or(source.len(), |i| match_start + i);
+                    if source[line_start..line_end].trim_start().starts_with("//") {
+                        continue;
+                    }
+                    // Test-only modules and helpers carry fixture strings, not
+                    // shipped UI copy.
+                    if test_ranges
+                        .iter()
+                        .any(|(start, end)| *start <= match_start && match_start <= *end)
+                    {
+                        continue;
+                    }
+                    if reported.insert((line_number, literal.clone())) {
+                        findings.push(format!("{display}:{line_number} `{literal}`"));
+                    }
                 }
             }
         }
@@ -410,19 +433,62 @@ fn find_hardcoded_strings(paths: &[PathBuf], allowlist: &Allowlist) -> Result<Ve
     Ok(findings)
 }
 
+/// Byte ranges covered by `#[cfg(test)]` items.
+///
+/// Test-only modules and helpers carry fixture strings rather than shipped UI
+/// copy, so the hardcoded scan skips them.
+fn test_module_ranges(source: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    for marker in source.match_indices("#[cfg(test)]") {
+        let Some(brace_offset) = source[marker.0..].find('{') else {
+            continue;
+        };
+        // `#[cfg(test)] use ...;` and similar items have no block; without this
+        // guard the next unrelated `{` would extend the range over real code.
+        if source[marker.0..marker.0 + brace_offset].contains(';') {
+            continue;
+        }
+        let brace = marker.0 + brace_offset;
+        let mut depth = 0usize;
+        for (offset, character) in source[brace..].char_indices() {
+            match character {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        ranges.push((marker.0, brace + offset));
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    ranges
+}
+
 fn hardcoded_patterns() -> Vec<regex::Regex> {
     [
-        r#"Label::new\("((?:[^"\\]|\\.)*)"\)"#,
-        r#"Tooltip::(?:text|new)\("((?:[^"\\]|\\.)*)"\)"#,
-        r#"Tooltip::with_meta\("((?:[^"\\]|\\.)*)""#,
-        r#"MenuItem::action\("((?:[^"\\]|\\.)*)""#,
-        r#"ContextMenuEntry::new\("((?:[^"\\]|\\.)*)""#,
-        r#"(?:^|[^A-Za-z_])Menu::new\("((?:[^"\\]|\\.)*)""#,
-        r#"\.label\("((?:[^"\\]|\\.)*)"\)"#,
-        r#"\.header\("((?:[^"\\]|\\.)*)"\)"#,
-        r#"\.placeholder\("((?:[^"\\]|\\.)*)"\)"#,
-        r#"\.aria_label\("((?:[^"\\]|\\.)*)"\)"#,
+        r#"Label::new\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"Tooltip::(?:text|new)\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"Tooltip::with_meta\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"MenuItem::action\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"ContextMenuEntry::new\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"(?:^|[^A-Za-z_])Menu::new\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"\.label\(\s*"((?:[^"\\]|\\.)*)"\)"#,
+        r#"\.header\(\s*"((?:[^"\\]|\\.)*)"\)"#,
+        r#"\.placeholder\(\s*"((?:[^"\\]|\\.)*)"\)"#,
+        r#"\.aria_label\(\s*"((?:[^"\\]|\\.)*)"\)"#,
         r#"Button::new\(\s*"(?:[^"\\]|\\.)*"\s*,\s*"((?:[^"\\]|\\.)*)""#,
+        r#"\.entry\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"\.entry_with_end_slot(?:_on_hover)?\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"\.toggleable_entry(?:_disabled_when)?\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"\.action\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"\.action_disabled_when\([^,]*,\s*"((?:[^"\\]|\\.)*)""#,
+        r#"\.submenu(?:_with_icon)?\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"Tooltip::for_action(?:_with_meta)?\(\s*"((?:[^"\\]|\\.)*)""#,
+        r#"\.tooltip_label\(\s*"((?:[^"\\]|\\.)*)"\)"#,
+        r#"Button::new\(\s*\([^)]*\)\s*,\s*"((?:[^"\\]|\\.)*)""#,
     ]
     .iter()
     .map(|pattern| regex::Regex::new(pattern).expect("valid hardcoded pattern"))
@@ -499,12 +565,42 @@ fn unescape_rust_literal(value: &str) -> String {
     let mut characters = value.char_indices().peekable();
     while let Some((_, character)) = characters.next() {
         if character != '\\' {
+            // Rust normalizes a source CRLF to a single newline inside string
+            // literals; matching that keeps resource keys stable across
+            // checkouts with different line endings.
+            if character == '\r' {
+                continue;
+            }
             result.push(character);
             continue;
         }
 
         match characters.next().map(|(_, ch)| ch) {
             Some('n') => result.push('\n'),
+            // A backslash followed by a newline (optionally CRLF) strips the
+            // newline and the next line's leading whitespace, so the resource
+            // key matches the string users actually see.
+            Some('\n') => {
+                while let Some((_, ch)) = characters.peek().copied() {
+                    if ch == ' ' || ch == '\t' {
+                        characters.next();
+                    } else {
+                        break;
+                    }
+                }
+            }
+            Some('\r') => {
+                if characters.peek().map(|(_, ch)| *ch) == Some('\n') {
+                    characters.next();
+                }
+                while let Some((_, ch)) = characters.peek().copied() {
+                    if ch == ' ' || ch == '\t' {
+                        characters.next();
+                    } else {
+                        break;
+                    }
+                }
+            }
             Some('t') => result.push('\t'),
             Some('r') => result.push('\r'),
             Some('0') => result.push('\0'),

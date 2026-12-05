@@ -755,7 +755,7 @@ impl ConfigureContextServerModal {
                                     .size(IconSize::Small)
                                     .color(Color::Muted),
                             )
-                            .action("Dismiss", |_, _| {})
+                            .action(i18n::tr!("Dismiss"), |_, _| {})
                         },
                     );
 
@@ -888,7 +888,7 @@ impl ConfigureContextServerModal {
                                 let repository_url = repository_url.clone();
                                 move |_window, cx| {
                                     Tooltip::with_meta(
-                                        "Open Repository",
+                                        i18n::tr!("Open Repository"),
                                         None,
                                         repository_url.clone(),
                                         cx,
@@ -1019,7 +1019,7 @@ impl ConfigureContextServerModal {
                     )
                     .child(
                         Label::new(
-                            "Enter your OAuth client secret, or leave empty for public clients",
+                            i18n::tr!("Enter your OAuth client secret, or leave empty for public clients"),
                         )
                         .size(LabelSize::Small)
                         .color(Color::Muted),

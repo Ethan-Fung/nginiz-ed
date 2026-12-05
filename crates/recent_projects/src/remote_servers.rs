@@ -2435,7 +2435,7 @@ impl RemoteServerProjects {
                             .pb_1()
                             .child(
                                 ModalHeader::new().child(
-                                    Headline::new("Dev Containers").size(HeadlineSize::XSmall),
+                                    Headline::new(i18n::tr!("Dev Containers")).size(HeadlineSize::XSmall),
                                 ),
                             )
                             .child(ListSeparator)
@@ -2532,7 +2532,7 @@ impl RemoteServerProjects {
                                     .gap_1()
                                     .child(
                                         Label::new(
-                                            "Enter the command you use to SSH into this server.",
+                                            i18n::tr!("Enter the command you use to SSH into this server."),
                                         )
                                         .color(Color::Muted)
                                         .size(LabelSize::Small),
