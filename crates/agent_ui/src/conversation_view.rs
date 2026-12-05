@@ -3396,7 +3396,7 @@ impl ConversationView {
             .child(
                 Button::new("copy-saved-agent-input", i18n::tr!("Copy Saved Input"))
                     .tooltip(Tooltip::text(
-                        "Copy the original content and receipt evidence as JSON",
+                        i18n::tr!("Copy the original content and receipt evidence as JSON"),
                     ))
                     .on_click(cx.listener(|this, _, window, cx| {
                         match ThreadRecovery::to_json(
@@ -3918,7 +3918,7 @@ impl ConversationView {
     fn create_copy_button(&self, message: impl Into<String>) -> impl IntoElement {
         let message = message.into();
 
-        CopyButton::new("copy-error-message", message).tooltip_label("Copy Error Message")
+        CopyButton::new("copy-error-message", message).tooltip_label(i18n::tr!("Copy Error Message"))
     }
 
     pub(crate) fn reauthenticate(&mut self, window: &mut Window, cx: &mut Context<Self>) {

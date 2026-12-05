@@ -302,7 +302,7 @@ impl AcpTools {
 
         ContextMenu::build(window, cx, move |mut menu, _window, _cx| {
             if entries.is_empty() {
-                return menu.entry("No active connections", None, |_, _| {});
+                return menu.entry(i18n::tr!("No active connections"), None, |_, _| {});
             }
 
             for entry in &entries {
@@ -743,7 +743,7 @@ impl Render for AcpTools {
                             )
                             .child(
                                 CopyButton::new("copy-all-messages", copied_messages)
-                                    .tooltip_label("Copy All Messages")
+                                    .tooltip_label(i18n::tr!("Copy All Messages"))
                                     .disabled(!has_messages),
                             )
                             .child(
@@ -764,7 +764,7 @@ impl Render for AcpTools {
                             .size_full()
                             .justify_center()
                             .items_center()
-                            .child("No messages recorded yet")
+                            .child(i18n::tr!("No messages recorded yet"))
                             .into_any()
                     } else {
                         div()
@@ -796,7 +796,7 @@ impl Render for AcpTools {
                         .size_full()
                         .justify_center()
                         .items_center()
-                        .child("No active connection")
+                        .child(i18n::tr!("No active connection"))
                         .into_any(),
                 },
             })

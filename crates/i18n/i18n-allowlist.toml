@@ -67,10 +67,39 @@ hardcoded = [
     "Multi-line\nText\nExample",
     "Compact\nUI\nLabel",
     "Line 1\nLine 2\nLine 3",
+    # 模型提供方名称，产品名不翻译。
+    "OpenAI",
+    "Anthropic",
+    # 元素 id，不是用户可见文案。
+    "copy-link-btn",
+    # 命令原文，按术语表保留英文。
+    "git init",
 ]
 
 # 这些文件的硬编码扫描结果整体忽略。
-hardcoded_files = []
+# 两类文件：设置/启动配置的 JSON 键与 CLI 输出标记（不是 UI 文案），
+# 以及 `Component::preview` 组件演示夹具（只在组件预览工具里渲染）。
+hardcoded_files = [
+    "crates/component_preview/src/component_preview.rs",
+    "crates/dap_adapters/src/codelldb.rs",
+    "crates/dap_adapters/src/gdb.rs",
+    "crates/dap_adapters/src/go.rs",
+    "crates/dap_adapters/src/javascript.rs",
+    "crates/dap_adapters/src/python.rs",
+    "crates/edit_prediction_cli/src/filter_languages.rs",
+    "crates/language_model_core/src/tool_schema.rs",
+    "crates/languages/src/eslint.rs",
+    "crates/languages/src/go.rs",
+    "crates/languages/src/python.rs",
+    "crates/languages/src/rust.rs",
+    "crates/migrator/src/migrations/m_2026_02_02/settings.rs",
+    "crates/migrator/src/migrations/m_2026_09_29/settings.rs",
+    "crates/ui/src/components/button/copy_button.rs",
+    "crates/ui/src/components/collab/collab_notification.rs",
+    "crates/ui/src/components/context_menu/preview.rs",
+    "crates/ui/src/components/dropdown_menu.rs",
+    "crates/ui/src/components/label/highlighted_label.rs",
+]
 
 # 这些文件把英文源文案放进数据里，由渲染器按 namespace 统一翻译，
 # 不逐条包 `tr!`。严格模式会把其中的 title/description/SectionHeader

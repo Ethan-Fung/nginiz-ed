@@ -1213,9 +1213,10 @@ impl ConfigurationView {
         v_flex()
             .gap_2()
             .child(
-                Label::new(
+                Label::new(i18n::tr!(
                     "Run open models locally with llama.cpp's built-in server, or connect to a \
-                remote llama.cpp server.",
+                remote llama.cpp server."
+                ),
                 )
                 .color(Color::Muted),
             )
@@ -1242,9 +1243,10 @@ impl ConfigurationView {
                     ),
             )
             .child(
-                Label::new(
+                Label::new(i18n::tr!(
                     "Alternatively, you can connect to a remote llama.cpp server by specifying its \
-                URL and API key (set with --api-key, may not be required):",
+                URL and API key (set with --api-key, may not be required):"
+                ),
                 )
                 .color(Color::Muted),
             )

@@ -73,7 +73,7 @@ pub fn show_error_toast(
                             .size(IconSize::Small)
                             .color(Color::Error),
                     )
-                    .action("View Log", move |window, cx| {
+                    .action(i18n::tr!("View Log"), move |window, cx| {
                         let message = message.clone();
                         let action = action.clone();
                         workspace_weak

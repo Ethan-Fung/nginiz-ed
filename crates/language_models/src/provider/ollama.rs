@@ -853,9 +853,10 @@ impl ConfigurationView {
         v_flex()
             .gap_2()
             .child(
-                Label::new(
+                Label::new(i18n::tr!(
                     "Run LLMs locally on your machine with Ollama, or connect to an Ollama server. \
-                Can provide access to Llama, Mistral, Gemma, and hundreds of other models.",
+                Can provide access to Llama, Mistral, Gemma, and hundreds of other models."
+                ),
                 )
                 .color(Color::Muted),
             )
@@ -883,9 +884,10 @@ impl ConfigurationView {
                     ),
             )
             .child(
-                Label::new(
+                Label::new(i18n::tr!(
                     "Alternatively, you can connect to an Ollama server by specifying its \
-                URL and API key (may not be required):",
+                URL and API key (may not be required):"
+                ),
                 )
                 .color(Color::Muted),
             )

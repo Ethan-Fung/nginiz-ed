@@ -188,7 +188,7 @@ impl Component for AlertModal {
                         AlertModal::new("simple-modal")
                             .title("Do you want to leave the current call?")
                             .child(
-                                "The current window will be closed, and connections to any shared projects will be terminated."
+                                i18n::tr!("The current window will be closed, and connections to any shared projects will be terminated.")
                             )
                             .primary_action("Leave Call")
                             .dismiss_label("Cancel")
@@ -206,7 +206,7 @@ impl Component for AlertModal {
                                         h_flex()
                                             .gap_1()
                                             .child(Icon::new(IconName::Warning).color(Color::Warning))
-                                            .child(Headline::new("Unrecognized Workspace").size(HeadlineSize::Small))
+                                            .child(Headline::new(i18n::tr!("Unrecognized Workspace")).size(HeadlineSize::Small))
                                     )
                                     .child(
                                         h_flex()
@@ -215,8 +215,8 @@ impl Component for AlertModal {
                                     )
                             )
                             .child(
-                                "Untrusted workspaces are opened in Restricted Mode to protect your system.
-Review .zed/settings.json for any extensions or commands configured by this project.",
+                                i18n::tr!("Untrusted workspaces are opened in Restricted Mode to protect your system.
+Review .zed/settings.json for any extensions or commands configured by this project."),
                             )
                             .child(
                                 v_flex()

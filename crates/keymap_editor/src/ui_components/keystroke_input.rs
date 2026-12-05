@@ -650,7 +650,7 @@ impl Render for KeystrokeInput {
                                 .shape(IconButtonShape::Square)
                                 .tooltip(move |_, cx| {
                                     Tooltip::with_meta(
-                                        "Clear Keystrokes",
+                                        i18n::tr!("Clear Keystrokes"),
                                         Some(&ClearKeystrokes),
                                         "Hit it three times to execute",
                                         cx,

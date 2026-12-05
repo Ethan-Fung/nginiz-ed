@@ -1236,7 +1236,7 @@ impl Render for SoloDiffGitToolbar {
                             .icon_size(IconSize::Small)
                             .disabled(!button_states.prev_next)
                             .tooltip(Tooltip::for_action_title_in(
-                                "Go to Previous Hunk",
+                                i18n::tr!("Go to Previous Hunk"),
                                 &GoToPreviousHunk,
                                 &focus_handle,
                             ))
@@ -1249,7 +1249,7 @@ impl Render for SoloDiffGitToolbar {
                             .icon_size(IconSize::Small)
                             .disabled(!button_states.prev_next)
                             .tooltip(Tooltip::for_action_title_in(
-                                "Go to Next Hunk",
+                                i18n::tr!("Go to Next Hunk"),
                                 &GoToHunk,
                                 &focus_handle,
                             ))
@@ -1266,7 +1266,7 @@ impl Render for SoloDiffGitToolbar {
                             Button::new("stage", i18n::tr!("Toggle Staged"))
                                 .disabled(!button_states.stage && !button_states.unstage)
                                 .tooltip(Tooltip::for_action_title_in(
-                                    "Toggle Staged",
+                                    i18n::tr!("Toggle Staged"),
                                     &ToggleStaged,
                                     &focus_handle,
                                 ))
@@ -1280,7 +1280,7 @@ impl Render for SoloDiffGitToolbar {
                             Button::new("stage", i18n::tr!("Stage"))
                                 .disabled(!button_states.stage)
                                 .tooltip(Tooltip::for_action_title_in(
-                                    "Stage and Go to Next Hunk",
+                                    i18n::tr!("Stage and Go to Next Hunk"),
                                     &StageAndNext,
                                     &focus_handle,
                                 ))
@@ -1292,7 +1292,7 @@ impl Render for SoloDiffGitToolbar {
                             Button::new("unstage", i18n::tr!("Unstage"))
                                 .disabled(!button_states.unstage)
                                 .tooltip(Tooltip::for_action_title_in(
-                                    "Unstage and Go to Next Hunk",
+                                    i18n::tr!("Unstage and Go to Next Hunk"),
                                     &UnstageAndNext,
                                     &focus_handle,
                                 ))
@@ -1304,7 +1304,7 @@ impl Render for SoloDiffGitToolbar {
                     .child(
                         Button::new("restore", i18n::tr!("Restore"))
                             .tooltip(Tooltip::for_action_title_in(
-                                "Restore selected hunk",
+                                i18n::tr!("Restore selected hunk"),
                                 &Restore,
                                 &focus_handle,
                             ))
@@ -1320,7 +1320,7 @@ impl Render for SoloDiffGitToolbar {
                     .width(rems_from_px(80_f32))
                     .disabled(!button_states.file_action_enabled)
                     .tooltip(Tooltip::for_action_title_in(
-                        "Stage All",
+                        i18n::tr!("Stage All"),
                         &StageFile,
                         &focus_handle,
                     ))
@@ -1330,7 +1330,7 @@ impl Render for SoloDiffGitToolbar {
                     .width(rems_from_px(80_f32))
                     .disabled(!button_states.file_action_enabled)
                     .tooltip(Tooltip::for_action_title_in(
-                        "Unstage All",
+                        i18n::tr!("Unstage All"),
                         &UnstageFile,
                         &focus_handle,
                     ))
@@ -1340,7 +1340,7 @@ impl Render for SoloDiffGitToolbar {
             .child(
                 Button::new("commit", i18n::tr!("Commit"))
                     .tooltip(Tooltip::for_action_title_in(
-                        "Commit",
+                        i18n::tr!("Commit"),
                         &Commit,
                         &focus_handle,
                     ))

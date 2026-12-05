@@ -68,7 +68,7 @@ impl DiffHunkRenderer for StagedDiffHunkRenderer {
             .block_mouse_except_scroll()
             .shadow_md()
             .child(
-                Button::new(("unstage", row as u64), "Unstage")
+                Button::new(("unstage", row as u64), i18n::tr!("Unstage"))
                     .alpha(if status.is_pending() { 0.66 } else { 1.0 })
                     .tooltip(Tooltip::text(i18n::tr!("Unstage Hunk")))
                     .on_click({
@@ -610,7 +610,7 @@ impl Render for StagedDiffToolbar {
                             .icon_size(IconSize::Small)
                             .disabled(!button_states.prev_next)
                             .tooltip(Tooltip::for_action_title_in(
-                                "Go to Previous Hunk",
+                                i18n::tr!("Go to Previous Hunk"),
                                 &GoToPreviousHunk,
                                 &focus_handle,
                             ))
@@ -623,7 +623,7 @@ impl Render for StagedDiffToolbar {
                             .icon_size(IconSize::Small)
                             .disabled(!button_states.prev_next)
                             .tooltip(Tooltip::for_action_title_in(
-                                "Go to Next Hunk",
+                                i18n::tr!("Go to Next Hunk"),
                                 &GoToHunk,
                                 &focus_handle,
                             ))
@@ -650,7 +650,7 @@ impl Render for StagedDiffToolbar {
                             Button::new("unstage", i18n::tr!("Unstage"))
                                 .disabled(!button_states.unstage)
                                 .tooltip(Tooltip::for_action_title_in(
-                                    "Unstage and Go to Next Hunk",
+                                    i18n::tr!("Unstage and Go to Next Hunk"),
                                     &UnstageAndNext,
                                     &focus_handle,
                                 ))
@@ -666,7 +666,7 @@ impl Render for StagedDiffToolbar {
                     .width(rems_from_px(80_f32))
                     .disabled(!button_states.unstage_all)
                     .tooltip(Tooltip::for_action_title_in(
-                        "Unstage All Changes",
+                        i18n::tr!("Unstage All Changes"),
                         &UnstageAll,
                         &focus_handle,
                     ))
@@ -676,7 +676,7 @@ impl Render for StagedDiffToolbar {
             .child(
                 Button::new("commit", i18n::tr!("Commit"))
                     .tooltip(Tooltip::for_action_title_in(
-                        "Commit",
+                        i18n::tr!("Commit"),
                         &Commit,
                         &focus_handle,
                     ))

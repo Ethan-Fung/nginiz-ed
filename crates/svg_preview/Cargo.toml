@@ -17,6 +17,7 @@ doctest = false
 multi_buffer.workspace = true
 file_icons.workspace = true
 gpui.workspace = true
+i18n.workspace = true
 language.workspace = true
 log.workspace = true
 project.workspace = true

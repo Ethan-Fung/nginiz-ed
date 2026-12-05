@@ -65,7 +65,7 @@ impl RenderOnce for EndTrialUpsell {
             .child(PlanDefinitions.free_plan());
 
         AgentPanelOnboardingCard::new()
-            .child(Headline::new("Your Zed Pro Trial has expired"))
+            .child(Headline::new(i18n::tr!("Your Zed Pro Trial has expired")))
             .child(
                 Label::new(i18n::tr!("You've been automatically reset to the Free plan."))
                     .color(Color::Muted)

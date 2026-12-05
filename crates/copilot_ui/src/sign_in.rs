@@ -283,12 +283,12 @@ impl CopilotCodeVerification {
             .items_center()
             .text_center()
             .child(
-                Headline::new("Use GitHub Copilot Edit Predictions in Zed")
+                Headline::new(i18n::tr!("Use GitHub Copilot Edit Predictions in Zed"))
                     .size(HeadlineSize::Large),
             )
             .child(
                 Label::new(
-                    "Using Copilot edit predictions requires an active subscription on GitHub.",
+                    i18n::tr!("Using Copilot edit predictions requires an active subscription on GitHub."),
                 )
                 .color(Color::Muted),
             )
@@ -371,7 +371,7 @@ impl CopilotCodeVerification {
             .gap_2()
             .text_center()
             .justify_center()
-            .child(Headline::new("Copilot Edit Predictions Enabled!").size(HeadlineSize::Large))
+            .child(Headline::new(i18n::tr!("Copilot Edit Predictions Enabled!")).size(HeadlineSize::Large))
             .child(
                 Label::new(i18n::tr!("You're all set to use Copilot edit predictions.")).color(Color::Muted),
             )
@@ -397,7 +397,7 @@ impl CopilotCodeVerification {
             .text_center()
             .justify_center()
             .child(
-                Headline::new("You must have an active GitHub Copilot subscription.")
+                Headline::new(i18n::tr!("You must have an active GitHub Copilot subscription."))
                     .size(HeadlineSize::Large),
             )
             .child(Label::new(description).color(Color::Warning))
@@ -421,12 +421,12 @@ impl CopilotCodeVerification {
             .gap_2()
             .text_center()
             .justify_center()
-            .child(Headline::new("An Error Happened").size(HeadlineSize::Large))
+            .child(Headline::new(i18n::tr!("An Error Happened")).size(HeadlineSize::Large))
             .child(Label::new(ERROR_LABEL).color(Color::Muted))
             .child(
                 Button::new(
                     "copilot-subscribe-button",
-                    "Reinstall Copilot Edit Predictions and Sign In",
+                    i18n::tr!("Reinstall Copilot Edit Predictions and Sign In"),
                 )
                 .full_width()
                 .style(ButtonStyle::Outlined)
@@ -606,7 +606,7 @@ impl CopilotChatCodeVerification {
             .gap_2p5()
             .items_center()
             .text_center()
-            .child(Headline::new("Use GitHub Copilot Chat in Zed").size(HeadlineSize::Large))
+            .child(Headline::new(i18n::tr!("Use GitHub Copilot Chat in Zed")).size(HeadlineSize::Large))
             .child(
                 Label::new(i18n::tr!("Using Copilot Chat requires an active subscription on GitHub."))
                     .color(Color::Muted),
@@ -649,7 +649,7 @@ impl CopilotChatCodeVerification {
             .gap_2()
             .text_center()
             .justify_center()
-            .child(Headline::new("Copilot Chat Enabled!").size(HeadlineSize::Large))
+            .child(Headline::new(i18n::tr!("Copilot Chat Enabled!")).size(HeadlineSize::Large))
             .child(Label::new(i18n::tr!("You're all set to use Copilot Chat.")).color(Color::Muted))
             .child(
                 Button::new("copilot-chat-enabled-done-button", i18n::tr!("Done"))
@@ -665,7 +665,7 @@ impl CopilotChatCodeVerification {
             .gap_2()
             .text_center()
             .justify_center()
-            .child(Headline::new("An Error Happened").size(HeadlineSize::Large))
+            .child(Headline::new(i18n::tr!("An Error Happened")).size(HeadlineSize::Large))
             .child(Label::new(message.to_owned()).color(Color::Muted))
             .child(
                 Button::new("copilot-chat-error-cancel-button", i18n::tr!("Cancel"))

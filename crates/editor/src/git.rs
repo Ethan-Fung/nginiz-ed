@@ -3066,13 +3066,13 @@ pub fn render_diff_hunk_controls(
         .shadow_md()
         .when(show_stage_or_unstage, |el| {
             el.child(if status.has_secondary_hunk() {
-                Button::new(("stage", row as u64), "Stage")
+                Button::new(("stage", row as u64), i18n::tr!("Stage"))
                     .alpha(if status.is_pending() { 0.66 } else { 1.0 })
                     .tooltip({
                         let focus_handle = editor.focus_handle(cx);
                         move |_window, cx| {
                             Tooltip::for_action_in(
-                                "Stage Hunk",
+                                i18n::tr!("Stage Hunk"),
                                 &::git::ToggleStaged,
                                 &focus_handle,
                                 cx,
@@ -3093,13 +3093,13 @@ pub fn render_diff_hunk_controls(
                         }
                     })
             } else {
-                Button::new(("unstage", row as u64), "Unstage")
+                Button::new(("unstage", row as u64), i18n::tr!("Unstage"))
                     .alpha(if status.is_pending() { 0.66 } else { 1.0 })
                     .tooltip({
                         let focus_handle = editor.focus_handle(cx);
                         move |_window, cx| {
                             Tooltip::for_action_in(
-                                "Unstage Hunk",
+                                i18n::tr!("Unstage Hunk"),
                                 &::git::ToggleStaged,
                                 &focus_handle,
                                 cx,
@@ -3123,12 +3123,12 @@ pub fn render_diff_hunk_controls(
         })
         .when(show_restore, |el| {
             el.child(
-                Button::new(("restore", row as u64), "Restore")
+                Button::new(("restore", row as u64), i18n::tr!("Restore"))
                     .tooltip({
                         let focus_handle = editor.focus_handle(cx);
                         move |_window, cx| {
                             Tooltip::for_action_in(
-                                "Restore Hunk",
+                                i18n::tr!("Restore Hunk"),
                                 &::git::Restore,
                                 &focus_handle,
                                 cx,
@@ -3157,7 +3157,7 @@ pub fn render_diff_hunk_controls(
                     .tooltip({
                         let focus_handle = editor.focus_handle(cx);
                         move |_window, cx| {
-                            Tooltip::for_action_in("Next Hunk", &GoToHunk, &focus_handle, cx)
+                            Tooltip::for_action_in(i18n::tr!("Next Hunk"), &GoToHunk, &focus_handle, cx)
                         }
                     })
                     .on_click({
@@ -3188,7 +3188,7 @@ pub fn render_diff_hunk_controls(
                         let focus_handle = editor.focus_handle(cx);
                         move |_window, cx| {
                             Tooltip::for_action_in(
-                                "Previous Hunk",
+                                i18n::tr!("Previous Hunk"),
                                 &GoToPreviousHunk,
                                 &focus_handle,
                                 cx,

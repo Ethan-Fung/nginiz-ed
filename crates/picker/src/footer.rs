@@ -159,7 +159,7 @@ impl<D: PickerDelegate> Picker<D> {
                             .toggle_state(current == preview::Layout::Below)
                             .tooltip(move |_window, cx| {
                                 Tooltip::for_action_in(
-                                    "Preview Below",
+                                    i18n::tr!("Preview Below"),
                                     &SetPreviewBelow,
                                     &below_focus_handle,
                                     cx,
@@ -175,7 +175,7 @@ impl<D: PickerDelegate> Picker<D> {
                             .toggle_state(current == preview::Layout::Right)
                             .tooltip(move |_window, cx| {
                                 Tooltip::for_action_in(
-                                    "Preview to the Right",
+                                    i18n::tr!("Preview to the Right"),
                                     &SetPreviewRight,
                                     &right_focus_handle,
                                     cx,

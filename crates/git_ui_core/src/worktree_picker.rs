@@ -1009,7 +1009,7 @@ impl Render for DeleteWorktreeTooltip {
 
         if force_delete {
             Tooltip::for_action_in(
-                "Force Delete Worktree",
+                i18n::tr!("Force Delete Worktree"),
                 &ForceDeleteWorktree,
                 &self.focus_handle,
                 cx,
@@ -2436,7 +2436,7 @@ impl PickerDelegate for WorktreePickerDelegate {
                 .icon_size(IconSize::Small)
                 .tooltip(move |_window, cx| {
                     Tooltip::for_action_in(
-                        "Automate Worktree Setup",
+                        i18n::tr!("Automate Worktree Setup"),
                         &OpenWorktreeSetupTasks,
                         &focus_handle,
                         cx,

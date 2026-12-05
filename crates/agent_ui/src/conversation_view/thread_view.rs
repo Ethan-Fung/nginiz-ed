@@ -534,7 +534,7 @@ fn render_cat_numbered_code_block(
                 .right_0()
                 .justify_end()
                 .visible_on_hover("read-file-code-block")
-                .child(CopyButton::new(copy_button_id, code).tooltip_label("Copy Code")),
+                .child(CopyButton::new(copy_button_id, code).tooltip_label(i18n::tr!("Copy Code"))),
         )
         .into_any_element()
 }
@@ -2073,7 +2073,7 @@ impl ThreadView {
                                 div()
                                     .debug_selector(move || format!("copy-submission-{row_id}"))
                                     .child(
-                                        Button::new(("copy-submission", row_id), "Copy")
+                                        Button::new(("copy-submission", row_id), i18n::tr!("Copy"))
                                             .label_size(LabelSize::Small)
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 if let Some(record) =
@@ -2098,7 +2098,7 @@ impl ThreadView {
                                             format!("restore-submission-{row_id}")
                                         })
                                         .child(
-                                            Button::new(("restore-submission", row_id), "Restore")
+                                            Button::new(("restore-submission", row_id), i18n::tr!("Restore"))
                                                 .label_size(LabelSize::Small)
                                                 .tooltip(Tooltip::text(i18n::tr!("Copy into an empty composer. The saved submission is kept until discarded.")))
                                                 .on_click(cx.listener(
@@ -2115,7 +2115,7 @@ impl ThreadView {
                             })
                             .when(settled, |this| {
                                 this.child(
-                                    Button::new(("discard-submission", row_id), "Discard")
+                                    Button::new(("discard-submission", row_id), i18n::tr!("Discard"))
                                         .label_size(LabelSize::Small)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.thread.update(cx, |thread, cx| {
@@ -4293,7 +4293,7 @@ impl ThreadView {
                                     .tooltip({
                                         move |_, cx| {
                                             Tooltip::with_meta(
-                                                "Go to File",
+                                                i18n::tr!("Go to File"),
                                                 None,
                                                 full_path.clone(),
                                                 cx,
@@ -4353,7 +4353,7 @@ impl ThreadView {
                     }),
             )
             .child(
-                Button::new(("reject-file", index), "Reject")
+                Button::new(("reject-file", index), i18n::tr!("Reject"))
                     .label_size(LabelSize::Small)
                     .disabled(pending_edits)
                     .on_click({
@@ -4378,7 +4378,7 @@ impl ThreadView {
                     }),
             )
             .child(
-                Button::new(("keep-file", index), "Keep")
+                Button::new(("keep-file", index), i18n::tr!("Keep"))
                     .label_size(LabelSize::Small)
                     .disabled(pending_edits)
                     .on_click({
@@ -4565,7 +4565,7 @@ impl ThreadView {
                     .debug_selector(|| format!("generic-permission-unknown-{}", subject.type_))
                     .child(format!("Unknown permission subject: {}", subject.type_)),
             ),
-            Some(_) => Some(v_flex().child("Unknown permission subject")),
+            Some(_) => Some(v_flex().child(i18n::tr!("Unknown permission subject"))),
             None => None,
         };
         v_flex()
@@ -5434,7 +5434,7 @@ impl ThreadView {
                                 let focus_handle = focus_handle.clone();
                                 move |_window, cx| {
                                     Tooltip::for_action_in(
-                                        "Review Changes",
+                                        i18n::tr!("Review Changes"),
                                         &OpenAgentDiff,
                                         &focus_handle,
                                         cx,
@@ -5791,10 +5791,10 @@ impl ThreadView {
                                 .max_w_72()
                                 .child(Label::new(i18n::tr!("Thread-Only Mode")))
                                 .child(
-                                    Label::new(
+                                    Label::new(i18n::tr!(
                                         "Changes to the model, profile and other options in \
-                                         this thread aren't saved as your defaults.",
-                                    )
+                                         this thread aren't saved as your defaults."
+                                    ))
                                     .color(Color::Muted),
                                 )
                                 .into_any_element()
@@ -5803,7 +5803,7 @@ impl ThreadView {
                         .when(can_reset, |menu| {
                             let thread = thread.clone();
                             menu.entry(
-                                "Reset to Defaults",
+                                i18n::tr!("Reset to Defaults"),
                                 Some(Box::new(ResetThreadToDefaults)),
                                 move |_window, cx| {
                                     thread
@@ -5813,7 +5813,7 @@ impl ThreadView {
                             )
                         })
                         .entry(
-                            "Save as Default",
+                            i18n::tr!("Save as Default"),
                             Some(Box::new(SaveThreadAsDefaults)),
                             move |_window, cx| {
                                 thread
@@ -5876,7 +5876,7 @@ impl ThreadView {
     ) -> impl IntoElement {
         let focus_handle = self.message_editor.focus_handle(cx);
 
-        Button::new(("steer", index), "Steer")
+        Button::new(("steer", index), i18n::tr!("Steer"))
             .label_size(LabelSize::Small)
             .toggle_state(steer_on)
             .selected_style(ButtonStyle::Tinted(TintColor::Accent))
@@ -5888,7 +5888,7 @@ impl ThreadView {
             })
             .tooltip(move |_window, cx| {
                 Tooltip::with_meta(
-                    "Steer",
+                    i18n::tr!("Steer"),
                     None,
                     "Interrupt the agent at its next step to send this message. \
                      When off, queued messages wait for the agent to finish.",
@@ -5968,7 +5968,7 @@ impl ThreadView {
                                     .icon_size(IconSize::Small)
                                     .tooltip(|_window, cx| {
                                         Tooltip::with_meta(
-                                            "Edit Queued Message",
+                                            i18n::tr!("Edit Queued Message"),
                                             None,
                                             "Type anything to edit",
                                             cx,
@@ -5986,7 +5986,7 @@ impl ThreadView {
                                 ))
                             })
                             .child(
-                                Button::new(("send_now_focused", index), "Send Now")
+                                Button::new(("send_now_focused", index), i18n::tr!("Send Now"))
                                     .label_size(LabelSize::Small)
                                     .style(ButtonStyle::Outlined)
                                     .key_binding(
@@ -6015,7 +6015,7 @@ impl ThreadView {
                                         move |_window, cx| {
                                             if is_next {
                                                 Tooltip::for_action_in(
-                                                    "Remove Message from Queue",
+                                                    i18n::tr!("Remove Message from Queue"),
                                                     &RemoveFirstQueuedMessage,
                                                     &focus_handle,
                                                     cx,
@@ -6038,7 +6038,7 @@ impl ThreadView {
                                         move |_window, cx| {
                                             if is_next {
                                                 Tooltip::for_action_in(
-                                                    "Edit",
+                                                    i18n::tr!("Edit"),
                                                     &EditFirstQueuedMessage,
                                                     &focus_handle,
                                                     cx,
@@ -6060,7 +6060,7 @@ impl ThreadView {
                                 ))
                             })
                             .child(
-                                Button::new(("send_now", index), "Send Now")
+                                Button::new(("send_now", index), i18n::tr!("Send Now"))
                                     .label_size(LabelSize::Small)
                                     .when(is_next, |this| this.style(ButtonStyle::Outlined))
                                     .when(is_next && message_editor.is_empty(cx), |this| {
@@ -6685,7 +6685,7 @@ impl ThreadView {
                     })
                 } else {
                     this.tooltip(Tooltip::text(
-                        "Thinking is always on at this effort level. Select a lower effort level to make it optional.",
+                        i18n::tr!("Thinking is always on at this effort level. Select a lower effort level to make it optional."),
                     ))
                 }
             });
@@ -6894,7 +6894,7 @@ impl ThreadView {
                 })
                 .tooltip(move |_window, cx| {
                     if is_editor_empty && !is_generating {
-                        Tooltip::for_action("Type to Send", &Chat, cx)
+                        Tooltip::for_action(i18n::tr!("Type to Send"), &Chat, cx)
                     } else if is_generating {
                         let focus_handle = focus_handle.clone();
 
@@ -6925,7 +6925,7 @@ impl ThreadView {
                                 .into_any_element()
                         })(_window, cx)
                     } else {
-                        Tooltip::for_action("Send Message", &Chat, cx)
+                        Tooltip::for_action(i18n::tr!("Send Message"), &Chat, cx)
                     }
                 })
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -6947,7 +6947,7 @@ impl ThreadView {
                 {
                     move |_window, cx| {
                         Tooltip::for_action_in(
-                            "Add Context",
+                            i18n::tr!("Add Context"),
                             &OpenAddContextMenu,
                             &focus_handle,
                             cx,
@@ -7329,7 +7329,7 @@ impl Render for TokenUsageTooltip {
                                                 this.child(
                                                     Button::new(
                                                         "open-global-agents-md",
-                                                        "1 global rule",
+                                                        i18n::tr!("1 global rule"),
                                                     )
                                                     .end_icon(
                                                         Icon::new(IconName::ArrowUpRight)
@@ -7762,7 +7762,7 @@ impl ThreadView {
                                                         .icon_color(Color::Muted)
                                                         .icon_size(IconSize::XSmall)
                                                         .tooltip(Tooltip::text(
-                                                            "Editing will restart the thread from this point."
+                                                            i18n::tr!("Editing will restart the thread from this point.")
                                                         ))
                                                         .on_click(cx.listener({
                                                             let editor = editor.clone();
@@ -8303,7 +8303,7 @@ impl ThreadView {
                     let thread = thread.clone();
                     CopyButton::new(("copy_agent_response", entry_ix), "")
                         .icon_size(IconSize::Small)
-                        .tooltip_label("Copy This Agent Response")
+                        .tooltip_label(i18n::tr!("Copy This Agent Response"))
                         .custom_on_click(move |_, cx| {
                             let entries = thread.read(cx).entries();
                             if let Some(text) =
@@ -8385,7 +8385,7 @@ impl ThreadView {
                                         Tooltip::text(i18n::tr!("Thanks for your feedback!"))(window, cx)
                                     }
                                     _ => Tooltip::with_meta(
-                                        "Helpful Response",
+                                        i18n::tr!("Helpful Response"),
                                         None,
                                         tooltip_meta,
                                         cx,
@@ -8404,12 +8404,12 @@ impl ThreadView {
                                 })
                                 .tooltip(move |window, cx| match feedback {
                                     Some(ThreadFeedback::Negative) => Tooltip::text(
-                                        "We appreciate your feedback and will use it to improve in the future.",
+                                        i18n::tr!("We appreciate your feedback and will use it to improve in the future."),
                                     )(
                                         window, cx
                                     ),
                                     _ => Tooltip::with_meta(
-                                        "Not Helpful Response",
+                                        i18n::tr!("Not Helpful Response"),
                                         None,
                                         tooltip_meta,
                                         cx,
@@ -9044,7 +9044,7 @@ impl ThreadView {
                                 div()
                                     .text_size(self.tool_name_font_size())
                                     .text_color(cx.theme().colors().text_muted)
-                                    .child("Thinking"),
+                                    .child(i18n::tr!("Thinking")),
                             ),
                     )
                     .child(
@@ -9178,13 +9178,13 @@ impl ThreadView {
 
                     menu.when_some(focus, |menu, focus| menu.context(focus))
                         .when_some(context_menu_link, |menu, url| {
-                            menu.entry("Copy Link", None, move |_, cx| {
+                            menu.entry(i18n::tr!("Copy Link"), None, move |_, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(url.to_string()));
                             })
                             .separator()
                         })
                         .when_some(selected_text, |menu, selected_text| {
-                            menu.entry("Copy", Some(Box::new(markdown::Copy)), move |_, cx| {
+                            menu.entry(i18n::tr!("Copy"), Some(Box::new(markdown::Copy)), move |_, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                     selected_text.to_string(),
                                 ));
@@ -9192,7 +9192,7 @@ impl ThreadView {
                         })
                         .when_some(selected_markdown, |menu, selected_markdown| {
                             menu.entry(
-                                "Copy as Markdown",
+                                i18n::tr!("Copy as Markdown"),
                                 Some(Box::new(markdown::CopyAsMarkdown)),
                                 move |_, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
@@ -9526,7 +9526,7 @@ impl ThreadView {
             });
         let copy_button_id = SharedString::from(format!("{group}-copy-command"));
         let copy_button = CopyButton::new(copy_button_id, command_text)
-            .tooltip_label("Copy Command")
+            .tooltip_label(i18n::tr!("Copy Command"))
             .visible_on_hover(group.clone());
 
         v_flex()
@@ -10311,7 +10311,7 @@ impl ThreadView {
                                                             div()
                                                                 .id(entry_ix)
                                                                 .tooltip(Tooltip::text(
-                                                                    "Interrupted Edit",
+                                                                    i18n::tr!("Interrupted Edit"),
                                                                 ))
                                                                 .child(
                                                                     Icon::new(IconName::XCircle)
@@ -10344,7 +10344,7 @@ impl ThreadView {
                                                             .icon_size(IconSize::Small)
                                                             .tooltip(move |_, cx| {
                                                                 Tooltip::with_meta(
-                                                                    "Discard Interrupted Edit",
+                                                                    i18n::tr!("Discard Interrupted Edit"),
                                                                     None,
                                                                     "You can discard this interrupted partial edit and restore the original file content.",
                                                                     cx,
@@ -11173,7 +11173,7 @@ impl ThreadView {
                 h_flex()
                     .gap_0p5()
                     .child(
-                        Button::new(("allow-btn", entry_ix), "Allow")
+                        Button::new(("allow-btn", entry_ix), i18n::tr!("Allow"))
                             .disabled(allow_disabled)
                             .start_icon(
                                 Icon::new(IconName::Check)
@@ -11205,7 +11205,7 @@ impl ThreadView {
                             })),
                     )
                     .child(
-                        Button::new(("deny-btn", entry_ix), "Deny")
+                        Button::new(("deny-btn", entry_ix), i18n::tr!("Deny"))
                             .start_icon(
                                 Icon::new(IconName::Close)
                                     .size(IconSize::XSmall)
@@ -12373,7 +12373,7 @@ impl ThreadView {
             .when_some(location, |this, _loc| {
                 this.child(
                     h_flex().w_full().justify_end().child(
-                        Button::new(("go-to-file", entry_ix), "Go to File")
+                        Button::new(("go-to-file", entry_ix), i18n::tr!("Go to File"))
                             .label_size(LabelSize::Small)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_tool_call_location(entry_ix, 0, window, cx);
@@ -13447,7 +13447,7 @@ impl ThreadView {
     fn create_copy_button(&self, message: impl Into<String>) -> impl IntoElement {
         let message = message.into();
 
-        CopyButton::new("copy-error-message", message).tooltip_label("Copy Error Message")
+        CopyButton::new("copy-error-message", message).tooltip_label(i18n::tr!("Copy Error Message"))
     }
 
     fn dismiss_error_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -13574,7 +13574,7 @@ impl ThreadView {
                     .title(title)
                     .description(format!("{}\n{path_label}", issue.message))
                     .actions_slot(
-                        Button::new(("open-skill-file", index), "Open Skill")
+                        Button::new(("open-skill-file", index), i18n::tr!("Open Skill"))
                             .style(ButtonStyle::Outlined)
                             .label_size(LabelSize::Small)
                             .on_click(cx.listener(move |_, _, window, cx| {

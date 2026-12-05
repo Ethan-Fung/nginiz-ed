@@ -125,7 +125,7 @@ fn render_inspector_id(inspector_id: &InspectorElementId, cx: &App) -> Div {
                         .id("instance-id")
                         .text_ui(cx)
                         .tooltip(Tooltip::text(
-                            "Disambiguates elements from the same source location",
+                            i18n::tr!("Disambiguates elements from the same source location"),
                         ))
                         .child(format!("Instance {}", inspector_id.instance_id)),
                 ),
@@ -151,7 +151,7 @@ fn render_inspector_id(inspector_id: &InspectorElementId, cx: &App) -> Div {
                 .text_ui(cx)
                 .min_h_20()
                 .tooltip(Tooltip::text(
-                    "GlobalElementId of the nearest ancestor with an ID",
+                    i18n::tr!("GlobalElementId of the nearest ancestor with an ID"),
                 ))
                 .child(inspector_id.path.global_id.to_string()),
         )

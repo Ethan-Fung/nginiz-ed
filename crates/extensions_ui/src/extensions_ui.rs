@@ -802,7 +802,7 @@ impl ExtensionsPage {
         ContextMenu::build(window, cx, |context_menu, window, _| {
             context_menu
                 .entry(
-                    "Install Another Version...",
+                    i18n::tr!("Install Another Version..."),
                     None,
                     window.handler_for(this, {
                         let extension_id = extension_id.clone();
@@ -811,13 +811,13 @@ impl ExtensionsPage {
                         }
                     }),
                 )
-                .entry("Copy Extension ID", None, {
+                .entry(i18n::tr!("Copy Extension ID"), None, {
                     let extension_id = extension_id.clone();
                     move |_, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(extension_id.to_string()));
                     }
                 })
-                .entry("Copy Author Info", None, move |_, cx| {
+                .entry(i18n::tr!("Copy Author Info"), None, move |_, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(authors.to_string()));
                 })
         })
@@ -1486,7 +1486,7 @@ impl Render for ExtensionsPage {
                             .w_full()
                             .gap_1p5()
                             .justify_between()
-                            .child(Headline::new("Extensions").size(HeadlineSize::Large))
+                            .child(Headline::new(i18n::tr!("Extensions")).size(HeadlineSize::Large))
                             .child(
                                 Button::new("install-dev-extension", i18n::tr!("Install Dev Extension"))
                                     .style(ButtonStyle::Outlined)
@@ -1616,7 +1616,7 @@ impl Render for ExtensionsPage {
                                         .severity(Severity::Warning)
                                         .child(
                                             Label::new(
-                                                "Failed to load extensions. Showing installed extensions only.",
+                                                i18n::tr!("Failed to load extensions. Showing installed extensions only."),
                                             )
                                             .mt_0p5(),
                                         )

@@ -993,7 +993,7 @@ impl RatePredictionsModal {
                             .into_any_element()
                         } else {
                             div()
-                                .child("No active completion".to_string())
+                                .child(i18n::tr!("No active completion").to_string())
                                 .into_any_element()
                         }),
                 )
@@ -1165,7 +1165,7 @@ impl RatePredictionsModal {
                                         .disabled(rated || feedback_empty)
                                         .when(feedback_empty, |this| {
                                             this.tooltip(Tooltip::text(
-                                                "Explain what's bad about it before reporting it",
+                                                i18n::tr!("Explain what's bad about it before reporting it"),
                                             ))
                                         })
                                         .key_binding(KeyBinding::for_action_in(

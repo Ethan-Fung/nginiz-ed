@@ -374,7 +374,7 @@ impl PickerDelegate for SidebarRecentProjectsDelegate {
                 )
                 .tooltip(move |_, cx| {
                     Tooltip::with_meta(
-                        "Open Project in This Window",
+                        i18n::tr!("Open Project in This Window"),
                         None,
                         tooltip_path.clone(),
                         cx,

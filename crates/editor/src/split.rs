@@ -501,7 +501,7 @@ impl RenderOnce for DiffStyleControls {
                                         Some(TextSize::Small.rems(cx).into()),
                                         false,
                                     ))
-                                    .child("click to change min width"),
+                                    .child(i18n::tr!("click to change min width")),
                             )
                             .into_any_element()
                     }))

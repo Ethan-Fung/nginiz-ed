@@ -2537,7 +2537,7 @@ impl Render for MissingEditPredictionKeybindingTooltip {
                         .flex_1()
                         .text_ui_sm(cx)
                         .child(Label::new(i18n::tr!("Conflict with Accept Keybinding")))
-                        .child("Your keymap currently overrides the default accept keybinding. To continue, assign one keybinding for the `editor::AcceptEditPrediction` action.")
+                        .child(i18n::tr!("Your keymap currently overrides the default accept keybinding. To continue, assign one keybinding for the `editor::AcceptEditPrediction` action."))
                 )
                 .child(
                     h_flex()

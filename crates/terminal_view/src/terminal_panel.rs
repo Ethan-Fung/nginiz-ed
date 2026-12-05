@@ -157,14 +157,14 @@ impl TerminalPanel {
                                 let menu = ContextMenu::build(window, cx, |menu, _, _| {
                                     menu.context(focus_handle.clone())
                                         .action(
-                                            "New Terminal",
+                                            i18n::tr!("New Terminal"),
                                             workspace::NewTerminal::default().boxed_clone(),
                                         )
                                         // We want the focus to go back to terminal panel once task modal is dismissed,
                                         // hence we focus that first. Otherwise, we'd end up without a focused element, as
                                         // context menu will be gone the moment we spawn the modal.
                                         .action(
-                                            "Spawn Task",
+                                            i18n::tr!("Spawn Task"),
                                             zed_actions::Spawn::modal().boxed_clone(),
                                         )
                                 });
@@ -193,10 +193,10 @@ impl TerminalPanel {
                                             split_context.clone(),
                                             |menu, split_context| menu.context(split_context),
                                         )
-                                        .action("Split Right", SplitRight::default().boxed_clone())
-                                        .action("Split Left", SplitLeft::default().boxed_clone())
-                                        .action("Split Up", SplitUp::default().boxed_clone())
-                                        .action("Split Down", SplitDown::default().boxed_clone())
+                                        .action(i18n::tr!("Split Right"), SplitRight::default().boxed_clone())
+                                        .action(i18n::tr!("Split Left"), SplitLeft::default().boxed_clone())
+                                        .action(i18n::tr!("Split Up"), SplitUp::default().boxed_clone())
+                                        .action(i18n::tr!("Split Down"), SplitDown::default().boxed_clone())
                                     })
                                     .into()
                                 }
@@ -1427,9 +1427,9 @@ impl Render for FailedToSpawnTerminal {
             .menu(move |window, cx| {
                 Some(ContextMenu::build(window, cx, |context_menu, _, _| {
                     context_menu
-                        .action("Open Settings", zed_actions::OpenSettings.boxed_clone())
+                        .action(i18n::tr!("Open Settings"), zed_actions::OpenSettings.boxed_clone())
                         .action(
-                            "Edit settings.json",
+                            i18n::tr!("Edit settings.json"),
                             zed_actions::OpenSettingsFile.boxed_clone(),
                         )
                 }))
@@ -1880,7 +1880,7 @@ impl RenderOnce for InlineAssistTabBarButton {
                 }
             })
             .tooltip(move |_window, cx| {
-                Tooltip::for_action_in("Inline Assist", &InlineAssist::default(), &focus_handle, cx)
+                Tooltip::for_action_in(i18n::tr!("Inline Assist"), &InlineAssist::default(), &focus_handle, cx)
             })
     }
 }

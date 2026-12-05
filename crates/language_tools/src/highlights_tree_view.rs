@@ -849,14 +849,14 @@ impl Render for HighlightsTreeView {
                                     this.child(Label::new(i18n::tr!("All highlights are filtered out")))
                                         .child(
                                             Label::new(
-                                                "Enable text, syntax, or semantic highlights in the toolbar",
+                                                i18n::tr!("Enable text, syntax, or semantic highlights in the toolbar"),
                                             )
                                             .size(LabelSize::Small),
                                         )
                                 } else {
                                     this.child(Label::new(i18n::tr!("No highlights found"))).child(
                                         Label::new(
-                                            "The editor has no text, syntax, or semantic token highlights",
+                                            i18n::tr!("The editor has no text, syntax, or semantic token highlights"),
                                         )
                                         .size(LabelSize::Small),
                                     )
@@ -996,7 +996,7 @@ impl HighlightsTreeToolbarItemView {
 
                 let menu = ContextMenu::build(window, cx, move |menu, _, _| {
                     menu.toggleable_entry(
-                        "Text Highlights",
+                        i18n::tr!("Text Highlights"),
                         show_text,
                         IconPosition::Start,
                         Some(ToggleTextHighlights.boxed_clone()),
@@ -1020,7 +1020,7 @@ impl HighlightsTreeToolbarItemView {
                         },
                     )
                     .toggleable_entry(
-                        "Syntax Tokens",
+                        i18n::tr!("Syntax Tokens"),
                         show_syntax,
                         IconPosition::Start,
                         Some(ToggleSyntaxTokens.boxed_clone()),
@@ -1044,7 +1044,7 @@ impl HighlightsTreeToolbarItemView {
                         },
                     )
                     .toggleable_entry(
-                        "Semantic Tokens",
+                        i18n::tr!("Semantic Tokens"),
                         show_semantic,
                         IconPosition::Start,
                         Some(ToggleSemanticTokens.boxed_clone()),

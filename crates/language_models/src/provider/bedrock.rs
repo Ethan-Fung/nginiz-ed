@@ -3458,7 +3458,7 @@ impl Render for ConfigurationView {
             .child(Headline::new("Amazon Bedrock").size(HeadlineSize::Small))
             .child(
                 Label::new(
-                    "To use Zed's agent with Bedrock, you can set a custom authentication strategy through your settings file or use static credentials.",
+                    i18n::tr!("To use Zed's agent with Bedrock, you can set a custom authentication strategy through your settings file or use static credentials."),
                 )
                 .color(Color::Muted),
             )
@@ -3473,7 +3473,7 @@ impl Render for ConfigurationView {
                         ListBulletItem::new("")
                             .child(
                                 Label::new(
-                                    "Grant permissions to the strategy you'll use according to the:",
+                                    i18n::tr!("Grant permissions to the strategy you'll use according to the:"),
                                 )
                                 .color(Color::Muted),
                             )
@@ -3525,7 +3525,7 @@ impl ConfigurationView {
                 ListBulletItem::new("")
                     .child(
                         Label::new(
-                            "For access keys: Create an IAM user in the AWS console with programmatic access",
+                            i18n::tr!("For access keys: Create an IAM user in the AWS console with programmatic access"),
                         )
                         .color(Color::Muted),
                     )
@@ -3571,7 +3571,7 @@ impl ConfigurationView {
             .child(Label::new(i18n::tr!("Static Credentials")).mt_2())
             .child(
                 Label::new(
-                    "This method uses your AWS access key ID and secret access key, or a Bedrock API Key.",
+                    i18n::tr!("This method uses your AWS access key ID and secret access key, or a Bedrock API Key."),
                 )
                 .color(Color::Muted),
             )

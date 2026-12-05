@@ -634,7 +634,7 @@ impl DebugPanel {
                     let focus_handle = focus_handle.clone();
                     move |_window, cx| {
                         Tooltip::for_action_in(
-                            "Start Debug Session",
+                            i18n::tr!("Start Debug Session"),
                             &crate::Start,
                             &focus_handle,
                             cx,
@@ -724,7 +724,7 @@ impl DebugPanel {
                                                     let focus_handle = focus_handle.clone();
                                                     move |_window, cx| {
                                                         Tooltip::for_action_in(
-                                                            "Pause Program",
+                                                            i18n::tr!("Pause Program"),
                                                             &Pause,
                                                             &focus_handle,
                                                             cx,
@@ -749,7 +749,7 @@ impl DebugPanel {
                                                 let focus_handle = focus_handle.clone();
                                                 move |_window, cx| {
                                                     Tooltip::for_action_in(
-                                                        "Continue Program",
+                                                        i18n::tr!("Continue Program"),
                                                         &Continue,
                                                         &focus_handle,
                                                         cx,
@@ -781,7 +781,7 @@ impl DebugPanel {
                                                             let focus_handle = focus_handle.clone();
                                                             move |_window, cx| {
                                                                 Tooltip::for_action_in(
-                                                                    "Continue Thread",
+                                                                    i18n::tr!("Continue Thread"),
                                                                     &ContinueThread,
                                                                     &focus_handle,
                                                                     cx,
@@ -807,7 +807,7 @@ impl DebugPanel {
                                                 let focus_handle = focus_handle.clone();
                                                 move |_window, cx| {
                                                     Tooltip::for_action_in(
-                                                        "Step Over",
+                                                        i18n::tr!("Step Over"),
                                                         &StepOver,
                                                         &focus_handle,
                                                         cx,
@@ -829,7 +829,7 @@ impl DebugPanel {
                                                 let focus_handle = focus_handle.clone();
                                                 move |_window, cx| {
                                                     Tooltip::for_action_in(
-                                                        "Step In",
+                                                        i18n::tr!("Step In"),
                                                         &StepInto,
                                                         &focus_handle,
                                                         cx,
@@ -851,7 +851,7 @@ impl DebugPanel {
                                                 let focus_handle = focus_handle.clone();
                                                 move |_window, cx| {
                                                     Tooltip::for_action_in(
-                                                        "Step Out",
+                                                        i18n::tr!("Step Out"),
                                                         &StepOut,
                                                         &focus_handle,
                                                         cx,
@@ -873,7 +873,7 @@ impl DebugPanel {
                                                 let focus_handle = focus_handle.clone();
                                                 move |_window, cx| {
                                                     Tooltip::for_action_in(
-                                                        "Rerun Session",
+                                                        i18n::tr!("Rerun Session"),
                                                         &RerunSession,
                                                         &focus_handle,
                                                         cx,
@@ -946,7 +946,7 @@ impl DebugPanel {
                                                 let focus_handle = focus_handle.clone();
                                                 move |_window, cx| {
                                                     Tooltip::for_action_in(
-                                                        "Detach",
+                                                        i18n::tr!("Detach"),
                                                         &Detach,
                                                         &focus_handle,
                                                         cx,
@@ -1384,7 +1384,7 @@ impl DebugPanel {
                                 .read(cx)
                                 .historic_snapshots();
 
-                            context_menu = context_menu.entry("Current State", None, {
+                            context_menu = context_menu.entry(i18n::tr!("Current State"), None, {
                                 let running_state = running_state.clone();
                                 move |_window, cx| {
                                     handler(None, running_state.clone(), cx);
@@ -1836,7 +1836,7 @@ impl Render for DebugPanel {
                         .child(
                             Button::new(
                                 "spawn-new-session-install-extensions",
-                                "Debugger Extensions",
+                                i18n::tr!("Debugger Extensions"),
                             )
                             .start_icon(
                                 Icon::new(IconName::Blocks)
