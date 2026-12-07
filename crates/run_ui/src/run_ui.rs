@@ -249,6 +249,7 @@ struct TabSnapshot {
     label: SharedString,
     status: InstanceStatus,
     exit_code: Option<i32>,
+    run_type: Option<crate::model::RunType>,
 }
 
 impl RunPanel {
@@ -374,6 +375,7 @@ impl Render for RunPanel {
                     label: instance.label.clone(),
                     status: instance.status,
                     exit_code: instance.exit_code,
+                    run_type: instance.run_type,
                 })
                 .collect::<Vec<_>>();
             (
@@ -493,6 +495,13 @@ impl Render for RunPanel {
                         });
                     }))
                     .child(div().size(px(8.)).rounded_full().bg(tab.status.color()))
+                    .when_some(tab.run_type, |tab, run_type| {
+                        tab.child(
+                            Label::new(run_type.short_label())
+                                .size(LabelSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                    })
                     .child(Label::new(label).size(LabelSize::Small))
                     .when_some(tab.exit_code, |tab, code| {
                         tab.child(
