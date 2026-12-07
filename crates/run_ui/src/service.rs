@@ -18,7 +18,7 @@ use workspace::{TerminalProvider, Workspace};
 
 use crate::model::{
     InstanceSource, InstanceStatus, ParsedRunConfigurations, RUN_CONFIG_FILE, RunConfiguration,
-    RunUiState, parse_run_configurations, run_state_key,
+    RunType, RunUiState, parse_run_configurations, run_state_key,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +36,7 @@ pub struct RunInstance {
     pub exit_code: Option<i32>,
     pub terminal: Entity<TerminalView>,
     pub spawn: SpawnInTerminal,
+    pub run_type: Option<RunType>,
     pub started_at: Instant,
     token: u64,
 }
@@ -317,6 +318,7 @@ impl RunService {
             abs_path: project_path,
         };
         let template = configuration.template().clone();
+        let run_type = configuration.run_type();
         let workspace = self.workspace.clone();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -343,6 +345,7 @@ impl RunService {
                     resolved.resolved.clone(),
                     InstanceSource::Configuration(label),
                     allows_concurrent,
+                    Some(run_type),
                     window,
                     cx,
                 );
@@ -394,6 +397,7 @@ impl RunService {
         };
         let template = configuration.template().clone();
         let allows_concurrent = configuration.allows_concurrent_runs();
+        let run_type = configuration.run_type();
         let kind = TaskSourceKind::AbsPath {
             id_base: Cow::Borrowed(RUN_CONFIG_FILE),
             abs_path: project_path,
@@ -447,6 +451,7 @@ impl RunService {
                             resolved.resolved.clone(),
                             InstanceSource::Configuration(label.clone()),
                             allows_concurrent,
+                            Some(run_type),
                             window,
                             cx,
                         );
@@ -572,7 +577,7 @@ impl RunService {
         if !allows_concurrent {
             self.stop_instance(id, cx);
         }
-        let task = self.start_spawn_task(spawn, source, allows_concurrent, window, cx);
+        let task = self.start_spawn_task(spawn, source, allows_concurrent, None, window, cx);
         self._tasks.push(task);
     }
 
@@ -591,7 +596,7 @@ impl RunService {
             spawn.full_label, spawn.id.0
         )));
         let _ = label;
-        self.start_spawn_task(spawn, source, allows_concurrent, window, cx)
+        self.start_spawn_task(spawn, source, allows_concurrent, None, window, cx)
     }
 
     fn start_spawn_task(
@@ -599,6 +604,7 @@ impl RunService {
         spawn: SpawnInTerminal,
         source: InstanceSource,
         allows_concurrent: bool,
+        run_type: Option<RunType>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Option<Result<ExitStatus>>> {
@@ -699,6 +705,7 @@ impl RunService {
                     label.clone(),
                     source,
                     spawn_for_instance,
+                    run_type,
                     view,
                     token,
                     key_for_pending,
@@ -724,6 +731,7 @@ impl RunService {
         label: SharedString,
         source: InstanceSource,
         spawn: SpawnInTerminal,
+        run_type: Option<RunType>,
         terminal: Entity<TerminalView>,
         token: u64,
         pending_key: SharedString,
@@ -737,6 +745,7 @@ impl RunService {
             exit_code: None,
             terminal,
             spawn,
+            run_type,
             started_at: Instant::now(),
             token,
         };

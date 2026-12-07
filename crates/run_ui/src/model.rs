@@ -1,18 +1,132 @@
 use std::path::PathBuf;
 
+use anyhow::bail;
 use gpui::{Rgba, SharedString, rgb};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use task::TaskTemplate;
 
 /// Run configurations live next to the other project config files so they can be
 /// reviewed and versioned with the code.
 pub const RUN_CONFIG_FILE: &str = "run.json";
 
+/// How a run configuration turns its fields into the command that is spawned.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RunType {
+    #[default]
+    Command,
+    Npm,
+    SpringBoot,
+}
+
+impl RunType {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "command" => Some(Self::Command),
+            "npm" => Some(Self::Npm),
+            "spring_boot" => Some(Self::SpringBoot),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Command => "command",
+            Self::Npm => "npm",
+            Self::SpringBoot => "spring_boot",
+        }
+    }
+
+    /// Full type name, used where there is room for it (menus, form header).
+    pub fn label(self) -> SharedString {
+        match self {
+            Self::Command => i18n::tr!("Command"),
+            Self::Npm => i18n::tr!("npm"),
+            Self::SpringBoot => i18n::tr!("Spring Boot"),
+        }
+    }
+
+    /// Short type name for the title bar dropdown and run window tabs.
+    pub fn short_label(self) -> SharedString {
+        match self {
+            Self::Command => i18n::tr!("CMD"),
+            Self::Npm => i18n::tr!("npm"),
+            Self::SpringBoot => i18n::tr!("Spring Boot"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NpmPackageManager {
+    #[default]
+    Npm,
+    Pnpm,
+    Yarn,
+}
+
+impl NpmPackageManager {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "npm" => Some(Self::Npm),
+            "pnpm" => Some(Self::Pnpm),
+            "yarn" => Some(Self::Yarn),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Npm => "npm",
+            Self::Pnpm => "pnpm",
+            Self::Yarn => "yarn",
+        }
+    }
+
+    pub fn label(self) -> SharedString {
+        match self {
+            Self::Npm => i18n::tr!("npm"),
+            Self::Pnpm => i18n::tr!("pnpm"),
+            Self::Yarn => i18n::tr!("yarn"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LaunchMode {
+    #[default]
+    Maven,
+    Jar,
+}
+
+impl LaunchMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "maven" => Some(Self::Maven),
+            "jar" => Some(Self::Jar),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Maven => "maven",
+            Self::Jar => "jar",
+        }
+    }
+
+    pub fn label(self) -> SharedString {
+        match self {
+            Self::Maven => i18n::tr!("Maven (spring-boot:run)"),
+            Self::Jar => i18n::tr!("Packaged JAR (java -jar)"),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct RunConfiguration {
-    pub template: TaskTemplate,
-    pub debug: Option<SharedString>,
+    template: TaskTemplate,
+    debug: Option<SharedString>,
+    run_type: RunType,
 }
 
 impl RunConfiguration {
@@ -21,24 +135,36 @@ impl RunConfiguration {
             .as_object()
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("{}", i18n::tr!("Run configuration must be a JSON object")))?;
-        let template: TaskTemplate = serde_json::from_value(value.clone())?;
-        if template.label.trim().is_empty() {
-            anyhow::bail!("{}", i18n::tr!("Run configuration is missing a label"));
+        let label = string_field(&raw, "label")?.unwrap_or_default();
+        if label.trim().is_empty() {
+            bail!("{}", i18n::tr!("Run configuration is missing a label"));
         }
-        if template.command.trim().is_empty() {
-            anyhow::bail!(
-                "{}",
-                i18n::tr!(
-                    "Run configuration {label} is missing a command",
-                    label = template.label
-                )
-            );
+        let run_type = parse_run_type(&raw)?;
+        let args = args_field(&raw)?;
+        let debug = string_field(&raw, "debug")?
+            .filter(|value| !value.trim().is_empty())
+            .map(SharedString::from);
+        let (command, cwd) = assemble(run_type, &raw, &args)?;
+
+        // Round-trip through the task template so fields the form does not know
+        // about (reveal target, hooks, tags) keep their task semantics.
+        let mut assembled = raw;
+        assembled.insert("command".to_string(), json!(command));
+        assembled.remove("args");
+        match cwd {
+            Some(cwd) => {
+                assembled.insert("cwd".to_string(), json!(cwd));
+            }
+            None => {
+                assembled.remove("cwd");
+            }
         }
-        let debug = raw
-            .get("debug")
-            .and_then(Value::as_str)
-            .map(|debug| SharedString::from(debug.to_string()));
-        Ok(Self { template, debug })
+        let template: TaskTemplate = serde_json::from_value(Value::Object(assembled))?;
+        Ok(Self {
+            template,
+            debug,
+            run_type,
+        })
     }
 
     pub fn label(&self) -> SharedString {
@@ -46,11 +172,7 @@ impl RunConfiguration {
     }
 
     pub fn command_line(&self) -> String {
-        if self.template.args.is_empty() {
-            self.template.command.clone()
-        } else {
-            format!("{} {}", self.template.command, self.template.args.join(" "))
-        }
+        self.template.command.clone()
     }
 
     pub fn template(&self) -> &TaskTemplate {
@@ -63,6 +185,289 @@ impl RunConfiguration {
 
     pub fn allows_concurrent_runs(&self) -> bool {
         self.template.allow_concurrent_runs
+    }
+
+    pub fn run_type(&self) -> RunType {
+        self.run_type
+    }
+}
+
+fn parse_run_type(raw: &Map<String, Value>) -> anyhow::Result<RunType> {
+    match raw.get("type") {
+        None | Some(Value::Null) => Ok(RunType::Command),
+        Some(Value::String(value)) => RunType::parse(value).ok_or_else(|| {
+            anyhow::anyhow!(
+                "{}",
+                i18n::tr!("Unknown run configuration type: {value}", value = value)
+            )
+        }),
+        Some(_) => bail!("{}", i18n::tr!("Run configuration type must be a string")),
+    }
+}
+
+fn assemble(
+    run_type: RunType,
+    raw: &Map<String, Value>,
+    args: &[String],
+) -> anyhow::Result<(String, Option<String>)> {
+    let before = string_field(raw, "before")?.filter(|value| !value.trim().is_empty());
+    let (segments, cwd) = match run_type {
+        RunType::Command => command_segments(raw, args)?,
+        RunType::Npm => npm_segments(raw, args)?,
+        RunType::SpringBoot => spring_boot_segments(raw, args)?,
+    };
+    let mut joined = Vec::with_capacity(segments.len() + 1);
+    if let Some(before) = before {
+        joined.push(before.trim().to_string());
+    }
+    joined.extend(segments);
+    Ok((joined.join(" && "), cwd))
+}
+
+fn command_segments(
+    raw: &Map<String, Value>,
+    args: &[String],
+) -> anyhow::Result<(Vec<String>, Option<String>)> {
+    let command = string_field(raw, "command")?.unwrap_or_default();
+    if command.trim().is_empty() {
+        bail!(
+            "{}",
+            i18n::tr!("Run configuration is missing a command")
+        );
+    }
+    let mut line = command.trim().to_string();
+    if !args.is_empty() {
+        line.push(' ');
+        line.push_str(&join_arguments(args));
+    }
+    let cwd = string_field(raw, "cwd")?.filter(|cwd| !cwd.trim().is_empty());
+    Ok((vec![line], cwd))
+}
+
+fn npm_segments(
+    raw: &Map<String, Value>,
+    args: &[String],
+) -> anyhow::Result<(Vec<String>, Option<String>)> {
+    let package_json = string_field(raw, "package_json")?
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "package.json".to_string());
+    let package_json = package_json.trim().replace('\\', "/");
+    let script = string_field(raw, "script")?.unwrap_or_default();
+    if script.trim().is_empty() {
+        bail!("{}", i18n::tr!("npm run configurations need a script"));
+    }
+    let package_manager = match string_field(raw, "package_manager")?.as_deref() {
+        None | Some("") => NpmPackageManager::Npm,
+        Some(value) => NpmPackageManager::parse(value).ok_or_else(|| {
+            anyhow::anyhow!(
+                "{}",
+                i18n::tr!("Unknown package manager: {value}", value = value)
+            )
+        })?,
+    };
+    let mut command = format!(
+        "{} run {}",
+        package_manager.as_str(),
+        quote_argument(script.trim())
+    );
+    if !args.is_empty() {
+        command.push_str(" -- ");
+        command.push_str(&join_arguments(args));
+    }
+    let directory = PathBuf::from(&package_json);
+    let cwd = match directory.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => Some(format!(
+            "$ZED_WORKTREE_ROOT/{}",
+            parent.to_string_lossy().replace('\\', "/")
+        )),
+        _ => Some("$ZED_WORKTREE_ROOT".to_string()),
+    };
+    Ok((vec![command], cwd))
+}
+
+fn spring_boot_segments(
+    raw: &Map<String, Value>,
+    args: &[String],
+) -> anyhow::Result<(Vec<String>, Option<String>)> {
+    let launch_mode = match string_field(raw, "launch_mode")?.as_deref() {
+        None | Some("") => LaunchMode::Maven,
+        Some(value) => LaunchMode::parse(value).ok_or_else(|| {
+            anyhow::anyhow!(
+                "{}",
+                i18n::tr!("Unknown launch mode: {value}", value = value)
+            )
+        })?,
+    };
+    let maven_root = string_field(raw, "maven_root")?
+        .unwrap_or_default()
+        .trim()
+        .replace('\\', "/");
+    let module = string_field(raw, "module")?
+        .unwrap_or_default()
+        .trim()
+        .replace('\\', "/");
+    let profiles = string_field(raw, "profiles")?.unwrap_or_default();
+    let main_class = string_field(raw, "main_class")?.unwrap_or_default();
+    let jvm_options = string_field(raw, "jvm_options")?.unwrap_or_default();
+    let jar_path = string_field(raw, "jar_path")?.unwrap_or_default();
+    let build_before_run = bool_field(raw, "build_before_run")?.unwrap_or(false);
+
+    let cwd = if maven_root.is_empty() {
+        "$ZED_WORKTREE_ROOT".to_string()
+    } else {
+        format!("$ZED_WORKTREE_ROOT/{maven_root}")
+    };
+
+    let mut segments = Vec::new();
+    match launch_mode {
+        LaunchMode::Maven => {
+            if build_before_run {
+                let mut build = vec!["mvn".to_string()];
+                build.extend(maven_project_args(&module));
+                build.push("-DskipTests".to_string());
+                build.push("compile".to_string());
+                segments.push(build.join(" "));
+            }
+            let mut run = vec!["mvn".to_string()];
+            run.extend(maven_project_args(&module));
+            run.push("spring-boot:run".to_string());
+            if !profiles.trim().is_empty() {
+                run.push(quote_argument(&format!(
+                    "-Dspring-boot.run.profiles={}",
+                    profiles.trim()
+                )));
+            }
+            if !main_class.trim().is_empty() {
+                run.push(quote_argument(&format!(
+                    "-Dspring-boot.run.main-class={}",
+                    main_class.trim()
+                )));
+            }
+            if !jvm_options.trim().is_empty() {
+                run.push(quote_argument(&format!(
+                    "-Dspring-boot.run.jvmArguments={}",
+                    jvm_options.trim()
+                )));
+            }
+            if !args.is_empty() {
+                run.push(quote_argument(&format!(
+                    "-Dspring-boot.run.arguments={}",
+                    join_arguments(args)
+                )));
+            }
+            segments.push(run.join(" "));
+        }
+        LaunchMode::Jar => {
+            if jar_path.trim().is_empty() {
+                bail!(
+                    "{}",
+                    i18n::tr!("Packaged JAR runs need a JAR path")
+                );
+            }
+            if build_before_run {
+                let mut build = vec!["mvn".to_string()];
+                build.extend(maven_project_args(&module));
+                build.push("-DskipTests".to_string());
+                build.push("package".to_string());
+                segments.push(build.join(" "));
+            }
+            let mut run = vec!["java".to_string()];
+            if !jvm_options.trim().is_empty() {
+                run.push(jvm_options.trim().to_string());
+            }
+            run.push("-jar".to_string());
+            run.push(quote_argument(jar_path.trim()));
+            if !profiles.trim().is_empty() {
+                run.push(quote_argument(&format!(
+                    "--spring.profiles.active={}",
+                    profiles.trim()
+                )));
+            }
+            run.extend(args.iter().map(|argument| quote_argument(argument)));
+            segments.push(run.join(" "));
+        }
+    }
+    Ok((segments, Some(cwd)))
+}
+
+fn maven_project_args(module: &str) -> Vec<String> {
+    if module.is_empty() {
+        Vec::new()
+    } else {
+        vec![
+            "-pl".to_string(),
+            quote_argument(module),
+            "-am".to_string(),
+        ]
+    }
+}
+
+fn join_arguments(args: &[String]) -> String {
+    args.iter()
+        .map(|argument| quote_argument(argument))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Quotes a single argument when the shell would otherwise split or interpret it.
+/// The quote style is deliberately plain double quotes: tasks run through the
+/// system shell on all platforms, and cmd/PowerShell/sh all accept this for the
+/// common cases (spaces, `=`, `:`). Values containing embedded quotes are escaped
+/// with a backslash, which cmd does not honour; such values should be written
+/// directly in the `before` command instead.
+fn quote_argument(argument: &str) -> String {
+    let needs_quotes = argument.is_empty()
+        || argument.chars().any(|character| {
+            character.is_whitespace()
+                || matches!(
+                    character,
+                    '"' | '\'' | '`' | '$' | '&' | '|' | '<' | '>' | '(' | ')' | ';'
+                )
+        });
+    if needs_quotes {
+        format!("\"{}\"", argument.replace('"', "\\\""))
+    } else {
+        argument.to_string()
+    }
+}
+
+fn string_field(raw: &Map<String, Value>, key: &str) -> anyhow::Result<Option<String>> {
+    match raw.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.clone())),
+        Some(_) => bail!(
+            "{}",
+            i18n::tr!("{field} must be a string", field = key)
+        ),
+    }
+}
+
+fn bool_field(raw: &Map<String, Value>, key: &str) -> anyhow::Result<Option<bool>> {
+    match raw.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(_) => bail!(
+            "{}",
+            i18n::tr!("{field} must be true or false", field = key)
+        ),
+    }
+}
+
+fn args_field(raw: &Map<String, Value>) -> anyhow::Result<Vec<String>> {
+    match raw.get("args") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(values)) => values
+            .iter()
+            .map(|value| {
+                value.as_str().map(str::to_string).ok_or_else(|| {
+                    anyhow::anyhow!("{}", i18n::tr!("Configuration arguments must be strings"))
+                })
+            })
+            .collect(),
+        Some(_) => bail!(
+            "{}",
+            i18n::tr!("Configuration arguments must be a JSON array")
+        ),
     }
 }
 

@@ -142,7 +142,9 @@ impl Render for RunWidget {
                                 service
                                     .configurations()
                                     .iter()
-                                    .map(|configuration| configuration.label())
+                                    .map(|configuration| {
+                                        (configuration.label(), configuration.run_type())
+                                    })
                                     .collect::<Vec<_>>(),
                             )
                         };
@@ -151,7 +153,17 @@ impl Render for RunWidget {
                                 menu = menu.header(i18n::tr!("Recent Configurations"));
                                 for label in recent {
                                     let label_for_entry = label.clone();
-                                    menu = menu.entry(label, None, move |window, cx| {
+                                    let display = all
+                                        .iter()
+                                        .find(|(config_label, _)| *config_label == label)
+                                        .map(|(config_label, run_type)| {
+                                            SharedString::from(format!(
+                                                "{config_label} · {}",
+                                                run_type.short_label()
+                                            ))
+                                        })
+                                        .unwrap_or(label);
+                                    menu = menu.entry(display, None, move |window, cx| {
                                         window.dispatch_action(
                                             Box::new(crate::SelectConfiguration {
                                                 label: label_for_entry.to_string(),
@@ -163,9 +175,13 @@ impl Render for RunWidget {
                                 menu = menu.separator();
                             }
                             menu = menu.header(i18n::tr!("All Configurations"));
-                            for label in all {
+                            for (label, run_type) in all {
                                 let label_for_entry = label.clone();
-                                menu = menu.entry(label, None, move |window, cx| {
+                                let display = SharedString::from(format!(
+                                    "{label} · {}",
+                                    run_type.short_label()
+                                ));
+                                menu = menu.entry(display, None, move |window, cx| {
                                     window.dispatch_action(
                                         Box::new(crate::SelectConfiguration {
                                             label: label_for_entry.to_string(),

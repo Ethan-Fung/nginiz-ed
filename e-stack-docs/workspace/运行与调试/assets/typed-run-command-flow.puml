@@ -1,0 +1,30 @@
+@startuml
+title 类型化运行配置：从条目到启动命令
+
+start
+:运行服务读取并解析 .zed/run.json 条目;
+if (类型 type) then (通用命令)
+  :命令 + 参数;
+else if (npm)
+  :<包管理器> run <脚本> [-- 参数…];
+  note right: 工作目录 = package.json 所在目录
+else (Spring Boot)
+  if (启动方式 launch_mode) then (maven)
+    :mvn [-pl 模块 -am] spring-boot:run;
+    :追加 Profile / 主类 / JVM / 参数;
+  else (jar)
+    :mvn [-pl 模块 -am] -DskipTests package;
+    :java [JVM] -jar jar_path;
+    :追加 Profile / 参数;
+  endif
+endif
+if (执行前命令或启动前构建) then (有)
+  :前置命令 && 主命令;
+  note right: 任一前置步骤非 0 退出则不启动主命令
+else (无)
+  :主命令;
+endif
+:交给系统 shell 执行;
+:退出码写入实例状态;
+stop
+@enduml
