@@ -137,12 +137,23 @@ struct WidthHandleLayout {
     available_width: Pixels,
 }
 
-fn width_handle_visible(width: Pixels, available_width: Pixels) -> bool {
-    width + px(WIDTH_HANDLE_GAP * 2.) <= available_width
+fn width_handle_visible(available_width: Pixels) -> bool {
+    available_width >= px(WIDTH_HANDLE_MIN_WIDTH + WIDTH_HANDLE_GAP * 2.)
 }
 
 fn width_handle_max_width(available_width: Pixels) -> Pixels {
     (available_width - px(WIDTH_HANDLE_GAP * 2.)).max(px(WIDTH_HANDLE_MIN_WIDTH))
+}
+
+/// Clamps the configured width to what the content area can show. A pane that
+/// gets narrower than the configured width (a dock panel opening, a window
+/// resize) must not lose the handles, since dragging them is the only in-app way
+/// to change the width.
+fn fitted_content_width(configured_width: Pixels, available_width: Option<Pixels>) -> Pixels {
+    match available_width {
+        Some(available_width) => configured_width.min(width_handle_max_width(available_width)),
+        None => configured_width,
+    }
 }
 
 fn width_from_pointer(
@@ -1089,22 +1100,24 @@ impl MarkdownPreviewView {
 
     fn effective_content_width(&self, cx: &App) -> Option<Pixels> {
         let setting_width = MarkdownPreviewSettings::get_global(cx).max_width?;
-        Some(
-            self.width_drag
-                .map(|drag| drag.width)
-                .or(self.width_pending)
-                .unwrap_or(setting_width),
-        )
+        let configured_width = self
+            .width_drag
+            .map(|drag| drag.width)
+            .or(self.width_pending)
+            .unwrap_or(setting_width);
+        Some(fitted_content_width(
+            configured_width,
+            self.width_content_bounds.get().map(|bounds| bounds.size.width),
+        ))
     }
 
     fn width_handle_layout(&self, cx: &App) -> Option<WidthHandleLayout> {
         let bounds = self.width_content_bounds.get()?;
-        let width = self.effective_content_width(cx)?;
-        if !width_handle_visible(width, bounds.size.width) {
+        if !width_handle_visible(bounds.size.width) {
             return None;
         }
         Some(WidthHandleLayout {
-            width,
+            width: self.effective_content_width(cx)?,
             center_x: bounds.center().x,
             available_width: bounds.size.width,
         })
@@ -3055,8 +3068,9 @@ mod tests {
     use fs::FakeFs;
     use gpui::UpdateGlobal as _;
     use gpui::{
-        App, AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent,
-        MouseUpEvent, TestAppContext, VisualTestContext, WindowHandle, px,
+        App, AppContext as _, Bounds, Entity, Focusable as _, Modifiers, MouseButton,
+        MouseDownEvent, MouseUpEvent, Pixels, TestAppContext, VisualTestContext, WindowHandle,
+        point, px, size,
     };
     use language::{Buffer, DiskState, Point};
     use project::{Project, ProjectPath};
@@ -5843,6 +5857,113 @@ mod tests {
         assert_eq!(invalid_settings.background, gpui::white());
     }
 
+    fn set_max_content_width(cx: &mut VisualTestContext, width: Pixels) {
+        cx.update(|_, cx| {
+            settings::SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings
+                        .markdown_preview
+                        .get_or_insert_default()
+                        .max_width = Some(settings::PixelSetting(f32::from(width)));
+                });
+            });
+        });
+    }
+
+    fn measured_content_bounds(
+        cx: &mut TestAppContext,
+        preview: &Entity<MarkdownPreviewView>,
+    ) -> Bounds<Pixels> {
+        preview
+            .read_with(cx, |preview, _| preview.width_content_bounds.get())
+            .expect("the preview content area should be measured after a frame")
+    }
+
+    fn point_on_left_width_handle(
+        content_bounds: Bounds<Pixels>,
+        width: Pixels,
+    ) -> gpui::Point<Pixels> {
+        point(
+            content_bounds.center().x - width / 2. - px(super::WIDTH_HANDLE_GAP),
+            content_bounds.origin.y + px(120.),
+        )
+    }
+
+    // The drag handles are the only way to change the preview width from the
+    // UI, so they must survive a pane that got narrower than the configured
+    // width (opening a dock panel), by moving to the widest width that fits.
+    #[gpui::test]
+    async fn width_handles_stay_visible_when_the_pane_narrows(cx: &mut TestAppContext) {
+        let (project, _, multi_workspace) = markdown_workspace(
+            cx,
+            json!({ "docs": { "guide.md": "# Guide\n\nSome body text that wraps.\n" } }),
+            false,
+        )
+        .await;
+        open_project_file(cx, &project, &multi_workspace, "docs/guide.md", None, true).await;
+        let preview = open_preview_for_active_editor(cx, &multi_workspace);
+        let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
+
+        cx.simulate_resize(size(px(1500.), px(900.)));
+        cx.run_until_parked();
+        let wide_bounds = measured_content_bounds(cx, &preview);
+        assert!(
+            wide_bounds.size.width > px(800.),
+            "test precondition: the preview needs a wide content area, got {wide_bounds:?}"
+        );
+
+        let configured_width = wide_bounds.size.width - px(120.);
+        set_max_content_width(cx, configured_width);
+        preview.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+
+        cx.simulate_mouse_move(
+            point_on_left_width_handle(wide_bounds, configured_width),
+            None,
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        assert!(
+            preview.update(cx, |preview, cx| preview.render_width_handles(cx).is_some()),
+            "test precondition: the handles should render while the configured width fits"
+        );
+
+        // Opening a dock panel narrows the pane below the configured width.
+        cx.simulate_resize(size(px(1000.), px(900.)));
+        cx.run_until_parked();
+        let narrow_bounds = measured_content_bounds(cx, &preview);
+        assert!(
+            narrow_bounds.size.width + px(2. * super::WIDTH_HANDLE_GAP) < configured_width,
+            "test precondition: the pane must end up narrower than the configured width, \
+             configured {configured_width:?}, content area {narrow_bounds:?}"
+        );
+
+        let fitted_width = narrow_bounds.size.width - px(2. * super::WIDTH_HANDLE_GAP);
+        cx.simulate_mouse_move(
+            point_on_left_width_handle(narrow_bounds, fitted_width),
+            None,
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+
+        let layout = preview.read_with(cx, |preview, cx| preview.width_handle_layout(cx));
+        let layout = layout.unwrap_or_else(|| {
+            panic!(
+                "the width handles must stay laid out after the pane narrows to {narrow_bounds:?}"
+            )
+        });
+        assert!(
+            (f32::from(layout.width) - f32::from(fitted_width)).abs() < 0.5,
+            "the handles should move to the widest width that fits: handle width {:?}, \
+             fitted width {fitted_width:?}",
+            layout.width
+        );
+        assert!(
+            preview.update(cx, |preview, cx| preview.render_width_handles(cx).is_some()),
+            "the width handles must keep rendering after the pane narrows"
+        );
+    }
+
     fn markdown_fixture_directory(tree: &TempTree) -> PathBuf {
         tree.path().join("docs")
     }
@@ -5866,11 +5987,24 @@ mod width_handle_tests {
     use super::*;
 
     #[test]
-    fn handle_visibility_requires_side_margins() {
-        assert!(width_handle_visible(px(800.), px(1400.)));
-        assert!(width_handle_visible(px(480.), px(540.)));
-        assert!(!width_handle_visible(px(800.), px(859.)));
-        assert!(!width_handle_visible(px(800.), px(800.)));
+    fn handles_hide_only_when_the_narrowest_width_cannot_fit() {
+        assert!(width_handle_visible(px(1400.)));
+        assert!(width_handle_visible(px(
+            WIDTH_HANDLE_MIN_WIDTH + WIDTH_HANDLE_GAP * 2.
+        )));
+        assert!(!width_handle_visible(px(
+            WIDTH_HANDLE_MIN_WIDTH + WIDTH_HANDLE_GAP * 2. - 1.
+        )));
+        assert!(!width_handle_visible(px(300.)));
+    }
+
+    #[test]
+    fn fitted_width_follows_the_content_area() {
+        assert_eq!(fitted_content_width(px(1200.), Some(px(1472.))), px(1200.));
+        assert_eq!(fitted_content_width(px(1200.), Some(px(972.))), px(912.));
+        assert_eq!(fitted_content_width(px(1200.), Some(px(500.))), px(480.));
+        assert_eq!(fitted_content_width(px(300.), Some(px(2000.))), px(300.));
+        assert_eq!(fitted_content_width(px(1200.), None), px(1200.));
     }
 
     #[test]
