@@ -1706,6 +1706,7 @@ pub struct Workspace {
     on_prompt_for_new_path: Option<PromptForNewPath>,
     on_prompt_for_open_path: Option<PromptForOpenPath>,
     terminal_provider: Option<Box<dyn TerminalProvider>>,
+    task_terminal_host: Option<Box<dyn TerminalProvider>>,
     debugger_provider: Option<Arc<dyn DebuggerProvider>>,
     serializable_items_tx: UnboundedSender<Box<dyn SerializableItemHandle>>,
     _items_serializer: Task<Result<()>>,
@@ -2206,6 +2207,7 @@ impl Workspace {
             on_prompt_for_new_path: None,
             on_prompt_for_open_path: None,
             terminal_provider: None,
+            task_terminal_host: None,
             debugger_provider: None,
             serializable_items_tx,
             _items_serializer,
@@ -3518,6 +3520,17 @@ impl Workspace {
 
     pub fn set_terminal_provider(&mut self, provider: impl TerminalProvider + 'static) {
         self.terminal_provider = Some(Box::new(provider));
+    }
+
+    /// Routes task output to the run window when it is available; the terminal
+    /// panel stays the fallback so tasks keep working before the run service
+    /// registers (and in remote workspaces).
+    pub fn set_task_terminal_host(&mut self, host: impl TerminalProvider + 'static) {
+        self.task_terminal_host = Some(Box::new(host));
+    }
+
+    pub fn clear_task_terminal_host(&mut self) {
+        self.task_terminal_host = None;
     }
 
     pub fn set_debugger_provider(&mut self, provider: impl DebuggerProvider + 'static) {

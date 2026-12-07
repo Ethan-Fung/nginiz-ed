@@ -59,7 +59,7 @@ use workspace::{
     notifications::{NotifyResultExt, NotifyTaskExt as _},
 };
 
-use run_ui::Toggle as ToggleRunPanel;
+use run_ui::RunWidget;
 use zed_actions::OpenRemote;
 
 pub use onboarding_banner::restore_banner;
@@ -227,6 +227,7 @@ pub struct TitleBar {
     _subscriptions: Vec<Subscription>,
     banner: Option<Entity<OnboardingBanner>>,
     update_version: Entity<UpdateVersion>,
+    run_widget: Entity<RunWidget>,
     screen_share_popover_handle: PopoverMenuHandle<ContextMenu>,
     _diagnostics_subscription: Option<gpui::Subscription>,
 }
@@ -532,6 +533,7 @@ impl TitleBar {
         }
 
         let update_version = cx.new(|cx| UpdateVersion::new(cx));
+        let run_widget = cx.new(|cx| RunWidget::new(workspace.weak_handle(), cx));
         let platform_titlebar = cx.new(|cx| {
             let mut titlebar = PlatformTitleBar::new(id, cx).without_system_window_tabs();
             if let Some(mw) = multi_workspace.clone() {
@@ -553,6 +555,7 @@ impl TitleBar {
             _subscriptions: subscriptions,
             banner,
             update_version,
+            run_widget,
             screen_share_popover_handle: PopoverMenuHandle::default(),
             _diagnostics_subscription: None,
         };
@@ -895,63 +898,7 @@ impl TitleBar {
     }
 
     fn render_run_controls(&self) -> impl IntoElement {
-        let workspace = self.workspace.clone();
-        h_flex()
-            .gap_1()
-            .child(
-                PopoverMenu::new("run-configurations-menu")
-                    .menu(move |window, cx| {
-                        let workspace = workspace.upgrade()?;
-                        let project = workspace.read(cx).project().clone();
-                        let tasks = project
-                            .read(cx)
-                            .task_store()
-                            .read(cx)
-                            .task_inventory()
-                            .map(|inventory| inventory.read(cx).recently_used_tasks())
-                            .unwrap_or_default();
-                        Some(ContextMenu::build(window, cx, |mut menu, _window, _cx| {
-                            for task in tasks {
-                                let label = task.resolved_label.clone();
-                                let task_name = label.clone();
-                                menu = menu.entry(label, None, move |window, cx| {
-                                    window.dispatch_action(
-                                        Box::new(zed_actions::Spawn::ByName {
-                                            task_name: task_name.clone(),
-                                            reveal_target: None,
-                                        }),
-                                        cx,
-                                    );
-                                });
-                            }
-                            menu.entry("打开运行面板", None, |window, cx| {
-                                window.dispatch_action(Box::new(ToggleRunPanel), cx);
-                            })
-                            .entry("选择任务…", None, |window, cx| {
-                                window.dispatch_action(
-                                    Box::new(zed_actions::Spawn::ViaModal {
-                                        reveal_target: None,
-                                    }),
-                                    cx,
-                                );
-                            })
-                        }))
-                    })
-                    .trigger(
-                        Button::new("run-configurations-trigger", "运行")
-                            .label_size(LabelSize::Small),
-                    ),
-            )
-            .child(
-                Button::new("debug-panel-trigger", "调试")
-                    .label_size(LabelSize::Small)
-                    .on_click(|_, window, cx| {
-                        window.dispatch_action(
-                            Box::new(zed_actions::debug_panel::ToggleFocus),
-                            cx,
-                        );
-                    }),
-            )
+        h_flex().gap_1().child(self.run_widget.clone())
     }
 
     fn render_recent_projects_popover(

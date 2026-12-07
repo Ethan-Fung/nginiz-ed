@@ -1,13 +1,13 @@
 @startuml
-title 运行目标的状态迁移
+title 运行实例的状态迁移
 
-[*] --> idle
-idle --> running : 运行 / 调试启动
+[*] --> running : 选中配置并运行 / 选择任务
 running --> succeeded : 退出码 0
 running --> failed : 退出码非 0
-running --> unknown : 终端被关闭或事件丢失
-running --> failed : 用户停止
-succeeded --> running : 再次运行 / 重启
-failed --> running : 再次运行 / 重启
-unknown --> running : 再次运行 / 重启
+running --> stopped : 用户停止 / 关闭标签并确认
+running --> unknown : 终端被关闭或退出码丢失
+succeeded --> running : 重跑（不允许并发时同一标签，允许并发时新编号标签）
+failed --> running : 重跑
+stopped --> running : 重跑
+unknown --> running : 重跑
 @enduml

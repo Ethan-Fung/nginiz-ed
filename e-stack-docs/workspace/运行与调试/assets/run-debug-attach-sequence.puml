@@ -1,0 +1,23 @@
+@startuml
+title 附加调试的四方时序
+
+actor 使用者
+participant "RunWidget / RunPanel" as UI
+participant "RunService" as Service
+participant "DebugPanel（DAP 客户端）" as Debug
+participant "被调试进程（后端）" as Proc
+
+使用者 -> UI : 点调试（配置绑定 attach）
+UI -> Service : Debug(配置)
+Service -> Proc : 按运行命令启动实例（尚无实例时）
+Service -> UI : 新建标签并显示输出
+Service -> Proc : 等待 1.5 秒（显式占位策略）
+Service -> Debug : start_session(调试场景, 任务上下文)
+Debug -> Proc : 附加到调试端口
+alt 附加成功
+  Debug --> UI : 会话建立，断点可用
+else 端口未就绪
+  Debug --> UI : 提示连接失败，可重试
+  Service --> UI : 标签保持运行中
+end
+@enduml

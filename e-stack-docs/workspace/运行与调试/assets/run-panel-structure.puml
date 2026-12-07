@@ -1,36 +1,48 @@
 @startuml
-title 运行面板的组件与数据流
+title 运行控件与运行窗口的组件与数据流
 skinparam componentStyle rectangle
 
-package "project" {
-  [TaskStore] as TaskStore
-  [Inventory] as Inventory
+package "项目内配置" {
+  [.zed/run.json] as RunJson
+  [.zed/debug.json] as DebugJson
 }
 
-package "run_ui（新增）" {
-  [RunPanel] as RunPanel
-  [RunConfigModal] as RunConfigModal
+package "project" {
+  [TaskStore / Inventory] as Inventory
+  [Fs 与 worktree 事件] as Fs
+}
+
+package "run_ui" {
+  [RunService] as Service
+  [RunWidget（顶部控件）] as Widget
+  [RunPanel（运行窗口）] as Panel
+  [RunConfigForm] as Form
 }
 
 package "workspace" {
-  [Workspace] as Workspace
+  [Workspace / 任务调度] as Workspace
 }
 
 package "terminal_view" {
-  [TerminalPanel] as TerminalPanel
-  [TerminalView] as TerminalView
+  [TerminalView] as View
+  [TerminalPanel（手动终端）] as TermPanel
 }
 
 package "debugger_ui" {
   [DebugPanel] as DebugPanel
 }
 
-TaskStore --> Inventory : 提供任务模板
-Inventory --> RunPanel : 解析后的目标清单
-RunPanel --> Workspace : 运行 / 停止 / 重启动作
-Workspace --> TerminalPanel : 调度任务并建终端
-TerminalPanel --> TerminalView : 承载任务进程
-TerminalView --> RunPanel : 进程状态（轮询读取）
-RunConfigModal --> TaskStore : 写 .zed/tasks.json
-RunPanel --> DebugPanel : 打开调试面板
+RunJson --> Fs : 读取与刷新
+DebugJson --> Inventory : 场景清单
+Fs --> Service : 配置变更
+Inventory --> Service : 调试场景
+Form --> RunJson : 写入
+Workspace --> Service : 任务调度（优先宿主）
+Service --> View : 持有并渲染
+Service --> Widget : 状态与选中配置
+Service --> Panel : 实例列表与状态
+Widget --> Service : 运行 / 调试 / 停止
+Panel --> Service : 重跑 / 停止 / 关闭
+Service --> DebugPanel : 建立调试会话
+Workspace --> TermPanel : 宿主缺失或中央区任务时回落
 @enduml
