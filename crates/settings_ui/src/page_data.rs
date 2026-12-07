@@ -4990,7 +4990,7 @@ fn window_and_layout_page() -> SettingsPage {
         ]
     }
 
-    fn preview_tabs_section() -> [SettingsPageItem; 8] {
+    fn preview_tabs_section() -> [SettingsPageItem; 7] {
         [
             SettingsPageItem::SectionHeader("Preview Tabs"),
             SettingsPageItem::SettingItem(SettingItem {
@@ -5007,29 +5007,6 @@ fn window_and_layout_page() -> SettingsPage {
                             .preview_tabs
                             .get_or_insert_default()
                             .enabled = value;
-                    },
-                }),
-                metadata: None,
-                files: USER,
-            }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: "Enable Preview From Project Panel",
-                description: "Whether to open tabs in preview mode when opened from the project panel with a single click or the Open action.",
-                field: Box::new(SettingField {
-                    organization_override: None,
-                    json_path: Some("preview_tabs.enable_preview_from_project_panel"),
-                    pick: |settings_content| {
-                        settings_content
-                            .preview_tabs
-                            .as_ref()?
-                            .enable_preview_from_project_panel
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        settings_content
-                            .preview_tabs
-                            .get_or_insert_default()
-                            .enable_preview_from_project_panel = value;
                     },
                 }),
                 metadata: None,
@@ -5508,7 +5485,7 @@ fn window_and_layout_page() -> SettingsPage {
 }
 
 fn panels_page() -> SettingsPage {
-    fn project_panel_section() -> [SettingsPageItem; 30] {
+    fn project_panel_section() -> [SettingsPageItem; 31] {
         [
             SettingsPageItem::SectionHeader("Project Panel"),
             SettingsPageItem::SettingItem(SettingItem {
@@ -5665,6 +5642,29 @@ fn panels_page() -> SettingsPage {
                             .project_panel
                             .get_or_insert_default()
                             .hide_gitignore = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Open on Single Click",
+                description: "Whether a single click opens the entry: files open in the editor and folders expand or collapse. When disabled, a single click only selects the entry.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("project_panel.open_on_single_click"),
+                    pick: |settings_content| {
+                        settings_content
+                            .project_panel
+                            .as_ref()?
+                            .open_on_single_click
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .project_panel
+                            .get_or_insert_default()
+                            .open_on_single_click = value;
                     },
                 }),
                 metadata: None,

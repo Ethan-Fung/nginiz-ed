@@ -1,0 +1,55 @@
+@startuml
+title 图 1：项目面板条目点击的打开决策
+
+start
+:左键点击条目;
+
+if (按下 Shift / Ctrl / Cmd？) then (是)
+  :多选 / 范围选择;
+  stop
+endif
+
+if (条目是文件夹？) then (是)
+  if (是粘性滚动标题？) then (是)
+    :滚动到真实行并选中;
+    stop
+  endif
+  if (按下 Alt？) then (是)
+    :展开 / 折叠全部;
+    stop
+  endif
+  if (open_on_single_click 开启？) then (是)
+    if (click_count = 1？) then (是)
+      :选中并展开 / 折叠;
+    else (否)
+      :忽略，避免双重切换;
+    endif
+  else (否)
+    if (click_count = 1？) then (是)
+      :仅选中，不展开;
+    elseif (click_count = 2？) then (是)
+      :选中并展开 / 折叠;
+    else (否)
+      :忽略;
+    endif
+  endif
+else (否)
+  if (open_on_single_click 开启？) then (是)
+    if (click_count = 1？) then (是)
+      :选中并打开常驻标签页;
+      :焦点交给编辑器;
+    else (否)
+      :忽略，避免重复打开;
+    endif
+  else (否)
+    if (click_count = 1？) then (是)
+      :仅选中，焦点留在目录树;
+    else (否)
+      :选中并打开常驻标签页;
+      :焦点交给编辑器;
+    endif
+  endif
+endif
+
+stop
+@enduml

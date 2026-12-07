@@ -18,15 +18,20 @@ Use the arrow keys to move through entries. {#kb
 project_panel::ExpandSelectedEntry} expands a directory and {#kb
 project_panel::CollapseSelectedEntry} collapses it. {#kb
 project_panel::CollapseAllEntries} collapses every directory at once. {#kb
-project_panel::ExpandAllEntries} expands every directory at once. Press {#kb
-project_panel::Open} or click to preview a selected file, without giving it a
-permanent tab. Editing the file or double-clicking it promotes it to a permanent tab.
-Middle-clicking a file skips the preview and opens it in a permanent, focused tab
-right away.
+project_panel::ExpandAllEntries} expands every directory at once.
 
-Set [`preview_tabs.enable_preview_from_project_panel`](./reference/all-settings.md#enable-preview-from-project-panel)
-to `false` to open permanent tabs with a single click or {#action project_panel::Open}
-({#kb project_panel::Open}).
+A single click selects an entry without opening it. Double-click a file to open
+it in a permanent tab and move focus to the editor; double-click a folder to
+expand or collapse it. Tabs opened from the project panel are permanent, so
+opening another file does not replace the previous tab.
+
+Press {#kb project_panel::Open} to open the selected file in a permanent, focused
+tab. Middle-clicking a file opens it in a permanent, focused tab right away, and
+splitting opens it in a new pane.
+
+To open files with a single click, enable
+[`project_panel.open_on_single_click`](./reference/all-settings.md#open-on-single-click).
+Single-clicking a folder then expands or collapses it.
 
 ### Auto-reveal
 

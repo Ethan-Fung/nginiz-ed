@@ -72,8 +72,8 @@ use util::{
     rel_path::{RelPath, RelPathBuf},
 };
 use workspace::{
-    DraggedSelection, OpenInTerminal, OpenMode, OpenOptions, OpenVisible, PreviewTabsSettings,
-    SelectedEntry, SplitDirection, Workspace, WorkspaceSettings, copy_file_permalink,
+    DraggedSelection, OpenInTerminal, OpenMode, OpenOptions, OpenVisible, SelectedEntry,
+    SplitDirection, Workspace, WorkspaceSettings, copy_file_permalink,
     dock::{DockPosition, Panel, PanelEvent},
     focus_follows_mouse::FocusFollowsMouse as _,
     notifications::{DetachAndPromptErr, NotifyResultExt, NotifyTaskExt},
@@ -632,14 +632,64 @@ pub enum Event {
     OpenedEntry {
         entry_id: ProjectEntryId,
         focus_opened_item: bool,
-        allow_preview: bool,
     },
     SplitEntry {
         entry_id: ProjectEntryId,
-        allow_preview: bool,
         split_direction: Option<SplitDirection>,
     },
     Focus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EntryClickAction {
+    Select,
+    SelectAndToggleDirectory,
+    SelectAndScrollToSticky,
+    ExpandAll,
+    OpenFile,
+    Ignore,
+}
+
+fn entry_click_action(
+    is_directory: bool,
+    is_sticky: bool,
+    alt: bool,
+    open_on_single_click: bool,
+    click_count: usize,
+) -> EntryClickAction {
+    if is_directory {
+        if is_sticky {
+            return EntryClickAction::SelectAndScrollToSticky;
+        }
+        if alt {
+            return EntryClickAction::ExpandAll;
+        }
+        if open_on_single_click {
+            if click_count == 1 {
+                EntryClickAction::SelectAndToggleDirectory
+            } else {
+                EntryClickAction::Ignore
+            }
+        } else if click_count == 1 {
+            EntryClickAction::Select
+        } else if click_count == 2 {
+            // A double click reports count 1 then 2; toggling on both would
+            // expand and immediately collapse the folder again.
+            EntryClickAction::SelectAndToggleDirectory
+        } else {
+            EntryClickAction::Ignore
+        }
+    } else if open_on_single_click {
+        if click_count == 1 {
+            EntryClickAction::OpenFile
+        } else {
+            EntryClickAction::Ignore
+        }
+    } else if click_count == 1 {
+        EntryClickAction::Select
+    } else {
+        EntryClickAction::OpenFile
+    }
 }
 
 struct DraggedProjectEntryView {
@@ -944,7 +994,6 @@ impl ProjectPanel {
                 &Event::OpenedEntry {
                     entry_id,
                     focus_opened_item,
-                    allow_preview,
                 } => {
                     if let Some(worktree) = project.read(cx).worktree_for_entry(entry_id, cx)
                         && let Some(entry) = worktree.read(cx).entry_for_id(entry_id) {
@@ -954,15 +1003,13 @@ impl ProjectPanel {
                             let is_via_ssh = project.read(cx).is_via_remote_server();
 
                             workspace
-                                .open_path_preview(
+                                .open_path(
                                     ProjectPath {
                                         worktree_id,
                                         path: file_path.clone(),
                                     },
                                     None,
                                     focus_opened_item,
-                                    allow_preview,
-                                    true,
                                     window, cx,
                                 )
                                 .detach_and_prompt_err("Failed to open file", window, cx, move |e, _, _| {
@@ -1000,7 +1047,6 @@ impl ProjectPanel {
                 }
                 &Event::SplitEntry {
                     entry_id,
-                    allow_preview,
                     split_direction,
                 } => {
                     if let Some(worktree) = project.read(cx).worktree_for_entry(entry_id, cx)
@@ -1011,7 +1057,7 @@ impl ProjectPanel {
                                         worktree_id: worktree.read(cx).id(),
                                         path: entry.path.clone(),
                                     },
-                                    allow_preview,
+                                    false,
                                     split_direction,
                                     window, cx,
                                 )
@@ -1968,19 +2014,11 @@ impl ProjectPanel {
     }
 
     fn open(&mut self, _: &Open, window: &mut Window, cx: &mut Context<Self>) {
-        let preview_tabs_enabled =
-            PreviewTabsSettings::get_global(cx).enable_preview_from_project_panel;
-        self.open_internal(
-            preview_tabs_enabled,
-            !preview_tabs_enabled,
-            None,
-            window,
-            cx,
-        );
+        self.open_internal(true, None, window, cx);
     }
 
     fn open_permanent(&mut self, _: &OpenPermanent, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_internal(false, true, None, window, cx);
+        self.open_internal(true, None, window, cx);
     }
 
     fn open_split_vertical(
@@ -1989,7 +2027,7 @@ impl ProjectPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_internal(false, true, Some(SplitDirection::vertical(cx)), window, cx);
+        self.open_internal(true, Some(SplitDirection::vertical(cx)), window, cx);
     }
 
     fn open_split_horizontal(
@@ -1998,13 +2036,7 @@ impl ProjectPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_internal(
-            false,
-            true,
-            Some(SplitDirection::horizontal(cx)),
-            window,
-            cx,
-        );
+        self.open_internal(true, Some(SplitDirection::horizontal(cx)), window, cx);
     }
 
     fn open_markdown_preview(
@@ -2050,7 +2082,6 @@ impl ProjectPanel {
 
     fn open_internal(
         &mut self,
-        allow_preview: bool,
         focus_opened_item: bool,
         split_direction: Option<SplitDirection>,
         window: &mut Window,
@@ -2059,9 +2090,9 @@ impl ProjectPanel {
         if let Some((_, entry)) = self.selected_entry(cx) {
             if entry.is_file() {
                 if split_direction.is_some() {
-                    self.split_entry(entry.id, allow_preview, split_direction, cx);
+                    self.split_entry(entry.id, split_direction, cx);
                 } else {
-                    self.open_entry(entry.id, focus_opened_item, allow_preview, cx);
+                    self.open_entry(entry.id, focus_opened_item, cx);
                 }
                 cx.notify();
             } else {
@@ -2298,7 +2329,7 @@ impl ProjectPanel {
                         if is_new_entry && !is_dir {
                             let settings = ProjectPanelSettings::get_global(cx);
                             if settings.auto_open.should_open_on_create() {
-                                project_panel.open_entry(new_entry.id, true, false, cx);
+                                project_panel.open_entry(new_entry.id, true, cx);
                             }
                         }
                         cx.notify();
@@ -2421,32 +2452,39 @@ impl ProjectPanel {
         window.focus(&self.focus_handle, cx);
     }
 
+    fn select_entry(
+        &mut self,
+        selection: SelectedEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.marked_entries.clear();
+        self.marked_entries.push(selection);
+        self.selection = Some(selection);
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
     fn open_entry(
         &mut self,
         entry_id: ProjectEntryId,
         focus_opened_item: bool,
-        allow_preview: bool,
-
         cx: &mut Context<Self>,
     ) {
         cx.emit(Event::OpenedEntry {
             entry_id,
             focus_opened_item,
-            allow_preview,
         });
     }
 
     fn split_entry(
         &mut self,
         entry_id: ProjectEntryId,
-        allow_preview: bool,
         split_direction: Option<SplitDirection>,
-
         cx: &mut Context<Self>,
     ) {
         cx.emit(Event::SplitEntry {
             entry_id,
-            allow_preview,
             split_direction,
         });
     }
@@ -3815,7 +3853,6 @@ impl ProjectPanel {
                                         project_panel.open_entry(
                                             entry.id,
                                             disambiguation_range.is_none(),
-                                            false,
                                             cx,
                                         );
                                     }
@@ -5135,7 +5172,7 @@ impl ProjectPanel {
                     if open_file_after_drop && !opened_entries.is_empty() {
                         let settings = ProjectPanelSettings::get_global(cx);
                         if settings.auto_open.should_open_on_drop() {
-                            this.open_entry(opened_entries[0], true, false, cx);
+                            this.open_entry(opened_entries[0], true, cx);
                             did_open = true;
                         }
                     }
@@ -6573,7 +6610,7 @@ impl ProjectPanel {
                         }
                     } else if event.modifiers().secondary(cx) {
                         if event.click_count() > 1 {
-                            project_panel.split_entry(entry_id, false, None, cx);
+                            project_panel.split_entry(entry_id, None, cx);
                         } else {
                             project_panel.selection = Some(selection);
                             if let Some(position) = project_panel
@@ -6586,44 +6623,60 @@ impl ProjectPanel {
                                 project_panel.marked_entries.push(selection);
                             }
                         }
-                    } else if kind.is_dir() {
-                        project_panel.marked_entries.clear();
-                        if is_sticky
-                            && let Some((_, _, index)) =
-                                project_panel.index_for_entry(entry_id, worktree_id)
-                        {
-                            project_panel
-                                .scroll_handle
-                                .scroll_to_item_strict_with_offset(
-                                    index,
-                                    ScrollStrategy::Top,
-                                    sticky_index.unwrap_or(0),
-                                );
-                            cx.notify();
-                            // move down by 1px so that clicked item
-                            // don't count as sticky anymore
-                            cx.on_next_frame(window, |_, window, cx| {
-                                cx.on_next_frame(window, |this, _, cx| {
-                                    let mut offset = this.scroll_handle.offset();
-                                    offset.y += px(1.);
-                                    this.scroll_handle.set_offset(offset);
-                                    cx.notify();
-                                });
-                            });
-                            return;
-                        }
-                        if event.modifiers().alt {
-                            project_panel.toggle_expand_all(entry_id, window, cx);
-                        } else {
-                            project_panel.toggle_expanded(entry_id, window, cx);
-                        }
                     } else {
-                        let preview_tabs_enabled =
-                            PreviewTabsSettings::get_global(cx).enable_preview_from_project_panel;
-                        let click_count = event.click_count();
-                        let focus_opened_item = click_count > 1;
-                        let allow_preview = preview_tabs_enabled && click_count == 1;
-                        project_panel.open_entry(entry_id, focus_opened_item, allow_preview, cx);
+                        let click_action = entry_click_action(
+                            kind.is_dir(),
+                            is_sticky,
+                            event.modifiers().alt,
+                            ProjectPanelSettings::get_global(cx).open_on_single_click,
+                            event.click_count(),
+                        );
+                        let clicked_entry = SelectedEntry {
+                            entry_id,
+                            worktree_id,
+                        };
+
+                        match click_action {
+                            EntryClickAction::Select => {
+                                project_panel.select_entry(clicked_entry, window, cx);
+                            }
+                            EntryClickAction::SelectAndToggleDirectory => {
+                                project_panel.select_entry(clicked_entry, window, cx);
+                                project_panel.toggle_expanded(entry_id, window, cx);
+                            }
+                            EntryClickAction::SelectAndScrollToSticky => {
+                                project_panel.select_entry(clicked_entry, window, cx);
+                                if let Some((_, _, index)) =
+                                    project_panel.index_for_entry(entry_id, worktree_id)
+                                {
+                                    project_panel
+                                        .scroll_handle
+                                        .scroll_to_item_strict_with_offset(
+                                            index,
+                                            ScrollStrategy::Top,
+                                            sticky_index.unwrap_or(0),
+                                        );
+                                    cx.notify();
+                                    // Move down by 1px so the clicked item no longer counts as sticky.
+                                    cx.on_next_frame(window, |_, window, cx| {
+                                        cx.on_next_frame(window, |this, _, cx| {
+                                            let mut offset = this.scroll_handle.offset();
+                                            offset.y += px(1.);
+                                            this.scroll_handle.set_offset(offset);
+                                            cx.notify();
+                                        });
+                                    });
+                                }
+                            }
+                            EntryClickAction::ExpandAll => {
+                                project_panel.marked_entries.clear();
+                                project_panel.toggle_expand_all(entry_id, window, cx);
+                            }
+                            EntryClickAction::OpenFile => {
+                                project_panel.open_entry(entry_id, true, cx);
+                            }
+                            EntryClickAction::Ignore => {}
+                        }
                     }
                 }),
             )
@@ -6633,7 +6686,7 @@ impl ProjectPanel {
                         return;
                     }
 
-                    project_panel.open_entry(entry_id, true, false, cx);
+                    project_panel.open_entry(entry_id, true, cx);
                     cx.stop_propagation();
                 }),
             )

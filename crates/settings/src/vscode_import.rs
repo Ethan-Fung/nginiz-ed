@@ -811,7 +811,6 @@ impl VsCodeSettings {
     fn preview_tabs_settings_content(&self) -> Option<PreviewTabsSettingsContent> {
         skip_default(PreviewTabsSettingsContent {
             enabled: self.read_bool("workbench.editor.enablePreview"),
-            enable_preview_from_project_panel: None,
             enable_preview_from_file_finder: self
                 .read_bool("workbench.editor.enablePreviewFromQuickOpen"),
             enable_preview_from_multibuffer: None,
@@ -864,6 +863,7 @@ impl VsCodeSettings {
             folder_indicator: None,
             git_status: self.read_bool("git.decorations.enabled"),
             hide_gitignore: self.read_bool("explorer.excludeGitIgnore"),
+            open_on_single_click: None,
             hide_hidden: None,
             hide_root: None,
             indent_guides: None,

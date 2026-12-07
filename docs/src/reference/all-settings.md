@@ -4567,7 +4567,6 @@ Examples:
 {
   "preview_tabs": {
     "enabled": true,
-    "enable_preview_from_project_panel": true,
     "enable_preview_from_file_finder": false,
     "enable_preview_from_multibuffer": true,
     "enable_preview_multibuffer_from_code_navigation": false,
@@ -4576,16 +4575,6 @@ Examples:
   }
 }
 ```
-
-### Enable preview from project panel
-
-- Description: Determines whether to open files in preview mode when opened from the project panel with a single click or the {#action project_panel::Open} action ({#kb project_panel::Open}).
-- Setting: `enable_preview_from_project_panel`
-- Default: `true`
-
-**Options**
-
-`boolean` values
 
 ### Enable preview from file finder
 
@@ -6666,6 +6655,7 @@ See [Changing Vim Mode Settings](../vim.md#changing-vim-mode-settings) for a mor
     "sort_mode": "directories_first",
     "sort_order": "default",
     "hide_gitignore": false,
+    "open_on_single_click": false,
     "title_tooltip_delay": "default",
     "diagnostic_badges": false,
     "git_status_indicator": false,
@@ -7059,6 +7049,16 @@ These settings belong inside the `project_panel` object.
 - `on_create`: Whether to automatically open newly created files in the editor.
 - `on_paste`: Whether to automatically open files after pasting or duplicating them.
 - `on_drop`: Whether to automatically open files dropped from external sources.
+
+### Open on Single Click
+
+- Description: Open entries when they are clicked once: files open in the editor and folders expand or collapse. When disabled, a single click only selects the entry; double-clicking still opens.
+- Setting: `open_on_single_click`
+- Default: `false`
+
+**Options**
+
+`boolean` values
 
 ## Agent
 
