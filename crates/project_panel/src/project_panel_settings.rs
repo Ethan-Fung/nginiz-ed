@@ -13,6 +13,8 @@ use ui::scrollbars::{ScrollbarVisibility, ShowScrollbar};
 pub struct ProjectPanelSettings {
     pub button: bool,
     pub hide_gitignore: bool,
+    /// Whether a single click opens the entry instead of only selecting it.
+    pub open_on_single_click: bool,
     pub default_width: Pixels,
     pub title_tooltip_delay: ProjectPanelTitleTooltipDelay,
     pub dock: DockSide,
@@ -99,6 +101,7 @@ impl Settings for ProjectPanelSettings {
         Self {
             button: project_panel.button.unwrap(),
             hide_gitignore: project_panel.hide_gitignore.unwrap(),
+            open_on_single_click: project_panel.open_on_single_click.unwrap(),
             default_width: project_panel.default_width.unwrap().into_gpui(),
             dock: project_panel.dock.unwrap(),
             title_tooltip_delay: project_panel.title_tooltip_delay.unwrap(),

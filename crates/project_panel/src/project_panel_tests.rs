@@ -7,8 +7,8 @@ use git::{
     repository::{InitialGraphCommitData, LogSource, RepoPath},
 };
 use gpui::{
-    AnyWindowHandle, Empty, Entity, InputEvent as _, KeyDownEvent, Keystroke, Size, TestAppContext,
-    VisualTestContext,
+    AnyWindowHandle, Empty, Entity, InputEvent as _, KeyDownEvent, Keystroke, MouseButton,
+    MouseUpEvent, Size, TestAppContext, VisualTestContext,
 };
 use itertools::iproduct;
 use language::{
@@ -182,29 +182,16 @@ async fn test_opening_file(cx: &mut gpui::TestAppContext) {
 
     let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
     pane.read_with(cx, |pane, _| {
-        assert_eq!(pane.items_len(), 1);
-        let active_item = pane.active_item();
-        assert!(active_item.is_some());
-        assert_eq!(
-            pane.preview_item_id(),
-            active_item.map(|item| item.item_id())
-        );
+        assert_eq!(pane.items_len(), 2);
+        assert_eq!(pane.preview_item_id(), None);
+        assert!(pane.active_item().is_some());
     });
 }
 
-#[gpui::test]
-async fn test_opening_file_with_project_panel_previews_disabled(cx: &mut gpui::TestAppContext) {
+async fn setup_project_panel(
+    cx: &mut gpui::TestAppContext,
+) -> (VisualTestContext, Entity<ProjectPanel>, Entity<Workspace>) {
     init_test_with_editor(cx);
-    cx.update(|cx| {
-        cx.update_global::<SettingsStore, _>(|store, cx| {
-            store.update_user_settings(cx, |settings| {
-                settings
-                    .preview_tabs
-                    .get_or_insert_default()
-                    .enable_preview_from_project_panel = Some(false);
-            });
-        });
-    });
 
     let fs = FakeFs::new(cx.executor());
     fs.insert_tree(
@@ -213,6 +200,9 @@ async fn test_opening_file_with_project_panel_previews_disabled(cx: &mut gpui::T
             "test": {
                 "first.rs": "// First Rust file",
                 "second.rs": "// Second Rust file",
+                "dir": {
+                    "third.rs": "// Third Rust file",
+                },
             }
         }),
     )
@@ -223,22 +213,181 @@ async fn test_opening_file_with_project_panel_previews_disabled(cx: &mut gpui::T
     let workspace = window
         .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
         .unwrap();
-    let cx = &mut VisualTestContext::from_window(window.into(), cx);
-    let panel = workspace.update_in(cx, ProjectPanel::new);
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let panel = workspace.update_in(&mut cx, |workspace, window, cx| {
+        let panel = ProjectPanel::new(workspace, window, cx);
+        workspace.add_panel(panel.clone(), window, cx);
+        workspace.open_panel::<ProjectPanel>(window, cx);
+        panel
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.run_until_parked();
+    (cx, panel, workspace)
+}
 
-    toggle_expand_dir(&panel, "src/test", cx);
-    for path in ["src/test/first.rs", "src/test/second.rs"] {
-        select_path(&panel, path, cx);
-        panel.update_in(cx, |panel, window, cx| panel.open(&Open, window, cx));
-        cx.run_until_parked();
-    }
+fn set_open_on_single_click(cx: &mut VisualTestContext, enabled: bool) {
+    cx.update(|_, cx| {
+        let settings = *ProjectPanelSettings::get_global(cx);
+        ProjectPanelSettings::override_global(
+            ProjectPanelSettings {
+                open_on_single_click: enabled,
+                ..settings
+            },
+            cx,
+        );
+    });
+}
 
+fn assert_pane_items(
+    workspace: &Entity<Workspace>,
+    expected_items: usize,
+    cx: &mut VisualTestContext,
+) {
     let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
     pane.read_with(cx, |pane, _| {
-        assert_eq!(pane.items_len(), 2);
+        assert_eq!(pane.items_len(), expected_items);
         assert_eq!(pane.preview_item_id(), None);
     });
+}
+
+fn folder_is_expanded(
+    panel: &Entity<ProjectPanel>,
+    path: &str,
+    cx: &mut VisualTestContext,
+) -> bool {
+    let entry_id = find_project_entry(panel, path, cx).expect("folder should exist");
+    panel.read_with(cx, |panel, cx| {
+        let worktree_id = panel
+            .project
+            .read(cx)
+            .worktree_id_for_entry(entry_id, cx)
+            .expect("folder should belong to a worktree");
+        panel
+            .state
+            .expanded_dir_ids
+            .get(&worktree_id)
+            .is_some_and(|ids| ids.binary_search(&entry_id).is_ok())
+    })
+}
+
+#[test]
+fn test_entry_click_action_matrix() {
+    use EntryClickAction::*;
+
+    assert_eq!(entry_click_action(false, false, false, false, 1), Select);
+    assert_eq!(entry_click_action(false, false, false, false, 2), OpenFile);
+    assert_eq!(entry_click_action(false, false, false, false, 3), OpenFile);
+    assert_eq!(entry_click_action(false, false, false, true, 1), OpenFile);
+    assert_eq!(entry_click_action(false, false, false, true, 2), Ignore);
+
+    assert_eq!(entry_click_action(true, false, false, false, 1), Select);
+    assert_eq!(
+        entry_click_action(true, false, false, false, 2),
+        SelectAndToggleDirectory
+    );
+    assert_eq!(entry_click_action(true, false, false, false, 3), Ignore);
+    assert_eq!(
+        entry_click_action(true, false, false, true, 1),
+        SelectAndToggleDirectory
+    );
+    assert_eq!(entry_click_action(true, false, false, true, 2), Ignore);
+
+    assert_eq!(
+        entry_click_action(true, true, false, false, 1),
+        SelectAndScrollToSticky
+    );
+    assert_eq!(
+        entry_click_action(true, true, true, true, 2),
+        SelectAndScrollToSticky
+    );
+    assert_eq!(entry_click_action(true, false, true, false, 1), ExpandAll);
+    assert_eq!(entry_click_action(true, false, true, true, 2), ExpandAll);
+    // Alt has no special meaning for files.
+    assert_eq!(entry_click_action(false, false, true, false, 1), Select);
+}
+
+#[gpui::test]
+async fn test_single_click_selects_file_without_opening(cx: &mut gpui::TestAppContext) {
+    let (mut cx, panel, workspace) = setup_project_panel(cx).await;
+    toggle_expand_dir(&panel, "src/test", &mut cx);
+    let first_id = find_project_entry(&panel, "src/test/first.rs", &mut cx).unwrap();
+
+    click_project_entry(&panel, "src/test/first.rs", Modifiers::none(), &mut cx);
+    cx.run_until_parked();
+
+    assert_pane_items(&workspace, 0, &mut cx);
+    panel.read_with(&cx, |panel, _| {
+        assert_eq!(panel.selection.map(|entry| entry.entry_id), Some(first_id));
+        assert!(
+            panel
+                .marked_entries
+                .iter()
+                .any(|entry| entry.entry_id == first_id)
+        );
+    });
+}
+
+#[gpui::test]
+async fn test_double_click_opens_permanent_tab(cx: &mut gpui::TestAppContext) {
+    let (mut cx, panel, workspace) = setup_project_panel(cx).await;
+    toggle_expand_dir(&panel, "src/test", &mut cx);
+
+    double_click_project_entry(&panel, "src/test/first.rs", &mut cx);
+    cx.run_until_parked();
+
+    assert_pane_items(&workspace, 1, &mut cx);
+}
+
+#[gpui::test]
+async fn test_single_click_opens_when_setting_enabled(cx: &mut gpui::TestAppContext) {
+    let (mut cx, panel, workspace) = setup_project_panel(cx).await;
+    toggle_expand_dir(&panel, "src/test", &mut cx);
+    set_open_on_single_click(&mut cx, true);
+
+    click_project_entry(&panel, "src/test/first.rs", Modifiers::none(), &mut cx);
+    cx.run_until_parked();
+    assert_pane_items(&workspace, 1, &mut cx);
+
+    click_project_entry(&panel, "src/test/second.rs", Modifiers::none(), &mut cx);
+    cx.run_until_parked();
+    assert_pane_items(&workspace, 2, &mut cx);
+}
+
+#[gpui::test]
+async fn test_single_click_folder_selects_without_expanding(cx: &mut gpui::TestAppContext) {
+    let (mut cx, panel, _workspace) = setup_project_panel(cx).await;
+    let test_dir_id = find_project_entry(&panel, "src/test", &mut cx).unwrap();
+
+    click_project_entry(&panel, "src/test", Modifiers::none(), &mut cx);
+    cx.run_until_parked();
+
+    panel.read_with(&cx, |panel, _| {
+        assert_eq!(
+            panel.selection.map(|entry| entry.entry_id),
+            Some(test_dir_id)
+        );
+    });
+    assert!(!folder_is_expanded(&panel, "src/test", &mut cx));
+}
+
+#[gpui::test]
+async fn test_double_click_folder_toggles_once(cx: &mut gpui::TestAppContext) {
+    let (mut cx, panel, _workspace) = setup_project_panel(cx).await;
+
+    double_click_project_entry(&panel, "src/test", &mut cx);
+    assert!(folder_is_expanded(&panel, "src/test", &mut cx));
+
+    double_click_project_entry(&panel, "src/test", &mut cx);
+    assert!(!folder_is_expanded(&panel, "src/test", &mut cx));
+}
+
+#[gpui::test]
+async fn test_double_click_folder_toggles_once_with_setting_enabled(cx: &mut gpui::TestAppContext) {
+    let (mut cx, panel, _workspace) = setup_project_panel(cx).await;
+    set_open_on_single_click(&mut cx, true);
+
+    double_click_project_entry(&panel, "src/test", &mut cx);
+    assert!(folder_is_expanded(&panel, "src/test", &mut cx));
 }
 
 #[gpui::test]
@@ -11487,15 +11636,14 @@ fn shift_select_with_keyboard_to(
     cx.simulate_modifiers_change(Modifiers::none());
 }
 
-fn click_project_entry(
+fn project_entry_position(
     panel: &Entity<ProjectPanel>,
     path: &str,
-    modifiers: Modifiers,
     cx: &mut VisualTestContext,
-) {
+) -> gpui::Point<gpui::Pixels> {
     let entry_id = find_project_entry(panel, path, cx).expect("clicked entry should exist");
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let position = panel.read_with(cx, |panel, cx| {
+    panel.read_with(cx, |panel, cx| {
         let worktree_id = panel
             .project
             .read(cx)
@@ -11521,8 +11669,35 @@ fn click_project_entry(
         bounds.origin
             + scroll.base_handle.offset()
             + point(bounds.size.width / 2., item_height * (index as f32 + 0.5))
-    });
+    })
+}
+
+fn click_project_entry(
+    panel: &Entity<ProjectPanel>,
+    path: &str,
+    modifiers: Modifiers,
+    cx: &mut VisualTestContext,
+) {
+    let position = project_entry_position(panel, path, cx);
     cx.simulate_click(position, modifiers);
+    cx.run_until_parked();
+}
+
+fn double_click_project_entry(
+    panel: &Entity<ProjectPanel>,
+    path: &str,
+    cx: &mut VisualTestContext,
+) {
+    let position = project_entry_position(panel, path, cx);
+    cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::none());
+    cx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+    });
     cx.run_until_parked();
 }
 
