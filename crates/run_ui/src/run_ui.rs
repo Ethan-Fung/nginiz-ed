@@ -1,100 +1,254 @@
-use std::sync::Arc;
-
 use anyhow::Result;
 use collections::HashMap;
 use gpui::{
-    Action, App, AsyncWindowContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled, Task, WeakEntity, Window, div, px, rgb,
+    Action, App, AsyncWindowContext, Context, DismissEvent, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, Global, IntoElement, ParentElement, Pixels, Render, SharedString,
+    Styled, Subscription, Task, WeakEntity, Window, div, px, rgb,
 };
-use project::task_inventory::{Inventory, TaskContexts, TaskSourceKind};
-use task::{ResolvedTask, TaskId};
-use terminal::TaskStatus;
-use terminal_view::{TerminalView, terminal_panel::TerminalPanel};
-use ui::{Button, Label, prelude::*};
-use util::ResultExt;
+use gpui::AppContext as _;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use ui::{Button, IconButton, IconName, Label, Tooltip, prelude::*};
 use workspace::{
-    Pane, Workspace,
+    ModalView, Workspace,
     dock::{DockPosition, Panel, PanelEvent},
 };
 use zed_actions::Spawn;
 
 mod config_modal;
 mod debug_config_modal;
-
+mod model;
+mod service;
 #[cfg(test)]
 mod tests;
+mod widget;
+
+pub use model::{InstanceSource, InstanceStatus, RunConfiguration};
+pub use service::{RunInstance, RunService, RunServiceEvent, RunTaskHost};
+pub use widget::RunWidget;
 
 gpui::actions!(
     run_ui,
-    [Toggle, OpenPanel, Refresh, EditConfigurations, EditDebugConfigurations]
+    [
+        Toggle,
+        OpenPanel,
+        Run,
+        Debug,
+        Stop,
+        Rerun,
+        ClearOutput,
+        ScrollToEnd,
+        CloseInstance,
+        CloseOthers,
+        EditConfigurations,
+        EditDebugConfigurations,
+        Refresh,
+    ]
 );
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum TargetStatus {
-    Idle,
-    Running,
-    Succeeded,
-    Failed,
-    Unknown,
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize, JsonSchema, Action)]
+#[action(namespace = run_ui)]
+pub struct SelectConfiguration {
+    pub label: String,
 }
 
-impl TargetStatus {
-    fn rank(self) -> u8 {
-        match self {
-            TargetStatus::Idle => 0,
-            TargetStatus::Unknown => 1,
-            TargetStatus::Succeeded => 2,
-            TargetStatus::Failed => 3,
-            TargetStatus::Running => 4,
-        }
-    }
+#[derive(Default)]
+struct RunServices(HashMap<EntityId, Entity<RunService>>);
 
-    fn merge(self, other: TargetStatus) -> TargetStatus {
-        if self.rank() >= other.rank() {
-            self
-        } else {
-            other
-        }
-    }
+impl Global for RunServices {}
 
-    fn label(self) -> &'static str {
-        match self {
-            TargetStatus::Idle => "未运行",
-            TargetStatus::Running => "运行中",
-            TargetStatus::Succeeded => "已结束",
-            TargetStatus::Failed => "失败",
-            TargetStatus::Unknown => "未知",
-        }
-    }
-
-    fn color(self) -> gpui::Rgba {
-        match self {
-            TargetStatus::Idle => rgb(0x6b7280),
-            TargetStatus::Running => rgb(0x2ecc71),
-            TargetStatus::Succeeded => rgb(0x60a5fa),
-            TargetStatus::Failed => rgb(0xef4444),
-            TargetStatus::Unknown => rgb(0xf59e0b),
-        }
-    }
+pub fn service_for_id(workspace_id: EntityId, cx: &App) -> Option<Entity<RunService>> {
+    cx.try_global::<RunServices>()?
+        .0
+        .get(&workspace_id)
+        .cloned()
 }
 
-struct Target {
-    task_id: TaskId,
-    label: String,
-    command: String,
+pub fn service_for(workspace: &Workspace, cx: &App) -> Option<Entity<RunService>> {
+    service_for_id(workspace.weak_handle().entity_id(), cx)
 }
 
-/// Bottom-docked list of run targets with per-target start/stop/restart controls.
+pub fn init(cx: &mut App) {
+    if !cx.has_global::<RunServices>() {
+        cx.set_global(RunServices::default());
+    }
+    cx.observe_new(
+        |workspace: &mut Workspace, _window: Option<&mut Window>, cx: &mut Context<Workspace>| {
+            let project = workspace.project().clone();
+            let roots: Vec<std::path::PathBuf> = project
+                .read(cx)
+                .worktrees(cx)
+                .map(|worktree| worktree.read(cx).abs_path().to_path_buf())
+                .collect();
+            let is_local = project.read(cx).is_local();
+            let service = cx.new(|cx| {
+                RunService::new(workspace.weak_handle(), project, roots, cx)
+            });
+            let workspace_id = cx.entity_id();
+            cx.update_global::<RunServices, _>(|services, _| {
+                services.0.insert(workspace_id, service.clone());
+            });
+            if is_local {
+                workspace.set_task_terminal_host(RunTaskHost(service.clone()));
+            }
+
+            let service_for_release = service.clone();
+            let release_subscription = cx.on_release(move |_workspace, cx| {
+                service_for_release.update(cx, |service, cx| service.shutdown(cx));
+                cx.update_global::<RunServices, _>(|services, _| {
+                    services.0.remove(&workspace_id);
+                });
+            });
+            service.update(cx, |service, _| {
+                service._subscriptions.push(release_subscription);
+            });
+
+            workspace
+                .register_action(|workspace: &mut Workspace, _: &Toggle, window, cx| {
+                    if !workspace.toggle_panel_focus::<RunPanel>(window, cx) {
+                        workspace.close_panel::<RunPanel>(window, cx);
+                    }
+                })
+                .register_action(|workspace: &mut Workspace, _: &OpenPanel, window, cx| {
+                    workspace.open_panel::<RunPanel>(window, cx);
+                })
+                .register_action(|workspace: &mut Workspace, _: &Refresh, _window, cx| {
+                    if let Some(service) = service_for(workspace, cx) {
+                        service.update(cx, |service, cx| service.reload(cx));
+                    }
+                })
+                .register_action(|workspace: &mut Workspace, _: &Run, window, cx| {
+                    if let Some(service) = service_for(workspace, cx) {
+                        workspace.open_panel::<RunPanel>(window, cx);
+                        service.update(cx, |service, cx| service.run_selected(window, cx));
+                    }
+                })
+                .register_action(|workspace: &mut Workspace, _: &Debug, window, cx| {
+                    let Some(service) = service_for(workspace, cx) else {
+                        return;
+                    };
+                    let label = service.read(cx).selected_configuration().cloned();
+                    workspace.open_panel::<RunPanel>(window, cx);
+                    match label {
+                        Some(label) => service.update(cx, |service, cx| {
+                            service.debug_configuration(label, window, cx)
+                        }),
+                        None => window.dispatch_action(Box::new(EditDebugConfigurations), cx),
+                    }
+                })
+                .register_action(|workspace: &mut Workspace, _: &Stop, _window, cx| {
+                    if let Some(service) = service_for(workspace, cx) {
+                        service.update(cx, |service, cx| service.stop_selected(cx));
+                    }
+                })
+                .register_action(|workspace: &mut Workspace, _: &Rerun, window, cx| {
+                    let Some(service) = service_for(workspace, cx) else {
+                        return;
+                    };
+                    let id = service.read(cx).selected_instance_id();
+                    workspace.open_panel::<RunPanel>(window, cx);
+                    if let Some(id) = id {
+                        service.update(cx, |service, cx| service.rerun_instance(id, window, cx));
+                    }
+                })
+                .register_action(|workspace: &mut Workspace, _: &ClearOutput, _window, cx| {
+                    let Some(service) = service_for(workspace, cx) else {
+                        return;
+                    };
+                    let terminal = service
+                        .read(cx)
+                        .selected_instance()
+                        .map(|instance| instance.terminal.read(cx).terminal().clone());
+                    if let Some(terminal) = terminal {
+                        terminal.update(cx, |terminal, cx| {
+                            terminal.clear();
+                            cx.notify();
+                        });
+                    }
+                })
+                .register_action(|workspace: &mut Workspace, _: &ScrollToEnd, _window, cx| {
+                    let Some(service) = service_for(workspace, cx) else {
+                        return;
+                    };
+                    let terminal = service
+                        .read(cx)
+                        .selected_instance()
+                        .map(|instance| instance.terminal.read(cx).terminal().clone());
+                    if let Some(terminal) = terminal {
+                        terminal.update(cx, |terminal, cx| {
+                            terminal.scroll_to_bottom();
+                            cx.notify();
+                        });
+                    }
+                })
+                .register_action(|workspace: &mut Workspace, _: &CloseInstance, window, cx| {
+                    let Some(service) = service_for(workspace, cx) else {
+                        return;
+                    };
+                    let selected = service.read(cx).selected_instance().map(|instance| {
+                        (
+                            instance.id,
+                            instance.label.clone(),
+                            instance.status.is_running(),
+                        )
+                    });
+                    let Some((id, label, running)) = selected else {
+                        return;
+                    };
+                    if running {
+                        let service = service.clone();
+                        workspace.toggle_modal(window, cx, |window, cx| {
+                            ConfirmClose::new(service, id, label, window, cx)
+                        });
+                    } else {
+                        service.update(cx, |service, cx| service.close_instance(id, cx));
+                    }
+                })
+                .register_action(|workspace: &mut Workspace, _: &CloseOthers, _window, cx| {
+                    if let Some(service) = service_for(workspace, cx) {
+                        service.update(cx, |service, cx| service.close_finished_instances(cx));
+                    }
+                })
+                .register_action(
+                    |workspace: &mut Workspace, action: &SelectConfiguration, _window, cx| {
+                        let Some(service) = service_for(workspace, cx) else {
+                            return;
+                        };
+                        let label = SharedString::from(action.label.clone());
+                        service.update(cx, |service, cx| service.select_configuration(label, cx));
+                    },
+                )
+                .register_action(|workspace: &mut Workspace, _: &EditConfigurations, window, cx| {
+                    let Some(service) = service_for(workspace, cx) else {
+                        return;
+                    };
+                    config_modal::RunConfigForm::show(workspace, service, window, cx);
+                })
+                .register_action(
+                    |workspace: &mut Workspace, _: &EditDebugConfigurations, window, cx| {
+                        debug_config_modal::DebugConfigModal::show(workspace, window, cx);
+                    },
+                );
+        },
+    )
+    .detach();
+}
+
+/// Bottom-docked run window: one tab per process, each tab a terminal view.
 pub struct RunPanel {
     workspace: WeakEntity<Workspace>,
+    service: Entity<RunService>,
     focus_handle: FocusHandle,
-    targets: Vec<Target>,
-    selected: Option<TaskId>,
-    refreshing: bool,
-    error: Option<SharedString>,
     position: DockPosition,
     is_zoomed: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+struct TabSnapshot {
+    id: u64,
+    label: SharedString,
+    status: InstanceStatus,
+    exit_code: Option<i32>,
 }
 
 impl RunPanel {
@@ -103,246 +257,37 @@ impl RunPanel {
         cx: &mut AsyncWindowContext,
     ) -> Task<Result<Entity<Self>>> {
         cx.spawn(async move |cx| {
-            workspace.update_in(cx, |workspace, window, cx| RunPanel::new(workspace, window, cx))
+            workspace.update_in(cx, |workspace, window, cx| {
+                let service = service_for(workspace, cx)
+                    .expect("run service is registered when the workspace is created");
+                RunPanel::new(workspace, service, window, cx)
+            })
         })
     }
 
-    fn new(
+    pub fn new(
         workspace: &Workspace,
+        service: Entity<RunService>,
         _window: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Entity<Self> {
-        cx.new(|cx| Self {
-            workspace: workspace.weak_handle(),
-            focus_handle: cx.focus_handle(),
-            targets: Vec::new(),
-            selected: None,
-            refreshing: false,
-            error: None,
-            position: DockPosition::Bottom,
-            is_zoomed: false,
+        cx.new(|cx| {
+            let focus_handle = cx.focus_handle();
+            let subscription = cx.subscribe(&service, |_this, _service, _event, cx| cx.notify());
+            Self {
+                workspace: workspace.weak_handle(),
+                service,
+                focus_handle,
+                position: DockPosition::Bottom,
+                is_zoomed: false,
+                _subscriptions: vec![subscription],
+            }
         })
     }
 
-    pub(crate) fn resolve_targets(
-        &mut self,
-        inventory: Option<Entity<Inventory>>,
-        task_contexts: Arc<TaskContexts>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.refreshing {
-            return;
-        }
-        self.refreshing = true;
-        self.error = None;
-        let Some(inventory) = inventory else {
-            self.refreshing = false;
-            self.error = Some("任务存储不可用".into());
-            cx.notify();
-            return;
-        };
-        let resolved = inventory.update(cx, |inventory, cx| {
-            inventory.used_and_current_resolved_tasks(task_contexts, cx)
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let (used, current) = resolved.await;
-            this.update_in(cx, |this, _window, cx| this.set_targets(used, current, cx))
-                .log_err();
-        })
-        .detach();
+    pub fn service(&self) -> Entity<RunService> {
+        self.service.clone()
     }
-
-    fn set_targets(
-        &mut self,
-        used: Vec<(TaskSourceKind, ResolvedTask)>,
-        current: Vec<(TaskSourceKind, ResolvedTask)>,
-        cx: &mut Context<Self>,
-    ) {
-        let mut targets: Vec<Target> = Vec::new();
-        for (_, task) in used.into_iter().chain(current) {
-            if targets
-                .iter()
-                .any(|target: &Target| target.task_id == task.id)
-            {
-                continue;
-            }
-            targets.push(Target {
-                task_id: task.id.clone(),
-                label: task.resolved_label.clone(),
-                command: task.resolved.command_label.clone(),
-            });
-        }
-        self.targets = targets;
-        self.refreshing = false;
-        cx.notify();
-    }
-
-    fn statuses(&self, cx: &App) -> HashMap<TaskId, TargetStatus> {
-        let mut statuses: HashMap<TaskId, TargetStatus> = HashMap::default();
-        let Some(workspace) = self.workspace.upgrade() else {
-            return statuses;
-        };
-        let Some(panel) = workspace.read(cx).panel::<TerminalPanel>(cx) else {
-            return statuses;
-        };
-        let panes: Vec<Entity<Pane>> = panel.read(cx).panes().into_iter().cloned().collect();
-        for pane in panes {
-            let views: Vec<Entity<TerminalView>> =
-                pane.read(cx).items_of_type::<TerminalView>().collect();
-            for view in views {
-                let Some((task_id, status)) = terminal_status(view.read(cx), cx) else {
-                    continue;
-                };
-                statuses
-                    .entry(task_id)
-                    .and_modify(|existing| *existing = existing.merge(status))
-                    .or_insert(status);
-            }
-        }
-        statuses
-    }
-
-    fn run_target(&mut self, label: String, window: &mut Window, cx: &mut Context<Self>) {
-        window.dispatch_action(
-            Box::new(Spawn::ByName {
-                task_name: label,
-                reveal_target: None,
-            }),
-            cx,
-        );
-    }
-
-    fn stop_target(&mut self, task_id: &TaskId, cx: &mut Context<Self>) {
-        let Some(workspace) = self.workspace.upgrade() else {
-            return;
-        };
-        let Some(panel) = workspace.read(cx).panel::<TerminalPanel>(cx) else {
-            return;
-        };
-        let panes: Vec<Entity<Pane>> = panel.read(cx).panes().into_iter().cloned().collect();
-        let mut stopped = false;
-        for pane in panes {
-            let views: Vec<Entity<TerminalView>> =
-                pane.read(cx).items_of_type::<TerminalView>().collect();
-            for view in views {
-                let matches = view.read(cx).task_id(cx).as_ref() == Some(task_id);
-                if matches {
-                    view.update(cx, |view, cx| view.kill_task(cx));
-                    stopped = true;
-                }
-            }
-        }
-        if stopped {
-            cx.notify();
-        }
-    }
-
-    fn restart_target(
-        &mut self,
-        task_id: &TaskId,
-        label: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.stop_target(task_id, cx);
-        self.run_target(label, window, cx);
-    }
-
-    fn show_output(&mut self, task_id: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(workspace) = self.workspace.upgrade() else {
-            return;
-        };
-        let Some(panel) = workspace.read(cx).panel::<TerminalPanel>(cx) else {
-            return;
-        };
-        let panes: Vec<Entity<Pane>> = panel.read(cx).panes().into_iter().cloned().collect();
-        for pane in panes {
-            let mut target_index = None;
-            for (index, item) in pane.read(cx).items().enumerate() {
-                let Some(view) = item.downcast::<TerminalView>() else {
-                    continue;
-                };
-                if view.read(cx).task_id(cx).as_ref() == Some(task_id) {
-                    target_index = Some(index);
-                    break;
-                }
-            }
-            if let Some(index) = target_index {
-                pane.update(cx, |pane, cx| pane.activate_item(index, true, true, window, cx));
-                return;
-            }
-        }
-    }
-}
-
-pub fn init(cx: &mut App) {
-    cx.observe_new(|workspace: &mut Workspace, _: Option<&mut Window>, _: &mut Context<Workspace>| {
-        workspace
-            .register_action(|workspace: &mut Workspace, _: &Toggle, window, cx| {
-                if workspace.toggle_panel_focus::<RunPanel>(window, cx) {
-                    refresh_panel(workspace, window, cx);
-                } else {
-                    workspace.close_panel::<RunPanel>(window, cx);
-                }
-            })
-            .register_action(|workspace: &mut Workspace, _: &OpenPanel, window, cx| {
-                workspace.open_panel::<RunPanel>(window, cx);
-                refresh_panel(workspace, window, cx);
-            })
-            .register_action(|workspace: &mut Workspace, _: &Refresh, window, cx| {
-                refresh_panel(workspace, window, cx);
-            })
-            .register_action(|workspace: &mut Workspace, _: &EditConfigurations, window, cx| {
-                config_modal::TaskConfigModal::show(workspace, window, cx);
-            })
-            .register_action(
-                |workspace: &mut Workspace, _: &EditDebugConfigurations, window, cx| {
-                    debug_config_modal::DebugConfigModal::show(workspace, window, cx);
-                },
-            );
-    })
-    .detach();
-}
-
-fn refresh_panel(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    if workspace.panel::<RunPanel>(cx).is_none() {
-        return;
-    }
-    let task_contexts = tasks_ui::task_contexts(workspace, window, cx);
-    let inventory = workspace
-        .project()
-        .read(cx)
-        .task_store()
-        .read(cx)
-        .task_inventory()
-        .cloned();
-    cx.spawn_in(window, async move |workspace, cx| {
-        let task_contexts = Arc::new(task_contexts.await);
-        workspace
-            .update_in(cx, |workspace, window, cx| {
-                let Some(panel) = workspace.panel::<RunPanel>(cx) else {
-                    return;
-                };
-                panel.update(cx, |panel, cx| {
-                    panel.resolve_targets(inventory, task_contexts, window, cx);
-                });
-            })
-            .log_err();
-    })
-    .detach();
-}
-
-fn terminal_status(view: &TerminalView, cx: &App) -> Option<(TaskId, TargetStatus)> {
-    let terminal = view.terminal().read(cx);
-    let task = terminal.task()?;
-    let status = match task.status {
-        TaskStatus::Running => TargetStatus::Running,
-        TaskStatus::Completed { success: true } => TargetStatus::Succeeded,
-        TaskStatus::Completed { success: false } => TargetStatus::Failed,
-        TaskStatus::Unknown => TargetStatus::Unknown,
-    };
-    Some((task.spawned_task.id.clone(), status))
 }
 
 impl EventEmitter<PanelEvent> for RunPanel {}
@@ -382,17 +327,17 @@ impl Panel for RunPanel {
 
     fn default_size(&self, _window: &Window, _cx: &App) -> Pixels {
         match self.position {
-            DockPosition::Left | DockPosition::Right => px(320.),
-            DockPosition::Bottom => px(220.),
+            DockPosition::Left | DockPosition::Right => px(360.),
+            DockPosition::Bottom => px(260.),
         }
     }
 
-    fn icon(&self, _window: &Window, _cx: &App) -> Option<ui::IconName> {
-        Some(ui::IconName::PlayFilled)
+    fn icon(&self, _window: &Window, _cx: &App) -> Option<IconName> {
+        Some(IconName::PlayFilled)
     }
 
     fn icon_tooltip(&self, _window: &Window, _cx: &App) -> Option<&'static str> {
-        Some("Run Panel")
+        Some("Run")
     }
 
     fn toggle_action(&self) -> Box<dyn Action> {
@@ -419,133 +364,286 @@ impl Panel for RunPanel {
 
 impl Render for RunPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let statuses = self.statuses(cx);
-        let selected_stop = self.selected.clone();
-        let selected_output = self.selected.clone();
-        let selected_restart = self.selected.clone().and_then(|id| {
-            self.targets
+        let (tabs_snapshot, selected_id, running, error, warning, configuration_count) = {
+            let service = self.service.read(cx);
+            let tabs = service
+                .instances()
                 .iter()
-                .find(|target| target.task_id == id)
-                .map(|target| (target.task_id.clone(), target.label.clone()))
-        });
-        let mut content = v_flex().size_full().gap_1().p_2().key_context("RunPanel");
+                .map(|instance| TabSnapshot {
+                    id: instance.id,
+                    label: instance.label.clone(),
+                    status: instance.status,
+                    exit_code: instance.exit_code,
+                })
+                .collect::<Vec<_>>();
+            (
+                tabs,
+                service.selected_instance_id(),
+                service.running_instance_count(),
+                service.configurations_error().cloned(),
+                service.configurations_warning().cloned(),
+                service.configurations().len(),
+            )
+        };
+        let selected_terminal = self
+            .service
+            .read(cx)
+            .selected_instance()
+            .map(|instance| instance.terminal.clone());
+        let has_instances = !tabs_snapshot.is_empty();
 
-        content = content.child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .child(Label::new("运行目标"))
-                .child(div().flex_1())
-                .child(
-                    Button::new(SharedString::from("run-stop-selected"), "停止").on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            if let Some(task_id) = selected_stop.clone() {
-                                this.stop_target(&task_id, cx);
-                            }
-                        }),
-                    ),
-                )
-                .child(
-                    Button::new(SharedString::from("run-restart-selected"), "重启").on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            if let Some((task_id, label)) = selected_restart.clone() {
-                                this.restart_target(&task_id, label, window, cx);
-                            }
-                        }),
-                    ),
-                )
-                .child(
-                    Button::new(SharedString::from("run-output-selected"), "输出").on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            if let Some(task_id) = selected_output.clone() {
-                                this.show_output(&task_id, window, cx);
-                            }
-                        }),
-                    ),
-                )
-                .child(
-                    Button::new(SharedString::from("run-edit-config"), "配置").on_click(
-                        |_, window, cx| {
-                            window.dispatch_action(Box::new(EditConfigurations), cx);
-                        },
-                    ),
-                )
-                .child(
-                    Button::new(SharedString::from("run-edit-debug-config"), "调试配置").on_click(
-                        |_, window, cx| {
-                            window.dispatch_action(Box::new(EditDebugConfigurations), cx);
-                        },
-                    ),
-                )
-                .child(
-                    Button::new(SharedString::from("run-refresh"), "刷新").on_click(
-                        |_, window, cx| {
-                            window.dispatch_action(Box::new(Refresh), cx);
-                        },
-                    ),
-                ),
-        );
+        let mut header = h_flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .child(Label::new(i18n::tr!("Run")).size(LabelSize::Small))
+            .child(
+                Label::new(i18n::tr!("{count} running", count = running))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+            )
+            .child(div().flex_1());
 
-        if let Some(error) = &self.error {
-            content = content.child(Label::new(error.clone()));
+        // Actions that need a target only appear once there is one; an empty
+        // window shows the two ways to get started instead of dead buttons.
+        if configuration_count == 0 {
+            header = header
+                .child(
+                    Button::new("run-add-config", i18n::tr!("Add Configuration…"))
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(EditConfigurations), cx)
+                        }),
+                )
+                .child(
+                    Button::new("run-select-task", i18n::tr!("Select Task…")).on_click(
+                        |_, window, cx| {
+                            window.dispatch_action(
+                                Box::new(Spawn::ViaModal { reveal_target: None }),
+                                cx,
+                            )
+                        },
+                    ),
+                );
+        } else {
+            if has_instances {
+                header = header
+                    .child(
+                        IconButton::new("run-rerun", IconName::Rerun)
+                            .tooltip(Tooltip::text(i18n::tr!("Rerun")))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(Rerun), cx)
+                            }),
+                    )
+                    .child(
+                        IconButton::new("run-stop", IconName::Stop)
+                            .tooltip(Tooltip::text(i18n::tr!("Stop")))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(Stop), cx)
+                            }),
+                    )
+                    .child(Button::new("run-clear", i18n::tr!("Clear")).on_click(
+                        |_, window, cx| window.dispatch_action(Box::new(ClearOutput), cx),
+                    ))
+                    .child(
+                        Button::new("run-close-others", i18n::tr!("Close Others")).on_click(
+                            |_, window, cx| window.dispatch_action(Box::new(CloseOthers), cx),
+                        ),
+                    );
+            }
+            header = header
+                .child(
+                    IconButton::new("run-refresh", IconName::ArrowCircle)
+                        .tooltip(Tooltip::text(i18n::tr!("Reload Run Configurations")))
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx)),
+                )
+                .child(
+                    Button::new("run-edit-config", i18n::tr!("Configure")).on_click(
+                        |_, window, cx| window.dispatch_action(Box::new(EditConfigurations), cx),
+                    ),
+                );
         }
 
-        if self.targets.is_empty() {
-            let message = if self.refreshing {
-                "正在读取运行目标…"
-            } else {
-                "暂无运行目标"
-            };
-            return content.child(
-                v_flex()
-                    .gap_1()
-                    .child(Label::new(message))
-                    .child(Label::new(i18n::tr!("在 .zed/tasks.json 中配置，或点「刷新」重新读取。"))),
-            );
+        if let Some(error) = error {
+            header = header.child(Label::new(error).size(LabelSize::Small).color(Color::Error));
+        } else if let Some(warning) = warning {
+            header = header.child(Label::new(warning).size(LabelSize::Small).color(Color::Warning));
         }
 
-        let mut rows = v_flex().w_full().gap_1();
-        for index in 0..self.targets.len() {
-            let task_id = self.targets[index].task_id.clone();
-            let label = self.targets[index].label.clone();
-            let command = self.targets[index].command.clone();
-            let status = statuses
-                .get(&task_id)
-                .copied()
-                .unwrap_or(TargetStatus::Idle);
-            let selected = self.selected.as_ref() == Some(&task_id);
-
-            let row_task_id = task_id.clone();
-            let row_label = label.clone();
-
-            rows = rows.child(
+        let mut tabs = h_flex().items_center().gap_1().px_2().pb_1().overflow_hidden();
+        for (index, tab) in tabs_snapshot.into_iter().enumerate() {
+            let selected = selected_id == Some(tab.id);
+            let is_running = tab.status.is_running();
+            let id = tab.id;
+            let label = tab.label.clone();
+            let close_label = tab.label.clone();
+            tabs = tabs.child(
                 h_flex()
-                    .id(SharedString::from(format!("run-target-{index}")))
-                    .gap_2()
+                    .id(SharedString::from(format!("run-tab-{index}")))
                     .items_center()
+                    .gap_1()
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .when(selected, |row| row.bg(rgb(0x2f3540)))
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                        this.selected = Some(row_task_id.clone());
-                        cx.notify();
-                        window.dispatch_action(
-                            Box::new(Spawn::ByName {
-                                task_name: row_label.clone(),
-                                reveal_target: None,
-                            }),
-                            cx,
-                        );
+                    .cursor_pointer()
+                    .when(selected, |tab| tab.bg(rgb(0x2f3540)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.service.update(cx, |service, cx| {
+                            service.select_instance(Some(id), cx)
+                        });
                     }))
-                    .child(div().size(px(8.)).rounded_full().bg(status.color()))
-                    .child(Label::new(SharedString::from(label.clone())))
-                    .child(Label::new(SharedString::from(command.clone())))
-                    .child(div().flex_1())
-                    .child(Label::new(status.label())),
+                    .child(div().size(px(8.)).rounded_full().bg(tab.status.color()))
+                    .child(Label::new(label).size(LabelSize::Small))
+                    .when_some(tab.exit_code, |tab, code| {
+                        tab.child(
+                            Label::new(i18n::tr!("exit {code}", code = code))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("run-tab-close-{index}")))
+                            .cursor_pointer()
+                            .child(ui::Icon::new(IconName::Close).size(ui::IconSize::XSmall))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if is_running {
+                                    let service = this.service.clone();
+                                    let Some(workspace) = this.workspace.upgrade() else {
+                                        return;
+                                    };
+                                    workspace.update(cx, |workspace, cx| {
+                                        workspace.toggle_modal(window, cx, |window, cx| {
+                                            ConfirmClose::new(
+                                                service,
+                                                id,
+                                                close_label.clone(),
+                                                window,
+                                                cx,
+                                            )
+                                        });
+                                    });
+                                } else {
+                                    this.service.update(cx, |service, cx| {
+                                        service.close_instance(id, cx)
+                                    });
+                                }
+                            })),
+                    ),
             );
         }
 
-        content.child(rows)
+        let content = match selected_terminal {
+            Some(terminal) => div()
+                .flex_1()
+                .min_h(px(0.))
+                .overflow_hidden()
+                .child(terminal)
+                .into_any_element(),
+            None if has_instances => div()
+                .flex_1()
+                .child(Label::new(i18n::tr!("Select a tab to view output")).color(Color::Muted))
+                .into_any_element(),
+            None if configuration_count == 0 => v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .child(Label::new(i18n::tr!("No run configurations yet")).color(Color::Muted))
+                .child(
+                    Label::new(i18n::tr!("Add one to start, or run a task from the list"))
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+                .into_any_element(),
+            None => v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .child(Label::new(i18n::tr!("No running targets")).color(Color::Muted))
+                .child(
+                    Label::new(i18n::tr!("Pick a configuration above and press Run"))
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+                .into_any_element(),
+        };
+
+        v_flex()
+            .size_full()
+            .key_context("RunPanel")
+            .child(header)
+            .child(tabs)
+            .child(content)
+    }
+}
+
+struct ConfirmClose {
+    service: Entity<RunService>,
+    instance_id: u64,
+    label: SharedString,
+    focus_handle: FocusHandle,
+}
+
+impl ConfirmClose {
+    fn new(
+        service: Entity<RunService>,
+        instance_id: u64,
+        label: SharedString,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            service,
+            instance_id,
+            label,
+            focus_handle: cx.focus_handle(),
+        }
+    }
+}
+
+impl EventEmitter<DismissEvent> for ConfirmClose {}
+impl ModalView for ConfirmClose {}
+
+impl Focusable for ConfirmClose {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for ConfirmClose {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .w(px(420.))
+            .gap_3()
+            .p_4()
+            .bg(cx.theme().colors().elevated_surface_background)
+            .rounded_md()
+            .child(Label::new(i18n::tr!(
+                "Stop and Close {label}?",
+                label = self.label
+            )))
+            .child(
+                Label::new(i18n::tr!("The process will be terminated and its output will be removed with the tab.")).color(Color::Muted),
+            )
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(Button::new("confirm-close-cancel", i18n::tr!("Cancel")).on_click(cx.listener(
+                        |_this, _, _, cx| cx.emit(DismissEvent),
+                    )))
+                    .child(Button::new("confirm-close-stop", i18n::tr!("Stop and Close")).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            let id = this.instance_id;
+                            this.service.update(cx, |service, cx| {
+                                service.stop_instance(id, cx);
+                                service.remove_instance(id, cx);
+                            });
+                            cx.emit(DismissEvent);
+                        }),
+                    )),
+            )
     }
 }

@@ -13,7 +13,7 @@ use task::{
 use ui::Window;
 use util::TryFutureExt;
 
-use crate::{SaveIntent, Toast, Workspace, notifications::NotificationId};
+use crate::{SaveIntent, TerminalProvider, Toast, Workspace, notifications::NotificationId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScheduledTaskResult {
@@ -130,14 +130,13 @@ impl Workspace {
             });
         }
 
-        if self.terminal_provider.is_some() {
+        if self.task_terminal_host.is_some() || self.terminal_provider.is_some() {
             let task = cx.spawn_in(window, async move |workspace, cx| {
                 Self::save_for_task(&workspace, spawn_in_terminal.save, cx).await;
 
                 let spawn_task = workspace.update_in(cx, |workspace, window, cx| {
                     workspace
-                        .terminal_provider
-                        .as_ref()
+                        .task_terminal_provider_for(&spawn_in_terminal)
                         .map(|terminal_provider| {
                             terminal_provider.spawn(spawn_in_terminal, window, cx)
                         })
@@ -231,11 +230,25 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Task<Option<Result<ExitStatus>>> {
-        if let Some(terminal_provider) = self.terminal_provider.as_ref() {
+        if let Some(terminal_provider) = self.task_terminal_provider_for(&spawn_in_terminal) {
             terminal_provider.spawn(spawn_in_terminal, window, cx)
         } else {
             Task::ready(None)
         }
+    }
+
+    /// Tasks render in the run window once it registers as a host. Tasks that
+    /// ask for the center pane keep the old behavior so existing task templates
+    /// do not change where their output appears.
+    fn task_terminal_provider_for(
+        &self,
+        spawn_in_terminal: &SpawnInTerminal,
+    ) -> Option<&dyn TerminalProvider> {
+        select_task_terminal_provider(
+            self.task_terminal_host.as_deref(),
+            self.terminal_provider.as_deref(),
+            &spawn_in_terminal.reveal_target,
+        )
     }
 
     pub fn run_create_worktree_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -601,5 +614,78 @@ mod tests {
             *self.dirty_before_spawn.lock() = Some(cx.read_entity(&self.item, |e, _| e.is_dirty));
             Task::ready(Some(Ok(ExitStatus::default())))
         }
+    }
+}
+
+/// Host selection is a preference, not a replacement: the terminal panel keeps
+/// owning center-pane tasks and stays the fallback when no host is registered.
+fn select_task_terminal_provider<'a>(
+    host: Option<&'a dyn TerminalProvider>,
+    fallback: Option<&'a dyn TerminalProvider>,
+    reveal_target: &task::RevealTarget,
+) -> Option<&'a dyn TerminalProvider> {
+    if !matches!(reveal_target, task::RevealTarget::Center) {
+        if let Some(host) = host {
+            return Some(host);
+        }
+    }
+    fallback
+}
+
+#[cfg(test)]
+mod task_host_tests {
+    use std::process::ExitStatus;
+
+    use gpui::{App, Task, Window};
+    use task::{RevealTarget, SpawnInTerminal};
+
+    use super::{TerminalProvider, select_task_terminal_provider};
+
+    struct DummyProvider;
+
+    impl TerminalProvider for DummyProvider {
+        fn spawn(
+            &self,
+            _task: SpawnInTerminal,
+            _window: &mut Window,
+            _cx: &mut App,
+        ) -> Task<Option<anyhow::Result<ExitStatus>>> {
+            Task::ready(None)
+        }
+    }
+
+    #[test]
+    fn host_wins_for_dock_tasks() {
+        let host = DummyProvider;
+        let fallback = DummyProvider;
+        let selected = select_task_terminal_provider(
+            Some(&host),
+            Some(&fallback),
+            &RevealTarget::Dock,
+        )
+        .expect("a provider is selected");
+        assert!(std::ptr::eq(selected, &host));
+    }
+
+    #[test]
+    fn center_tasks_keep_the_terminal_panel() {
+        let host = DummyProvider;
+        let fallback = DummyProvider;
+        let selected = select_task_terminal_provider(
+            Some(&host),
+            Some(&fallback),
+            &RevealTarget::Center,
+        )
+        .expect("a provider is selected");
+        assert!(std::ptr::eq(selected, &fallback));
+    }
+
+    #[test]
+    fn missing_host_falls_back() {
+        let fallback = DummyProvider;
+        let selected =
+            select_task_terminal_provider(None, Some(&fallback), &RevealTarget::Dock)
+                .expect("a provider is selected");
+        assert!(std::ptr::eq(selected, &fallback));
     }
 }
