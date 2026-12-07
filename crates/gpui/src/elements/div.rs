@@ -23,8 +23,8 @@ use crate::{
     KeyboardButton, KeyboardClickEvent, LayoutId, LongPressEvent, ModifiersChangedEvent,
     MouseButton, MouseClickEvent, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
     MousePressureEvent, MouseUpEvent, OngoingScroll, Overflow, ParentElement, PinchEvent, Pixels,
-    Point, Render, ScrollEvent, SharedString, Size, Style, StyleRefinement, Styled, Task,
-    TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
+    Point, Render, ScrollDelta, ScrollEvent, SharedString, Size, Style, StyleRefinement, Styled,
+    Task, TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
 };
 use gpui_util::{ResultExt, collections::FxHashMap};
 use refineable::Refineable;
@@ -38,7 +38,7 @@ use std::{
     mem,
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::ImageCacheProvider;
@@ -2236,6 +2236,7 @@ pub struct Interactivity {
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     pub(crate) ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
+    pub(crate) smooth_scroll: Option<Rc<RefCell<SmoothScroll>>>,
     pub(crate) group: Option<SharedString>,
     /// The base style of the element, before any modifications are applied
     /// by focus, active, etc.
@@ -2363,6 +2364,7 @@ impl Interactivity {
                     let scroll_handle_state = scroll_handle.0.borrow();
                     self.scroll_offset = Some(scroll_handle_state.offset.clone());
                     self.ongoing_scroll = Some(scroll_handle_state.ongoing_scroll.clone());
+                    self.smooth_scroll = Some(scroll_handle_state.smooth_scroll.clone());
                 } else if (self.base_style.overflow.x == Some(Overflow::Scroll)
                     || self.base_style.overflow.y == Some(Overflow::Scroll))
                     && let Some(element_state) = element_state.as_mut()
@@ -2377,6 +2379,12 @@ impl Interactivity {
                         element_state
                             .ongoing_scroll
                             .get_or_insert_with(|| Rc::new(RefCell::new(OngoingScroll::default())))
+                            .clone(),
+                    );
+                    self.smooth_scroll = Some(
+                        element_state
+                            .smooth_scroll
+                            .get_or_insert_with(Rc::default)
                             .clone(),
                     );
                 }
@@ -2584,6 +2592,18 @@ impl Interactivity {
                 scroll_offset.y = -scroll_max.y;
             } else {
                 scroll_offset.y = scroll_offset.y.clamp(-scroll_max.y, px(0.));
+            }
+
+            if let Some(smooth_scroll) = self.smooth_scroll.as_ref() {
+                let mut smooth_scroll = smooth_scroll.borrow_mut();
+                smooth_scroll.max_offset = scroll_max;
+                // Keep an in-flight target inside the (possibly shrunken) range,
+                // and follow offsets that were set directly while idle.
+                smooth_scroll.target =
+                    smooth_scroll.target.clamp(&smooth_scroll.min_offset(), &Point::default());
+                if !smooth_scroll.running {
+                    smooth_scroll.target = *scroll_offset;
+                }
             }
 
             if let Some(mut scroll_handle_state) = tracked_scroll_handle {
@@ -3438,6 +3458,7 @@ impl Interactivity {
     ) {
         if let Some(scroll_offset) = self.scroll_offset.clone() {
             let ongoing_scroll = self.ongoing_scroll.clone();
+            let smooth_scroll = self.smooth_scroll.clone();
             let overflow = style.overflow;
             let allow_concurrent_scroll = style.allow_concurrent_scroll;
             let restrict_scroll_to_axis = style.restrict_scroll_to_axis;
@@ -3446,8 +3467,6 @@ impl Interactivity {
             let current_view = window.current_view();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
-                    let mut scroll_offset = scroll_offset.borrow_mut();
-                    let old_scroll_offset = *scroll_offset;
                     let mut delta = event.delta.pixel_delta(line_height);
 
                     if restrict_scroll_to_axis
@@ -3484,10 +3503,46 @@ impl Interactivity {
                             delta_x = Pixels::ZERO;
                         }
                     }
-                    scroll_offset.y += delta_y;
-                    scroll_offset.x += delta_x;
-                    if *scroll_offset != old_scroll_offset {
-                        cx.notify(current_view);
+
+                    // Coarse wheel notches animate toward a target instead of
+                    // jumping, so a notch is spread across the next few frames.
+                    let animate = smooth_scroll.is_some()
+                        && matches!(event.delta, ScrollDelta::Lines(_))
+                        && !cx.is_test()
+                        && !cx.reduce_motion();
+
+                    if animate {
+                        if let Some(smooth_scroll) = smooth_scroll.as_ref() {
+                            let mut smooth = smooth_scroll.borrow_mut();
+                            smooth.animate_by(point(delta_x, delta_y));
+                            let start = !smooth.running;
+                            if start {
+                                smooth.running = true;
+                                smooth.last_tick = Some(Instant::now());
+                            }
+                            drop(smooth);
+
+                            if start {
+                                schedule_smooth_scroll_tick(
+                                    window,
+                                    current_view,
+                                    scroll_offset.clone(),
+                                    smooth_scroll.clone(),
+                                );
+                            }
+                        }
+                    } else {
+                        let mut scroll_offset = scroll_offset.borrow_mut();
+                        let old_scroll_offset = *scroll_offset;
+                        scroll_offset.y += delta_y;
+                        scroll_offset.x += delta_x;
+                        let changed = *scroll_offset != old_scroll_offset;
+                        if let Some(smooth_scroll) = smooth_scroll.as_ref() {
+                            smooth_scroll.borrow_mut().retarget(*scroll_offset);
+                        }
+                        if changed {
+                            cx.notify(current_view);
+                        }
                     }
                 }
             });
@@ -3730,6 +3785,7 @@ pub struct InteractiveElementState {
     pub(crate) pending_keyboard_down: Option<Rc<RefCell<Option<u64>>>>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
+    smooth_scroll: Option<Rc<RefCell<SmoothScroll>>>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
 }
@@ -4318,12 +4374,139 @@ impl ScrollAnchor {
 struct ScrollHandleState {
     offset: Rc<RefCell<Point<Pixels>>>,
     ongoing_scroll: Rc<RefCell<OngoingScroll>>,
+    smooth_scroll: Rc<RefCell<SmoothScroll>>,
     bounds: Bounds<Pixels>,
     max_offset: Point<Pixels>,
     child_bounds: Vec<Bounds<Pixels>>,
     scroll_to_bottom: bool,
     overflow: Point<Overflow>,
     active_item: Option<ScrollActiveItem>,
+}
+
+/// Time constant for line-based wheel scrolling to catch up with its target.
+/// Each animation step moves a fraction of the remaining distance, so a wheel
+/// notch is spread over several frames instead of jumping in one.
+const SMOOTH_SCROLL_TIME_CONSTANT: f32 = 0.045;
+
+/// Distance below which the animation snaps to the target, so it terminates.
+const SMOOTH_SCROLL_SNAP_DISTANCE: f32 = 0.5;
+
+/// Longest interval a single animation step accounts for, so a stalled frame
+/// (window drag, debugger breakpoint) does not turn into a large jump.
+const SMOOTH_SCROLL_MAX_STEP: Duration = Duration::from_millis(50);
+
+/// Target-based smoothing for line-based mouse-wheel scrolling.
+///
+/// Precise input such as trackpads already arrives at a high rate and keeps
+/// applying deltas immediately; only coarse wheel notches animate toward a
+/// target over multiple frames.
+#[derive(Default, Debug)]
+pub(crate) struct SmoothScroll {
+    target: Point<Pixels>,
+    max_offset: Point<Pixels>,
+    last_tick: Option<Instant>,
+    running: bool,
+}
+
+impl SmoothScroll {
+    /// Accumulate a wheel delta into the animation target, clamped to the
+    /// scrollable range recorded during the last prepaint.
+    fn animate_by(&mut self, delta: Point<Pixels>) {
+        let target = point(self.target.x + delta.x, self.target.y + delta.y);
+        let min = point(-self.max_offset.x, -self.max_offset.y);
+        self.target = target.clamp(&min, &Point::default());
+    }
+
+    /// Abandon any in-flight animation and sync the target to an offset that
+    /// was set directly (scrollbars, keyboard scrolling, scroll-to-item).
+    fn retarget(&mut self, offset: Point<Pixels>) {
+        self.target = offset;
+        self.running = false;
+    }
+
+    /// Abandon an in-flight animation without changing the target. Used when a
+    /// programmatic scroll will set the offset during the next prepaint.
+    fn cancel(&mut self) {
+        self.running = false;
+    }
+
+    fn min_offset(&self) -> Point<Pixels> {
+        point(-self.max_offset.x, -self.max_offset.y)
+    }
+}
+
+/// One animation step from `current` toward `target`. Returns the new offset
+/// and whether the animation has arrived.
+fn smooth_scroll_step(
+    current: Point<Pixels>,
+    target: Point<Pixels>,
+    elapsed: Duration,
+) -> (Point<Pixels>, bool) {
+    let delta_x = target.x - current.x;
+    let delta_y = target.y - current.y;
+    if delta_x.as_f32().abs() < SMOOTH_SCROLL_SNAP_DISTANCE
+        && delta_y.as_f32().abs() < SMOOTH_SCROLL_SNAP_DISTANCE
+    {
+        return (target, true);
+    }
+
+    let elapsed = elapsed.min(SMOOTH_SCROLL_MAX_STEP).as_secs_f32();
+    let alpha = 1.0 - (-elapsed / SMOOTH_SCROLL_TIME_CONSTANT).exp();
+    (
+        point(current.x + delta_x * alpha, current.y + delta_y * alpha),
+        false,
+    )
+}
+
+fn schedule_smooth_scroll_tick(
+    window: &Window,
+    view: EntityId,
+    offset: Rc<RefCell<Point<Pixels>>>,
+    smooth_scroll: Rc<RefCell<SmoothScroll>>,
+) {
+    window.on_next_frame(move |window, cx| {
+        smooth_scroll_tick(window, cx, view, &offset, &smooth_scroll)
+    });
+}
+
+fn smooth_scroll_tick(
+    window: &mut Window,
+    cx: &mut App,
+    view: EntityId,
+    offset: &Rc<RefCell<Point<Pixels>>>,
+    smooth_scroll: &Rc<RefCell<SmoothScroll>>,
+) {
+    let now = Instant::now();
+    let (target, elapsed) = {
+        let mut smooth = smooth_scroll.borrow_mut();
+        if !smooth.running {
+            return;
+        }
+        let elapsed = smooth
+            .last_tick
+            .map(|last_tick| now.saturating_duration_since(last_tick))
+            .unwrap_or_default();
+        smooth.last_tick = Some(now);
+        (smooth.target, elapsed)
+    };
+
+    let current = *offset.borrow();
+    // When frames are slower than the longest step we account for, animating
+    // would fall behind the input; jump straight to the target instead so
+    // scrolling stays responsive on unoptimized builds and after stalls.
+    let (next, arrived) = if elapsed > SMOOTH_SCROLL_MAX_STEP {
+        (target, true)
+    } else {
+        smooth_scroll_step(current, target, elapsed)
+    };
+    *offset.borrow_mut() = next;
+    cx.notify(view);
+
+    if arrived {
+        smooth_scroll.borrow_mut().running = false;
+    } else {
+        schedule_smooth_scroll_tick(window, view, offset.clone(), smooth_scroll.clone());
+    }
 }
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -4422,6 +4605,7 @@ impl ScrollHandle {
             index: ix,
             strategy: ScrollStrategy::default(),
         });
+        state.smooth_scroll.borrow_mut().cancel();
     }
 
     /// Update [ScrollHandleState]'s active item for scrolling to in prepaint
@@ -4432,6 +4616,7 @@ impl ScrollHandle {
             index: ix,
             strategy: ScrollStrategy::Top,
         });
+        state.smooth_scroll.borrow_mut().cancel();
     }
 
     /// Scrolls the minimal amount to either ensure that the child is
@@ -4489,6 +4674,7 @@ impl ScrollHandle {
     pub fn scroll_to_bottom(&self) {
         let mut state = self.0.borrow_mut();
         state.scroll_to_bottom = true;
+        state.smooth_scroll.borrow_mut().cancel();
     }
 
     /// Set the offset explicitly. The offset is the distance from the top left of the
@@ -4497,6 +4683,7 @@ impl ScrollHandle {
     pub fn set_offset(&self, position: Point<Pixels>) {
         let state = self.0.borrow();
         *state.offset.borrow_mut() = position;
+        state.smooth_scroll.borrow_mut().retarget(position);
     }
 
     /// Get the logical scroll top, based on a child index and a pixel offset.
@@ -5860,5 +6047,56 @@ mod tests {
         assert_eq!(bounds("cell-0").origin.x, px(0.));
         assert_eq!(bounds("cell-1").origin.x, px(100.));
         assert_eq!(bounds("cell-2").origin.x, px(300.));
+    }
+
+    #[test]
+    fn smooth_scroll_step_converges_without_overshooting() {
+        let target = point(px(0.), px(-180.));
+        let mut current = point(px(0.), px(0.));
+        let mut steps = 0;
+        loop {
+            let (next, arrived) = smooth_scroll_step(current, target, Duration::from_millis(16));
+            assert!(
+                next.y <= current.y,
+                "smooth scrolling must move toward the target"
+            );
+            assert!(
+                next.y >= target.y,
+                "smooth scrolling must not overshoot the target"
+            );
+            current = next;
+            steps += 1;
+            if arrived {
+                break;
+            }
+            assert!(steps < 60, "smooth scrolling must settle");
+        }
+        assert_eq!(current, target);
+    }
+
+    #[test]
+    fn smooth_scroll_step_caps_long_frames() {
+        let target = point(px(0.), px(-100.));
+        let current = point(px(0.), px(0.));
+        let (next, arrived) = smooth_scroll_step(current, target, Duration::from_secs(10));
+        assert!(
+            !arrived,
+            "a stalled frame must not jump straight to the target"
+        );
+        assert!(next.y > target.y, "a stalled frame must not overshoot");
+    }
+
+    #[test]
+    fn smooth_scroll_target_stays_within_bounds() {
+        let mut smooth = SmoothScroll {
+            max_offset: point(px(0.), px(100.)),
+            ..Default::default()
+        };
+        smooth.animate_by(point(px(0.), px(-60.)));
+        smooth.animate_by(point(px(0.), px(-60.)));
+        assert_eq!(smooth.target, point(px(0.), px(-100.)));
+
+        smooth.animate_by(point(px(0.), px(50.)));
+        assert_eq!(smooth.target, point(px(0.), px(-50.)));
     }
 }
