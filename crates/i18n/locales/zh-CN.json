@@ -1476,6 +1476,18 @@
     "yarn": "yarn",
     "{field} must be a string": "{field} 必须是字符串",
     "{field} must be true or false": "{field} 必须是 true 或 false",
+    "(Maven root)": "（Maven 根目录）",
+    "Add Configuration": "添加配置",
+    "Allow multiple instances": "允许同时运行多个实例",
+    "Browse": "浏览",
+    "Choose": "选择",
+    "Edit Configurations": "编辑配置",
+    "Refresh Modules": "刷新模块",
+    "Select JAR file": "选择 JAR 文件",
+    "Select Maven root": "选择 Maven 根目录",
+    "Select Task": "选择任务",
+    "Select main class": "选择主类",
+    "Select package.json": "选择 package.json",
     "This worktree is not trusted, so running its configurations is disabled": "此工作树未被信任，因此已禁用运行其配置"
   },
   "menu": {

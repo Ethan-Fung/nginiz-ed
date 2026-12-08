@@ -4,7 +4,7 @@ use workspace::Workspace;
 use zed_actions::Spawn;
 
 use crate::service::{RunService, RunServiceEvent};
-use crate::{Debug, EditConfigurations, Run, Stop, Toggle, service_for_id};
+use crate::{Debug, EditConfigurations, Run, Stop, service_for_id};
 
 /// Title bar control: pick a run configuration, then run, debug or stop it.
 pub struct RunWidget {
@@ -16,6 +16,7 @@ pub struct RunWidget {
 
 struct WidgetSnapshot {
     selected: SharedString,
+    selected_type: Option<crate::model::RunType>,
     running: usize,
     has_running_selected: bool,
     has_configurations: bool,
@@ -75,8 +76,12 @@ impl RunWidget {
                         i18n::tr!("{label} failed", label = instance.label)
                     })
             });
+        let selected_type = service
+            .selected_configuration_entry()
+            .map(|configuration| configuration.run_type());
         Some(WidgetSnapshot {
-            selected: selected_label.unwrap_or_else(|| i18n::tr!("Add Configuration…")),
+            selected: selected_label.unwrap_or_else(|| i18n::tr!("Add Configuration")),
+            selected_type,
             running: service.running_instance_count(),
             has_running_selected,
             has_configurations: !service.configurations().is_empty(),
@@ -109,8 +114,19 @@ impl Render for RunWidget {
             .unwrap_or(false);
         let label = snapshot
             .as_ref()
-            .map(|snapshot| snapshot.selected.clone())
-            .unwrap_or_else(|| i18n::tr!("Add Configuration…"));
+            .map(|snapshot| {
+                snapshot
+                    .selected_type
+                    .map(|run_type| {
+                        SharedString::from(format!(
+                            "{}  {}",
+                            run_type.short_label(),
+                            snapshot.selected
+                        ))
+                    })
+                    .unwrap_or_else(|| snapshot.selected.clone())
+            })
+            .unwrap_or_else(|| i18n::tr!("Add Configuration"));
         let problem = snapshot.as_ref().and_then(|snapshot| snapshot.problem.clone());
         let has_configs = snapshot
             .as_ref()
@@ -121,15 +137,6 @@ impl Render for RunWidget {
         h_flex()
             .gap_1()
             .items_center()
-            .child(
-                Icon::new(IconName::PlayFilled)
-                    .size(IconSize::Small)
-                    .color(if problem.is_some() {
-                        Color::Error
-                    } else {
-                        Color::Accent
-                    }),
-            )
             .child(
                 PopoverMenu::new("run-widget-configurations")
                     .menu(move |window, cx| {
@@ -191,13 +198,13 @@ impl Render for RunWidget {
                                 });
                             }
                             menu.separator()
-                                .entry(i18n::tr!("Select Task…"), None, |window, cx| {
+                                .entry(i18n::tr!("Select Task"), None, |window, cx| {
                                     window.dispatch_action(
                                         Box::new(Spawn::ViaModal { reveal_target: None }),
                                         cx,
                                     );
                                 })
-                                .entry(i18n::tr!("Edit Configurations…"), None, |window, cx| {
+                                .entry(i18n::tr!("Edit Configurations"), None, |window, cx| {
                                     window.dispatch_action(Box::new(EditConfigurations), cx);
                                 })
                         }))
@@ -256,24 +263,6 @@ impl Render for RunWidget {
                     )
                 })
             })
-            .child(
-                PopoverMenu::new("run-widget-more")
-                    .menu(move |window, cx| {
-                        Some(ContextMenu::build(window, cx, |menu, _window, _cx| {
-                            menu.separator()
-                                .entry(i18n::tr!("Open Run Window"), None, |window, cx| {
-                                    window.dispatch_action(Box::new(Toggle), cx);
-                                })
-                                .entry(i18n::tr!("Run Selected Configuration"), None, |window, cx| {
-                                    window.dispatch_action(Box::new(Run), cx);
-                                })
-                                .entry(i18n::tr!("Edit Configurations…"), None, |window, cx| {
-                                    window.dispatch_action(Box::new(EditConfigurations), cx);
-                                })
-                        }))
-                    })
-                    .trigger(Button::new("run-widget-more-trigger", "…").label_size(LabelSize::Small)),
-            )
             .when_some(problem, |this, problem| {
                 this.child(
                     Label::new(problem)

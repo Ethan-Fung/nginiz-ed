@@ -412,13 +412,13 @@ impl Render for RunPanel {
         if configuration_count == 0 {
             header = header
                 .child(
-                    Button::new("run-add-config", i18n::tr!("Add Configuration…"))
+                    Button::new("run-add-config", i18n::tr!("Add Configuration"))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(Box::new(EditConfigurations), cx)
                         }),
                 )
                 .child(
-                    Button::new("run-select-task", i18n::tr!("Select Task…")).on_click(
+                    Button::new("run-select-task", i18n::tr!("Select Task")).on_click(
                         |_, window, cx| {
                             window.dispatch_action(
                                 Box::new(Spawn::ViaModal { reveal_target: None }),
