@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use editor::Editor;
+use editor::{Editor, EditorEvent};
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
@@ -13,7 +13,8 @@ use project::Fs;
 use serde_json::{Map, Value, json};
 use theme::ActiveTheme;
 use ui::{
-    Button, ContextMenu, IconButton, IconName, Label, PopoverMenu, Tooltip, prelude::*,
+    Button, ContextMenu, ContextMenuEntry, IconButton, IconName, Label, PopoverMenu,
+    Tooltip, prelude::*,
 };
 use util::ResultExt;
 use workspace::{ModalView, Workspace};
@@ -25,6 +26,7 @@ pub struct RunConfigForm {
     load_error: Option<SharedString>,
     entries: Vec<RunConfigEntry>,
     selected: usize,
+    baseline: Value,
     debug_labels: Vec<SharedString>,
     scripts: Vec<SharedString>,
     scripts_error: Option<SharedString>,
@@ -251,9 +253,40 @@ impl RunConfigEntry {
         }
     }
 
-    fn to_value(&self, cx: &mut App) -> anyhow::Result<Value> {
+    fn editors(&self) -> [&Entity<Editor>; 15] {
+        [
+            &self.label,
+            &self.command,
+            &self.args,
+            &self.cwd,
+            &self.env,
+            &self.debug,
+            &self.before,
+            &self.package_json,
+            &self.script,
+            &self.maven_root,
+            &self.module,
+            &self.main_class,
+            &self.profiles,
+            &self.jvm_options,
+            &self.jar_path,
+        ]
+    }
+
+    fn to_value(&self, cx: &App) -> anyhow::Result<Value> {
+        self.build_value(true, cx)
+    }
+
+    /// Serializes the form without rejecting incomplete entries, so an entry can
+    /// be duplicated before it is valid.
+    fn to_value_lenient(&self, cx: &App) -> Value {
+        self.build_value(false, cx)
+            .unwrap_or_else(|_| Value::Object(self.raw.clone()))
+    }
+
+    fn build_value(&self, validate: bool, cx: &App) -> anyhow::Result<Value> {
         let label = self.label.read(cx).text(cx);
-        if label.trim().is_empty() {
+        if validate && label.trim().is_empty() {
             anyhow::bail!("{}", i18n::tr!("Name is required"));
         }
         let mut object = self.raw.clone();
@@ -266,14 +299,20 @@ impl RunConfigEntry {
                 continue;
             }
             let Some((key, value)) = line.split_once('=') else {
-                anyhow::bail!(
-                    "{}",
-                    i18n::tr!("Environment variables must use KEY=VALUE, one per line")
-                );
+                if validate {
+                    anyhow::bail!(
+                        "{}",
+                        i18n::tr!("Environment variables must use KEY=VALUE, one per line")
+                    );
+                }
+                continue;
             };
             let key = key.trim();
             if key.is_empty() {
-                anyhow::bail!("{}", i18n::tr!("Environment variable names cannot be empty"));
+                if validate {
+                    anyhow::bail!("{}", i18n::tr!("Environment variable names cannot be empty"));
+                }
+                continue;
             }
             environment.insert(key.to_string(), json!(value.trim()));
         }
@@ -321,7 +360,7 @@ impl RunConfigEntry {
         match self.kind {
             RunType::Command => {
                 let command = self.command.read(cx).text(cx);
-                if command.trim().is_empty() {
+                if validate && command.trim().is_empty() {
                     anyhow::bail!("{}", i18n::tr!("Command is required"));
                 }
                 object.remove("type");
@@ -335,7 +374,7 @@ impl RunConfigEntry {
             }
             RunType::Npm => {
                 let script = self.script.read(cx).text(cx);
-                if script.trim().is_empty() {
+                if validate && script.trim().is_empty() {
                     anyhow::bail!("{}", i18n::tr!("npm configurations need a script"));
                 }
                 let package_json = self.package_json.read(cx).text(cx);
@@ -357,7 +396,7 @@ impl RunConfigEntry {
             }
             RunType::SpringBoot => {
                 let jar_path = self.jar_path.read(cx).text(cx);
-                if self.launch_mode == LaunchMode::Jar && jar_path.trim().is_empty() {
+                if validate && self.launch_mode == LaunchMode::Jar && jar_path.trim().is_empty() {
                     anyhow::bail!("{}", i18n::tr!("Packaged JAR runs need a JAR path"));
                 }
                 object.insert("type".to_string(), json!(RunType::SpringBoot.as_str()));
@@ -422,6 +461,88 @@ fn editor(
     })
 }
 
+pub(crate) fn strip_copy_suffix(name: &str) -> &str {
+    let Some(index) = name.rfind(" (") else {
+        return name;
+    };
+    let Some(digits) = name[index + 2..].strip_suffix(')') else {
+        return name;
+    };
+    if index == 0 || digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return name;
+    }
+    &name[..index]
+}
+
+pub(crate) fn unique_copy_label<'a>(base: &str, existing: impl Iterator<Item = &'a str>) -> String {
+    let existing = existing.collect::<Vec<_>>();
+    let mut sequence = 2;
+    loop {
+        let candidate = format!("{base} ({sequence})");
+        if !existing.contains(&candidate.as_str()) {
+            return candidate;
+        }
+        sequence += 1;
+    }
+}
+
+pub(crate) fn grouped_entry_indices(
+    kinds: impl Iterator<Item = RunType>,
+) -> Vec<(RunType, Vec<usize>)> {
+    let kinds = kinds.collect::<Vec<_>>();
+    [RunType::Command, RunType::Npm, RunType::SpringBoot]
+        .into_iter()
+        .filter_map(|kind| {
+            let indices = kinds
+                .iter()
+                .enumerate()
+                .filter(|(_, entry_kind)| **entry_kind == kind)
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            if indices.is_empty() {
+                None
+            } else {
+                Some((kind, indices))
+            }
+        })
+        .collect()
+}
+
+fn visual_order(kinds: impl Iterator<Item = RunType>) -> Vec<usize> {
+    grouped_entry_indices(kinds)
+        .into_iter()
+        .flat_map(|(_, indices)| indices)
+        .collect()
+}
+
+/// Returns the entry that should stay selected after removing `removed_index`:
+/// the next entry in the grouped visual order, or the previous one at the end.
+pub(crate) fn next_selection_after_delete(kinds: &[RunType], removed_index: usize) -> usize {
+    let position = visual_order(kinds.iter().copied())
+        .iter()
+        .position(|index| *index == removed_index)
+        .unwrap_or(0);
+    let remaining = kinds
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != removed_index)
+        .map(|(_, kind)| *kind);
+    let remaining_order = visual_order(remaining);
+    if remaining_order.is_empty() {
+        0
+    } else {
+        remaining_order[position.min(remaining_order.len() - 1)]
+    }
+}
+
+fn run_type_icon(kind: RunType) -> IconName {
+    match kind {
+        RunType::Command => IconName::RunCommand,
+        RunType::Npm => IconName::RunNpm,
+        RunType::SpringBoot => IconName::RunSpringBoot,
+    }
+}
+
 fn npm_package_json(value: &Value) -> Option<String> {
     let object = value.as_object()?;
     if object.get("type").and_then(Value::as_str) != Some(RunType::Npm.as_str()) {
@@ -463,7 +584,7 @@ fn labeled_field(
     v_flex()
         .gap_1()
         .flex_1()
-        .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+        .child(Label::new(label).size(LabelSize::Small))
         .child(
             div()
                 .w_full()
@@ -540,7 +661,7 @@ fn labeled_pick_field(
     v_flex()
         .gap_1()
         .flex_1()
-        .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+        .child(Label::new(label).size(LabelSize::Small))
         .child(
             h_flex()
                 .gap_1()
@@ -726,13 +847,10 @@ impl RunConfigForm {
                 ),
             }
         };
-        let mut entries = values
+        let entries = values
             .iter()
             .map(|value| RunConfigEntry::new(value, window, cx))
             .collect::<Vec<_>>();
-        if entries.is_empty() {
-            entries.push(RunConfigEntry::new(&Value::Null, window, cx));
-        }
         let debug_labels = debug_content
             .and_then(|content| serde_json::from_str::<Vec<task::DebugScenario>>(&content).ok())
             .map(|scenarios| {
@@ -746,6 +864,7 @@ impl RunConfigForm {
             load_error,
             entries,
             selected: 0,
+            baseline: Value::Array(Vec::new()),
             debug_labels,
             scripts: Vec::new(),
             scripts_error: None,
@@ -763,7 +882,35 @@ impl RunConfigForm {
         };
         this.refresh_scripts_from_cache(cx);
         this.refresh_modules_from_cache(cx);
+        this.baseline = this.current_values(cx);
+        this.subscribe_editor_changes(cx);
         this
+    }
+
+    fn current_values(&self, cx: &App) -> Value {
+        Value::Array(
+            self.entries
+                .iter()
+                .map(|entry| entry.to_value_lenient(cx))
+                .collect(),
+        )
+    }
+
+    fn subscribe_editor_changes(&mut self, cx: &mut Context<Self>) {
+        for entry in &self.entries {
+            for editor in entry.editors() {
+                let subscription = cx.subscribe(editor, |_, _, event: &EditorEvent, cx| {
+                    if matches!(event, EditorEvent::BufferEdited) {
+                        cx.notify();
+                    }
+                });
+                self._subscriptions.push(subscription);
+            }
+        }
+    }
+
+    pub(crate) fn has_unsaved_changes(&self, cx: &App) -> bool {
+        self.current_values(cx) != self.baseline
     }
 
     fn refresh_modules_from_cache(&mut self, cx: &App) {
@@ -870,7 +1017,7 @@ impl RunConfigForm {
         self.scripts = self.scripts_cache.get(&key).cloned().unwrap_or_default();
     }
 
-    fn add_entry(
+    pub(crate) fn add_entry(
         &mut self,
         kind: RunType,
         window: &mut Window,
@@ -900,15 +1047,69 @@ impl RunConfigForm {
         cx.notify();
     }
 
-    fn set_type(&mut self, index: usize, kind: RunType, cx: &mut Context<Self>) {
-        if let Some(entry) = self.entries.get_mut(index) {
-            entry.kind = kind;
-            if kind == RunType::SpringBoot && entry.launch_mode == LaunchMode::Jar {
-                entry.build_before_run = true;
-            }
+    pub(crate) fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        if self.entries.is_empty() {
+            return;
         }
+        let index = self.selected.min(self.entries.len() - 1);
+        let kinds = self
+            .entries
+            .iter()
+            .map(|entry| entry.kind)
+            .collect::<Vec<_>>();
+        let next = next_selection_after_delete(&kinds, index);
+        self.entries.remove(index);
+        self.selected = next;
         self.refresh_scripts_from_cache(cx);
+        self.refresh_modules_from_cache(cx);
+        self.error = None;
         cx.notify();
+    }
+
+    pub(crate) fn duplicate_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = self.entries.get(self.selected) else {
+            return;
+        };
+        let value = entry.to_value_lenient(cx);
+        let label = entry.label.read(cx).text(cx);
+        let existing = self
+            .entries
+            .iter()
+            .map(|entry| entry.label.read(cx).text(cx).trim().to_string())
+            .collect::<Vec<_>>();
+        let stem = strip_copy_suffix(label.trim());
+        let stem = if stem.is_empty() {
+            entry.kind.label().to_string()
+        } else {
+            stem.to_string()
+        };
+        let label = unique_copy_label(&stem, existing.iter().map(String::as_str));
+        let mut object = value.as_object().cloned().unwrap_or_default();
+        object.insert("label".to_string(), json!(label));
+        let copy = RunConfigEntry::new(&Value::Object(object), window, cx);
+        let index = self.selected.min(self.entries.len() - 1) + 1;
+        self.entries.insert(index, copy);
+        self.selected = index;
+        self.refresh_scripts_from_cache(cx);
+        self.refresh_modules_from_cache(cx);
+        self.error = None;
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss(&mut self, cx: &mut Context<Self>) {
+        cx.emit(DismissEvent);
+    }
+
+    pub(crate) fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(window, cx, false);
+    }
+
+    pub(crate) fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_unsaved_changes(cx) {
+            self.save(window, cx, true);
+        } else {
+            cx.emit(DismissEvent);
+        }
     }
 
     fn reload_scripts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -947,7 +1148,7 @@ impl RunConfigForm {
         .detach();
     }
 
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>, close_after: bool) {
         if self.load_error.is_some() {
             self.error = Some(i18n::tr!(
                 "The file is not valid JSON; fix the file before saving"
@@ -987,7 +1188,8 @@ impl RunConfigForm {
             cx.notify();
             return;
         }
-        let content = serde_json::to_string_pretty(&values).unwrap_or_else(|_| "[]".to_string());
+        let baseline = Value::Array(values);
+        let content = serde_json::to_string_pretty(&baseline).unwrap_or_else(|_| "[]".to_string());
         let fs = self.fs.clone();
         let path = self.path.clone();
         let service = self.service.clone();
@@ -996,8 +1198,13 @@ impl RunConfigForm {
             let result = fs.write(&path, content.as_bytes()).await;
             this.update_in(cx, |this, _window, cx| match result {
                 Ok(()) => {
+                    this.baseline = baseline;
                     service.update(cx, |service, cx| service.reload(cx));
-                    cx.emit(DismissEvent);
+                    if close_after {
+                        cx.emit(DismissEvent);
+                    } else {
+                        cx.notify();
+                    }
                 }
                 Err(error) => {
                     this.error = Some(i18n::tr!("Failed to save: {error}", error = error));
@@ -1018,67 +1225,163 @@ impl Focusable for RunConfigForm {
     }
 }
 
-impl ModalView for RunConfigForm {}
+impl ModalView for RunConfigForm {
+    fn dismiss_on_outside_click(&self) -> bool {
+        false
+    }
+
+    fn dismiss_on_focus_lost(&self) -> bool {
+        false
+    }
+}
 
 impl Render for RunConfigForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let selected = self.selected.min(self.entries.len().saturating_sub(1));
+        let has_entries = !self.entries.is_empty();
+        let has_selection = has_entries;
 
-        let mut entry_buttons = v_flex()
+        let mut entry_list = v_flex()
             .id("run-config-entries")
-            .gap_1()
-            .w(px(240.))
-            .max_h(px(520.))
+            .flex_1()
+            .min_h_0()
+            .gap_0p5()
             .overflow_y_scroll();
-        for (index, entry) in self.entries.iter().enumerate() {
-            let label = SharedString::from(format!(
-                "{} · {}",
-                entry.kind.short_label(),
-                entry.label.read(cx).text(cx)
-            ));
-            entry_buttons = entry_buttons.child(
-                Button::new(SharedString::from(format!("run-config-entry-{index}")), label)
-                    .label_size(LabelSize::Small)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected = index;
-                        this.refresh_scripts_from_cache(cx);
-                        this.refresh_modules_from_cache(cx);
-                        cx.notify();
-                    })),
+        if has_entries {
+            for (kind, indices) in
+                grouped_entry_indices(self.entries.iter().map(|entry| entry.kind))
+            {
+                entry_list = entry_list.child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .py_1()
+                        .child(Icon::new(run_type_icon(kind)).size(IconSize::Small))
+                        .child(Label::new(kind.label()).size(LabelSize::Small)),
+                );
+                for index in indices {
+                    let entry = &self.entries[index];
+                    let name = entry.label.read(cx).text(cx);
+                    let name = if name.trim().is_empty() {
+                        i18n::tr!("Unnamed")
+                    } else {
+                        SharedString::from(name.trim().to_string())
+                    };
+                    let selected_background = cx.theme().colors().element_selected;
+                    let hover_background = cx.theme().colors().element_hover;
+                    let is_selected = index == selected;
+                    let icon = run_type_icon(entry.kind);
+                    entry_list = entry_list.child(
+                        h_flex()
+                            .id(SharedString::from(format!("run-config-entry-{index}")))
+                            .items_center()
+                            .gap_2()
+                            .pl_6()
+                            .pr_2()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .when(is_selected, |this| this.bg(selected_background))
+                            .hover(move |this| this.bg(hover_background))
+                            .child(Icon::new(icon).size(IconSize::XSmall))
+                            .child(Label::new(name).size(LabelSize::Small))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected = index;
+                                this.refresh_scripts_from_cache(cx);
+                                this.refresh_modules_from_cache(cx);
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
+        } else {
+            entry_list = entry_list.child(
+                v_flex()
+                    .gap_1()
+                    .px_2()
+                    .py_2()
+                    .child(
+                        Label::new(i18n::tr!("No run configurations yet")).size(LabelSize::Small),
+                    )
+                    .child(
+                        Label::new(i18n::tr!("Click + to create one"))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    ),
             );
         }
+
+        let add_menu = PopoverMenu::new("run-config-add")
+            .menu({
+                let entity = entity.clone();
+                move |window, cx| {
+                    let entity = entity.clone();
+                    Some(ContextMenu::build(window, cx, move |mut menu, _window, _cx| {
+                        for kind in [RunType::Command, RunType::Npm, RunType::SpringBoot] {
+                            let entity = entity.clone();
+                            menu = menu.item(
+                                ContextMenuEntry::new(i18n::tr!(
+                                    "Add {kind}",
+                                    kind = kind.label()
+                                ))
+                                .icon(run_type_icon(kind))
+                                .handler(move |window, cx| {
+                                    entity.update(cx, |this, cx| {
+                                        this.add_entry(kind, window, cx);
+                                    });
+                                }),
+                            );
+                        }
+                        menu
+                    }))
+                }
+            })
+            .trigger(
+                IconButton::new("run-config-add", IconName::Plus)
+                    .tooltip(Tooltip::text(i18n::tr!("Add"))),
+            );
+
+        let toolbar = h_flex()
+            .items_center()
+            .gap_1()
+            .child(add_menu)
+            .child(
+                IconButton::new("run-config-delete", IconName::Trash)
+                    .disabled(!has_selection)
+                    .tooltip(Tooltip::text(i18n::tr!("Delete")))
+                    .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
+            )
+            .child(
+                IconButton::new("run-config-copy", IconName::Copy)
+                    .disabled(!has_selection)
+                    .tooltip(Tooltip::text(i18n::tr!("Copy")))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.duplicate_selected(window, cx)),
+                    ),
+            );
+
+        let left_column = v_flex()
+            .w(px(240.))
+            .h_full()
+            .gap_1()
+            .child(toolbar)
+            .child(entry_list);
 
         let mut body = v_flex()
             .id("run-config-body")
             .gap_1()
             .flex_1()
-            .max_h(px(400.))
+            .min_h_0()
+            .max_h(px(420.))
             .overflow_y_scroll();
         if let Some(entry) = self.entries.get(selected) {
             let kind = entry.kind;
             let debug_labels = self.debug_labels.clone();
             let debug_editor = entry.debug.clone();
-            let mut type_row = h_flex()
-                .items_center()
-                .gap_2()
-                .child(Label::new(i18n::tr!("Type")));
-            for run_type in [RunType::Command, RunType::Npm, RunType::SpringBoot] {
-                type_row = type_row.child(
-                    Button::new(
-                        SharedString::from(format!("run-config-kind-{}", run_type.as_str())),
-                        run_type.label(),
-                    )
-                    .label_size(LabelSize::Small)
-                    .disabled(kind == run_type)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_type(selected, run_type, cx);
-                    })),
-                );
-            }
             let allow_concurrent = entry.allow_concurrent_runs;
             body = body
-                .child(type_row)
                 .child(
                     h_flex()
                         .gap_3()
@@ -1245,7 +1548,7 @@ impl Render for RunConfigForm {
                             })),
                     );
                     let manager = entry.package_manager;
-                    let entity_for_manager = entity.clone();
+                    let entity_for_manager = entity;
                     body = body
                         .child(labeled_pick_field(
                             i18n::tr!("package.json"),
@@ -1318,9 +1621,7 @@ impl Render for RunConfigForm {
                             v_flex()
                                 .gap_1()
                                 .child(
-                                    Label::new(i18n::tr!("Script"))
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted),
+                                    Label::new(i18n::tr!("Script")).size(LabelSize::Small),
                                 )
                                 .child(script_row),
                         )
@@ -1342,7 +1643,7 @@ impl Render for RunConfigForm {
                 }
                 RunType::SpringBoot => {
                     let launch_mode = entry.launch_mode;
-                    let entity_for_launch = entity.clone();
+                    let entity_for_launch = entity;
                     let mut launch_row = h_flex()
                         .items_center()
                         .gap_2()
@@ -1493,8 +1794,7 @@ impl Render for RunConfigForm {
                                         .flex_1()
                                         .child(
                                             Label::new(i18n::tr!("Module"))
-                                                .size(LabelSize::Small)
-                                                .color(Color::Muted),
+                                                .size(LabelSize::Small),
                                         )
                                         .child(module_row),
                                 ),
@@ -1561,30 +1861,37 @@ impl Render for RunConfigForm {
                         ));
                 }
             }
+        } else {
+            body = body.child(
+                v_flex()
+                    .h_full()
+                    .justify_center()
+                    .items_center()
+                    .gap_1()
+                    .child(Label::new(i18n::tr!("No run configurations yet")))
+                    .child(
+                        Label::new(i18n::tr!("Click + to create one")).color(Color::Muted),
+                    ),
+            );
         }
 
-        let add_menu = PopoverMenu::new("run-config-add")
-            .menu({
-                move |window, cx| {
-                    let entity = entity.clone();
-                    Some(ContextMenu::build(window, cx, move |mut menu, _window, _cx| {
-                        for kind in [RunType::Command, RunType::Npm, RunType::SpringBoot] {
-                            let entity = entity.clone();
-                            menu = menu.entry(
-                                i18n::tr!("Add {kind}", kind = kind.label()),
-                                None,
-                                move |window, cx| {
-                                    entity.update(cx, |this, cx| {
-                                        this.add_entry(kind, window, cx);
-                                    });
-                                },
-                            );
-                        }
-                        menu
-                    }))
-                }
-            })
-            .trigger(Button::new("run-config-add-trigger", i18n::tr!("Add")));
+        let footer = h_flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new("run-config-confirm", i18n::tr!("OK"))
+                    .style(ButtonStyle::Filled)
+                    .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+            )
+            .child(
+                Button::new("run-config-cancel", i18n::tr!("Cancel"))
+                    .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
+            )
+            .child(
+                Button::new("run-config-apply", i18n::tr!("Apply"))
+                    .disabled(!self.has_unsaved_changes(cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
+            );
 
         v_flex()
             .w(px(960.))
@@ -1593,34 +1900,28 @@ impl Render for RunConfigForm {
             .p_4()
             .bg(cx.theme().colors().elevated_surface_background)
             .rounded_md()
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &menu::Cancel, _window, cx| this.dismiss(cx)))
+            .on_action(cx.listener(|this, _: &editor::actions::Cancel, _window, cx| {
+                this.dismiss(cx)
+            }))
             .child(
                 h_flex()
                     .items_center()
                     .gap_2()
-                    .child(Label::new(i18n::tr!("Run Configurations")))
-                    .child(div().flex_1())
-                    .child(add_menu)
-                    .child(Button::new("run-config-delete", i18n::tr!("Delete")).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            if this.entries.len() > 1 {
-                                this.entries.remove(this.selected);
-                                this.selected = this.selected.min(this.entries.len() - 1);
-                                this.refresh_scripts_from_cache(cx);
-                                this.refresh_modules_from_cache(cx);
-                                cx.notify();
-                            }
-                        }),
-                    ))
-                    .child(Button::new("run-config-save", i18n::tr!("Save")).on_click(
-                        cx.listener(|this, _, window, cx| this.save(window, cx)),
-                    ))
-                    .child(Button::new("run-config-cancel", i18n::tr!("Cancel")).on_click(
-                        cx.listener(|_this, _, _, cx| cx.emit(DismissEvent)),
-                    )),
+                    .child(Label::new(i18n::tr!("Run Configurations"))),
             )
             .when_some(self.error.clone().or_else(|| self.load_error.clone()), |this, error| {
                 this.child(Label::new(error).color(Color::Error))
             })
-            .child(h_flex().gap_4().items_start().child(entry_buttons).child(body))
+            .child(
+                h_flex()
+                    .gap_4()
+                    .items_start()
+                    .h(px(480.))
+                    .child(left_column)
+                    .child(body),
+            )
+            .child(footer)
     }
 }

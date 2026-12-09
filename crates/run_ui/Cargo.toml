@@ -22,6 +22,7 @@ db.workspace = true
 editor.workspace = true
 i18n.workspace = true
 gpui.workspace = true
+menu.workspace = true
 project.workspace = true
 schemars.workspace = true
 serde.workspace = true

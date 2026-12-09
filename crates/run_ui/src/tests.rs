@@ -1,11 +1,15 @@
 use std::{sync::Arc, time::Duration};
 
-use gpui::{SharedString, TestAppContext};
+use gpui::{Modifiers, SharedString, TestAppContext, point, px};
 use project::{FakeFs, Project, task_store::TaskStore};
 use serde_json::json;
 use util::path;
 use workspace::{AppState, MultiWorkspace};
 
+use crate::config_modal::{
+    RunConfigForm, grouped_entry_indices, next_selection_after_delete, strip_copy_suffix,
+    unique_copy_label,
+};
 use crate::model::{RunType, parse_run_configurations};
 
 fn parse_one(value: serde_json::Value) -> crate::model::RunConfiguration {
@@ -369,5 +373,279 @@ async fn run_configuration_starts_through_the_shell(cx: &mut TestAppContext) {
         service.read_with(cx, |service, _| service.instances().len()),
         1,
         "a started configuration should create one run instance"
+    );
+}
+
+#[test]
+fn copy_names_strip_previous_suffixes_and_stay_unique() {
+    assert_eq!(strip_copy_suffix("alpha (2)"), "alpha");
+    assert_eq!(strip_copy_suffix("alpha"), "alpha");
+    assert_eq!(strip_copy_suffix("alpha (x)"), "alpha (x)");
+    assert_eq!(strip_copy_suffix(" (2)"), " (2)");
+
+    let existing = ["alpha", "alpha (2)"];
+    assert_eq!(
+        unique_copy_label("alpha", existing.iter().copied()),
+        "alpha (3)"
+    );
+    assert_eq!(
+        unique_copy_label("beta", existing.iter().copied()),
+        "beta (2)"
+    );
+}
+
+#[test]
+fn entries_group_by_type_in_file_order() {
+    let kinds = [
+        RunType::SpringBoot,
+        RunType::Command,
+        RunType::Npm,
+        RunType::Command,
+    ];
+    assert_eq!(
+        grouped_entry_indices(kinds.into_iter()),
+        vec![
+            (RunType::Command, vec![1, 3]),
+            (RunType::Npm, vec![2]),
+            (RunType::SpringBoot, vec![0]),
+        ]
+    );
+}
+
+#[test]
+fn delete_selection_follows_grouped_visual_order() {
+    use RunType::{Command, Npm};
+
+    // Grouped display is Command A / npm B / npm C even though the file order is
+    // npm B, Command A, npm C; deleting A should select the next visible entry B.
+    assert_eq!(next_selection_after_delete(&[Npm, Command, Npm], 1), 0);
+    assert_eq!(next_selection_after_delete(&[Command, Npm, Npm], 2), 1);
+    assert_eq!(next_selection_after_delete(&[Command], 0), 0);
+}
+
+#[gpui::test]
+async fn run_config_form_ignores_outside_click_and_closes_on_cancel(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let run_json = serde_json::to_string(&json!([
+        { "label": "alpha", "command": "echo", "args": ["hi"] }
+    ]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({
+            ".zed": {
+                "run.json": run_json,
+            },
+        }),
+    )
+    .await;
+
+    let project = Project::test(fs.clone(), [worktree_root.as_ref()], cx).await;
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
+    let workspace = multi_workspace.read_with(cx, |multi_workspace, _| {
+        multi_workspace.workspace().clone()
+    });
+    let service = workspace
+        .read_with(cx, |workspace, cx| crate::service_for(workspace, cx))
+        .expect("run service is registered");
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show(workspace, service, window, cx);
+    });
+
+    let mut opened = false;
+    for _ in 0..100 {
+        cx.run_until_parked();
+        if workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<RunConfigForm>(cx).is_some()
+        }) {
+            opened = true;
+            break;
+        }
+        cx.background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    assert!(opened, "the run config dialog should open");
+
+    cx.simulate_click(point(px(10.), px(5.)), Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        workspace.read_with(cx, |workspace, cx| workspace
+            .active_modal::<RunConfigForm>(cx)
+            .is_some()),
+        "the dialog should stay open after an outside click"
+    );
+
+    workspace.update_in(cx, |_workspace, window, cx| {
+        window.dispatch_action(Box::new(menu::Cancel), cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        workspace.read_with(cx, |workspace, cx| workspace
+            .active_modal::<RunConfigForm>(cx)
+            .is_none()),
+        "Escape should close the dialog"
+    );
+}
+
+#[gpui::test]
+async fn run_config_form_applies_without_closing_and_confirm_closes(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let run_json = serde_json::to_string(&json!([
+        { "label": "alpha", "command": "echo", "args": ["hi"] }
+    ]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({
+            ".zed": {
+                "run.json": run_json,
+            },
+        }),
+    )
+    .await;
+
+    let project = Project::test(fs.clone(), [worktree_root.as_ref()], cx).await;
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
+    let workspace = multi_workspace.read_with(cx, |multi_workspace, _| {
+        multi_workspace.workspace().clone()
+    });
+    let service = workspace
+        .read_with(cx, |workspace, cx| crate::service_for(workspace, cx))
+        .expect("run service is registered");
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show(workspace, service, window, cx);
+    });
+    cx.run_until_parked();
+    for _ in 0..100 {
+        if workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<RunConfigForm>(cx).is_some()
+        }) {
+            break;
+        }
+        cx.run_until_parked();
+        cx.background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+
+    let form = workspace
+        .read_with(cx, |workspace, cx| workspace.active_modal::<RunConfigForm>(cx))
+        .expect("the dialog should be open");
+    assert!(!form.read_with(cx, |form, cx| form.has_unsaved_changes(cx)));
+    form.update_in(cx, |form, window, cx| {
+        form.duplicate_selected(window, cx);
+    });
+    assert!(
+        form.read_with(cx, |form, cx| form.has_unsaved_changes(cx)),
+        "duplicating a configuration should mark the form as changed"
+    );
+
+    form.update_in(cx, |form, window, cx| form.apply(window, cx));
+    cx.run_until_parked();
+    assert!(
+        !form.read_with(cx, |form, cx| form.has_unsaved_changes(cx)),
+        "apply should clear the changed marker"
+    );
+    assert!(
+        workspace.read_with(cx, |workspace, cx| workspace
+            .active_modal::<RunConfigForm>(cx)
+            .is_some()),
+        "apply should keep the dialog open"
+    );
+    let content = fs
+        .read_file_sync("/worktrees/sample/.zed/run.json")
+        .expect("apply should write the run config file");
+    let values: Vec<serde_json::Value> =
+        serde_json::from_slice(&content).expect("the written file should be valid JSON");
+    assert_eq!(values.len(), 2);
+    assert_eq!(values[1]["label"], "alpha (2)");
+
+    form.update_in(cx, |form, window, cx| form.confirm(window, cx));
+    cx.run_until_parked();
+    assert!(
+        workspace.read_with(cx, |workspace, cx| workspace
+            .active_modal::<RunConfigForm>(cx)
+            .is_none()),
+        "confirm should close the dialog"
+    );
+}
+
+#[gpui::test]
+async fn run_config_form_cancel_discards_changes(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let run_json = serde_json::to_string(&json!([
+        { "label": "alpha", "command": "echo" }
+    ]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({
+            ".zed": {
+                "run.json": run_json,
+            },
+        }),
+    )
+    .await;
+
+    let project = Project::test(fs.clone(), [worktree_root.as_ref()], cx).await;
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
+    let workspace = multi_workspace.read_with(cx, |multi_workspace, _| {
+        multi_workspace.workspace().clone()
+    });
+    let service = workspace
+        .read_with(cx, |workspace, cx| crate::service_for(workspace, cx))
+        .expect("run service is registered");
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show(workspace, service, window, cx);
+    });
+    cx.run_until_parked();
+    for _ in 0..100 {
+        if workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<RunConfigForm>(cx).is_some()
+        }) {
+            break;
+        }
+        cx.run_until_parked();
+        cx.background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+
+    let form = workspace
+        .read_with(cx, |workspace, cx| workspace.active_modal::<RunConfigForm>(cx))
+        .expect("the dialog should be open");
+    form.update_in(cx, |form, window, cx| {
+        form.duplicate_selected(window, cx);
+    });
+    form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
+    assert!(
+        workspace.read_with(cx, |workspace, cx| workspace
+            .active_modal::<RunConfigForm>(cx)
+            .is_none()),
+        "cancel should close the dialog"
+    );
+    assert_eq!(
+        fs.write_count_for_path("/worktrees/sample/.zed/run.json"),
+        0,
+        "cancel should not write the run config file"
     );
 }

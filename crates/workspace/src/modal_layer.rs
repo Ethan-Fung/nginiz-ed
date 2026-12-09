@@ -47,6 +47,18 @@ fn focus_handle_is_reopenable(focus_handle: &FocusHandle, cx: &App) -> bool {
 }
 
 pub trait ModalView: ManagedView {
+    /// Whether a left click on the backdrop dismisses this modal. Dialogs that
+    /// hold unsaved edits opt out and stay open until the user dismisses them.
+    fn dismiss_on_outside_click(&self) -> bool {
+        true
+    }
+
+    /// Whether losing focus dismisses this modal. Long-lived dialogs opt out so
+    /// switching windows does not discard their content.
+    fn dismiss_on_focus_lost(&self) -> bool {
+        true
+    }
+
     fn on_before_dismiss(
         &mut self,
         _window: &mut Window,
@@ -66,6 +78,8 @@ trait ModalViewHandle {
     fn focus_handle(&self, cx: &App) -> FocusHandle;
     fn subscribe_dismiss(&self, window: &mut Window, cx: &mut Context<ModalLayer>) -> Subscription;
     fn fade_out_background(&self, cx: &mut App) -> bool;
+    fn dismiss_on_outside_click(&self, cx: &App) -> bool;
+    fn dismiss_on_focus_lost(&self, cx: &App) -> bool;
 }
 
 impl<V: ModalView> ModalViewHandle for Entity<V> {
@@ -90,6 +104,14 @@ impl<V: ModalView> ModalViewHandle for Entity<V> {
     fn fade_out_background(&self, cx: &mut App) -> bool {
         self.read(cx).fade_out_background()
     }
+
+    fn dismiss_on_outside_click(&self, cx: &App) -> bool {
+        self.read(cx).dismiss_on_outside_click()
+    }
+
+    fn dismiss_on_focus_lost(&self, cx: &App) -> bool {
+        self.read(cx).dismiss_on_focus_lost()
+    }
 }
 
 pub struct ActiveModal {
@@ -110,7 +132,8 @@ pub struct ModalLayer {
     // once that modal closes, so it doesn't matter whether the triggering modal is
     // dismissed before or after the action dispatches.
     reveal_stash_when_free: bool,
-    dismiss_on_focus_lost: bool,
+    // Set when the active modal declined a dismissal; the next focus loss retries.
+    retry_dismiss_on_focus_lost: bool,
 }
 
 pub(crate) struct ModalOpenedEvent;
@@ -129,7 +152,7 @@ impl ModalLayer {
             active_modal: None,
             stashed_modal: None,
             reveal_stash_when_free: false,
-            dismiss_on_focus_lost: false,
+            retry_dismiss_on_focus_lost: false,
         }
     }
 
@@ -179,7 +202,12 @@ impl ModalLayer {
             _subscriptions: [
                 dismiss_subscription,
                 cx.on_focus_out(&focus_handle, window, |this, _event, window, cx| {
-                    if this.dismiss_on_focus_lost {
+                    if this.retry_dismiss_on_focus_lost
+                        && this
+                            .active_modal
+                            .as_ref()
+                            .is_none_or(|active_modal| active_modal.modal.dismiss_on_focus_lost(cx))
+                    {
                         this.hide_modal(window, cx);
                     }
                 }),
@@ -214,6 +242,23 @@ impl ModalLayer {
         true
     }
 
+    /// Dismisses the active modal for an ambient interaction such as a backdrop
+    /// click. Modals that opted out with `dismiss_on_outside_click` stay open.
+    pub(crate) fn dismiss_modal_on_outside_click(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let should_dismiss = self
+            .active_modal
+            .as_ref()
+            .is_none_or(|active_modal| active_modal.modal.dismiss_on_outside_click(cx));
+        if !should_dismiss {
+            return false;
+        }
+        self.hide_modal(window, cx)
+    }
+
     /// Attempts to hide the currently active modal.
     ///
     /// The modal's `on_before_dismiss` method is called to determine if dismissal should proceed.
@@ -223,19 +268,19 @@ impl ModalLayer {
     /// Returns `true` if the modal was successfully hidden, `false` otherwise.
     pub fn hide_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(active_modal) = self.active_modal.as_mut() else {
-            self.dismiss_on_focus_lost = false;
+            self.retry_dismiss_on_focus_lost = false;
             return false;
         };
 
         match active_modal.modal.on_before_dismiss(window, cx) {
             DismissDecision::Dismiss(should_dismiss) => {
                 if !should_dismiss {
-                    self.dismiss_on_focus_lost = !should_dismiss;
+                    self.retry_dismiss_on_focus_lost = !should_dismiss;
                     return false;
                 }
             }
             DismissDecision::Pending => {
-                self.dismiss_on_focus_lost = false;
+                self.retry_dismiss_on_focus_lost = false;
                 return false;
             }
         }
@@ -252,7 +297,7 @@ impl ModalLayer {
             }
             cx.notify();
         }
-        self.dismiss_on_focus_lost = false;
+        self.retry_dismiss_on_focus_lost = false;
         // A reveal was requested while this modal was still active; now that the layer
         // is free, honor it.
         if self.reveal_stash_when_free && self.active_modal.is_none() {
@@ -295,7 +340,7 @@ impl Render for ModalLayer {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    this.hide_modal(window, cx);
+                    this.dismiss_modal_on_outside_click(window, cx);
                 }),
             )
             .child(

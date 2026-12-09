@@ -1404,6 +1404,8 @@
     "Debug scenario name (optional)": "调试场景名称（可选）",
     "Duplicate run configuration label: {label}": "运行配置名称重复：{label}",
     "Edit Configurations…": "编辑配置…",
+    "Click + to create one": "点「+」新建一条",
+    "Unnamed": "未命名",
     "Environment Variables": "环境变量",
     "exit {code}": "退出码 {code}",
     "Failed to save: {error}": "保存失败：{error}",
