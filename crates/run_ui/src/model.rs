@@ -428,11 +428,15 @@ fn join_arguments(args: &[String]) -> String {
 /// Quotes a single argument when the shell would otherwise split or interpret it.
 /// The quote style is deliberately plain double quotes: tasks run through the
 /// system shell on all platforms, and cmd/PowerShell/sh all accept this for the
-/// common cases (spaces, `=`, `:`). Values containing embedded quotes are escaped
-/// with a backslash, which cmd does not honour; such values should be written
-/// directly in the `before` command instead.
+/// common cases (spaces, `=`, `:`). PowerShell additionally splits an unquoted
+/// single-dash argument at the first dot (`-Dfoo.bar=baz` loses its `.bar`), so
+/// dotted switches such as Maven `-D` properties need quotes too. Values
+/// containing embedded quotes are escaped with a backslash, which cmd does not
+/// honour; such values should be written directly in the `before` command instead.
 fn quote_argument(argument: &str) -> String {
+    let dotted_switch = argument.starts_with("-D") && argument.contains('.');
     let needs_quotes = argument.is_empty()
+        || dotted_switch
         || argument.chars().any(|character| {
             character.is_whitespace()
                 || matches!(
