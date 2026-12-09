@@ -321,15 +321,31 @@ fn spring_boot_segments(
     let mut segments = Vec::new();
     match launch_mode {
         LaunchMode::Maven => {
+            // A configured module means a multi-module reactor. Install the
+            // module and its siblings first, then run the module's own POM:
+            // the `spring-boot` prefix only resolves in a project that
+            // declares the plugin, and `-am` would apply the run goal to
+            // every selected reactor project instead of just this module.
+            let module_pom = (!module.is_empty()).then(|| format!("{module}/pom.xml"));
             if build_before_run {
                 let mut build = vec!["mvn".to_string()];
                 build.extend(maven_project_args(&module));
                 build.push("-DskipTests".to_string());
-                build.push("compile".to_string());
+                build.push(
+                    if module_pom.is_some() {
+                        "install"
+                    } else {
+                        "compile"
+                    }
+                    .to_string(),
+                );
                 segments.push(build.join(" "));
             }
             let mut run = vec!["mvn".to_string()];
-            run.extend(maven_project_args(&module));
+            if let Some(module_pom) = &module_pom {
+                run.push("-f".to_string());
+                run.push(quote_argument(module_pom));
+            }
             run.push("spring-boot:run".to_string());
             if !profiles.trim().is_empty() {
                 run.push(quote_argument(&format!(
