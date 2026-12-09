@@ -1,4 +1,10 @@
+use std::{sync::Arc, time::Duration};
+
+use gpui::{SharedString, TestAppContext};
+use project::{FakeFs, Project, task_store::TaskStore};
 use serde_json::json;
+use util::path;
+use workspace::{AppState, MultiWorkspace};
 
 use crate::model::{RunType, parse_run_configurations};
 
@@ -227,5 +233,111 @@ fn environment_is_carried_into_the_template() {
             .get("NODE_ENV")
             .map(String::as_str),
         Some("development")
+    );
+}
+
+fn init_test(cx: &mut TestAppContext) -> Arc<AppState> {
+    cx.update(|cx| {
+        let state = AppState::test(cx);
+        crate::init(cx);
+        tasks_ui::init(cx);
+        editor::init(cx);
+        TaskStore::init(None);
+        state
+    })
+}
+
+/// Runs a configuration the way the run window does and expects the terminal
+/// to be spawned. The configuration command is a bare program name plus
+/// arguments, exactly like `mvn ...` in `.zed/run.json`: the run service has to
+/// hand a shell-wrapped spawn to the terminal, not the whole line.
+#[gpui::test]
+async fn run_configuration_starts_through_the_shell(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let run_json = serde_json::to_string(&json!([{
+        "label": "probe",
+        "command": "zed-run-config-probe",
+        "args": ["--version"],
+        "cwd": std::env::temp_dir().to_string_lossy(),
+    }]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({
+            ".zed": {
+                "run.json": run_json,
+            },
+        }),
+    )
+    .await;
+
+    let project = Project::test(fs, [worktree_root.as_ref()], cx).await;
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
+    let workspace = multi_workspace.read_with(cx, |multi_workspace, _| {
+        multi_workspace.workspace().clone()
+    });
+    let service = workspace
+        .read_with(cx, |workspace, cx| crate::service_for(workspace, cx))
+        .expect("run service is registered when the workspace is created");
+
+    let mut loaded = false;
+    for _ in 0..250 {
+        cx.run_until_parked();
+        if service.read_with(cx, |service, _| service.configurations().len()) == 1 {
+            loaded = true;
+            break;
+        }
+        cx.background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    assert!(
+        loaded,
+        "run configuration should load from .zed/run.json, warning: {:?}",
+        service.read_with(cx, |service, _| service.configurations_warning().cloned())
+    );
+
+    service.update_in(cx, |service, window, cx| {
+        service.run_configuration(SharedString::from("probe"), window, cx)
+    });
+
+    let mut started = false;
+    for _ in 0..250 {
+        cx.run_until_parked();
+        if service.read_with(cx, |service, _| {
+            service.configurations_warning().is_some() || !service.instances().is_empty()
+        }) {
+            started = true;
+            break;
+        }
+        cx.background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    assert!(started, "run configuration start should finish");
+
+    let (warning, error) = service.read_with(cx, |service, _| {
+        (
+            service.configurations_warning().cloned(),
+            service.configurations_error().cloned(),
+        )
+    });
+    assert!(
+        warning.is_none(),
+        "run configuration failed to start: {warning:?}"
+    );
+    assert!(
+        error.is_none(),
+        "run configuration could not be resolved: {error:?}"
+    );
+    assert_eq!(
+        service.read_with(cx, |service, _| service.instances().len()),
+        1,
+        "a started configuration should create one run instance"
     );
 }

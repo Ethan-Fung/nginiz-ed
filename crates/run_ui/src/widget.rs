@@ -264,10 +264,16 @@ impl Render for RunWidget {
                 })
             })
             .when_some(problem, |this, problem| {
+                // The title bar has no room for a full failure message; the
+                // text lives in the run window content and a tooltip instead.
                 this.child(
-                    Label::new(problem)
-                        .size(LabelSize::XSmall)
-                        .color(Color::Error),
+                    IconButton::new("run-widget-problem", IconName::XCircleFilled)
+                        .icon_size(IconSize::XSmall)
+                        .icon_color(Color::Error)
+                        .tooltip(Tooltip::text(problem))
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::OpenPanel), cx)
+                        }),
                 )
             })
             .child(div())
