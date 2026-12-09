@@ -8,7 +8,7 @@ use gpui::{
 use gpui::AppContext as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use ui::{Button, IconButton, IconName, Label, Tooltip, prelude::*};
+use ui::{Button, Icon, IconButton, IconName, IconSize, Label, Tooltip, prelude::*};
 use workspace::{
     ModalView, Workspace,
     dock::{DockPosition, Panel, PanelEvent},
@@ -466,11 +466,9 @@ impl Render for RunPanel {
                 );
         }
 
-        if let Some(error) = error {
-            header = header.child(Label::new(error).size(LabelSize::Small).color(Color::Error));
-        } else if let Some(warning) = warning {
-            header = header.child(Label::new(warning).size(LabelSize::Small).color(Color::Warning));
-        }
+        let notice = error
+            .map(|message| (Color::Error, IconName::XCircle, message))
+            .or_else(|| warning.map(|message| (Color::Warning, IconName::Warning, message)));
 
         let mut tabs = h_flex().items_center().gap_1().px_2().pb_1().overflow_hidden();
         for (index, tab) in tabs_snapshot.into_iter().enumerate() {
@@ -584,6 +582,30 @@ impl Render for RunPanel {
             .key_context("RunPanel")
             .child(header)
             .child(tabs)
+            .when_some(notice, |this, (color, icon, message)| {
+                // A failure can carry a whole command line; give it the full
+                // width and let it wrap instead of clipping it into the header.
+                this.child(
+                    h_flex()
+                        .flex_none()
+                        .w_full()
+                        .min_w_0()
+                        .items_start()
+                        .gap_2()
+                        .px_2()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(cx.theme().colors().border)
+                        .bg(cx.theme().colors().element_background)
+                        .child(Icon::new(icon).size(IconSize::Small).color(color))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Label::new(message).size(LabelSize::Small)),
+                        ),
+                )
+            })
             .child(content)
     }
 }

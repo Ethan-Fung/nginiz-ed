@@ -12,7 +12,7 @@ use project::{
     trusted_worktrees::TrustedWorktrees,
 };
 use task::{DebugScenario, SharedTaskContext, SpawnInTerminal};
-use terminal_view::TerminalView;
+use terminal_view::{TerminalView, terminal_panel::prepare_task_for_spawn};
 use util::ResultExt;
 use workspace::{TerminalProvider, Workspace};
 
@@ -657,6 +657,11 @@ impl RunService {
             }
         };
         let spawn_for_instance = spawn.clone();
+        // Tasks are defined as command lines; the terminal executes a program
+        // plus arguments, so the line has to be wrapped in the system shell
+        // first. This mirrors what the terminal panel does for every task.
+        let is_windows = self.project.read(cx).path_style(cx).is_windows();
+        let spawn_for_terminal = prepare_task_for_spawn(&spawn, &spawn.shell, is_windows);
         let key_for_pending = source.key();
         let token = self.next_token;
         self.next_token += 1;
@@ -664,7 +669,9 @@ impl RunService {
 
         cx.spawn_in(window, async move |this, cx| {
             let terminal = project
-                .update(cx, |project, cx| project.create_terminal_task(spawn.clone(), cx))
+                .update(cx, |project, cx| {
+                    project.create_terminal_task(spawn_for_terminal.clone(), cx)
+                })
                 .await;
             let terminal = match terminal {
                 Ok(terminal) => terminal,
