@@ -154,6 +154,20 @@ fn npm_configuration_supports_other_package_managers_and_before_commands() {
 }
 
 #[test]
+fn quotes_dotted_maven_properties_for_powershell() {
+    let configuration = parse_one(json!({
+        "label": "backend",
+        "command": "java",
+        "args": ["-Dspring-boot.run.profiles=dev", "-Xmx1g"]
+    }));
+
+    assert_eq!(
+        configuration.command_line(),
+        "java \"-Dspring-boot.run.profiles=dev\" -Xmx1g"
+    );
+}
+
+#[test]
 fn spring_boot_maven_without_a_module_builds_and_runs_the_root_project() {
     let configuration = parse_one(json!({
         "label": "backend",
@@ -164,7 +178,7 @@ fn spring_boot_maven_without_a_module_builds_and_runs_the_root_project() {
 
     assert_eq!(
         configuration.command_line(),
-        "mvn -DskipTests compile && mvn spring-boot:run -Dspring-boot.run.profiles=dev"
+        "mvn -DskipTests compile && mvn spring-boot:run \"-Dspring-boot.run.profiles=dev\""
     );
 }
 
@@ -184,7 +198,7 @@ fn spring_boot_maven_configuration_assembles_maven_command() {
     assert_eq!(configuration.run_type(), RunType::SpringBoot);
     assert_eq!(
         configuration.command_line(),
-        "mvn -pl jonter-admin -am -DskipTests install && mvn -f jonter-admin/pom.xml spring-boot:run -Dspring-boot.run.profiles=dev \"-Dspring-boot.run.jvmArguments=-Xmx1g -Dfoo=bar\" -Dspring-boot.run.arguments=--file.encoding=UTF-8"
+        "mvn -pl jonter-admin -am -DskipTests install && mvn -f jonter-admin/pom.xml spring-boot:run \"-Dspring-boot.run.profiles=dev\" \"-Dspring-boot.run.jvmArguments=-Xmx1g -Dfoo=bar\" \"-Dspring-boot.run.arguments=--file.encoding=UTF-8\""
     );
     assert_eq!(
         configuration.template().cwd.as_deref(),
