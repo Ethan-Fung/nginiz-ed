@@ -17414,6 +17414,118 @@ mod tests {
         }
     }
 
+    struct StickyTestModal(FocusHandle);
+
+    impl StickyTestModal {
+        fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+            Self(cx.focus_handle())
+        }
+    }
+
+    impl EventEmitter<DismissEvent> for StickyTestModal {}
+
+    impl Focusable for StickyTestModal {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.0.clone()
+        }
+    }
+
+    impl ModalView for StickyTestModal {
+        fn dismiss_on_outside_click(&self) -> bool {
+            false
+        }
+
+        fn dismiss_on_focus_lost(&self) -> bool {
+            false
+        }
+    }
+
+    impl Render for StickyTestModal {
+        fn render(
+            &mut self,
+            _window: &mut Window,
+            _cx: &mut Context<StickyTestModal>,
+        ) -> impl IntoElement {
+            div().track_focus(&self.0)
+        }
+    }
+
+    #[gpui::test]
+    async fn test_modal_outside_click_dismisses_by_default(cx: &mut gpui::TestAppContext) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        let project = Project::test(fs, [], cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.toggle_modal(window, cx, TestModal::new);
+        });
+        cx.executor().run_until_parked();
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            let dismissed = workspace.modal_layer.update(cx, |modal_layer, cx| {
+                modal_layer.dismiss_modal_on_outside_click(window, cx)
+            });
+            assert!(
+                dismissed,
+                "the default modal should dismiss on an outside click"
+            );
+        });
+        cx.executor().run_until_parked();
+        assert!(
+            workspace.read_with(cx, |workspace, cx| workspace
+                .active_modal::<TestModal>(cx)
+                .is_none()),
+            "the default modal should be gone"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_modal_outside_click_keeps_sticky_modal_open(cx: &mut gpui::TestAppContext) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        let project = Project::test(fs, [], cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.toggle_modal(window, cx, StickyTestModal::new);
+        });
+        cx.executor().run_until_parked();
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            let dismissed = workspace.modal_layer.update(cx, |modal_layer, cx| {
+                modal_layer.dismiss_modal_on_outside_click(window, cx)
+            });
+            assert!(!dismissed, "a sticky modal should ignore an outside click");
+        });
+        cx.executor().run_until_parked();
+        assert!(
+            workspace.read_with(cx, |workspace, cx| workspace
+                .active_modal::<StickyTestModal>(cx)
+                .is_some()),
+            "the sticky modal should still be open"
+        );
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            let dismissed = workspace
+                .modal_layer
+                .update(cx, |modal_layer, cx| modal_layer.hide_modal(window, cx));
+            assert!(
+                dismissed,
+                "explicit dismissal should close the sticky modal"
+            );
+        });
+        cx.executor().run_until_parked();
+        assert!(
+            workspace.read_with(cx, |workspace, cx| workspace
+                .active_modal::<StickyTestModal>(cx)
+                .is_none()),
+            "the sticky modal should be closed after an explicit dismissal"
+        );
+    }
+
     #[gpui::test]
     async fn test_reopen_last_picker(cx: &mut gpui::TestAppContext) {
         init_test(cx);
