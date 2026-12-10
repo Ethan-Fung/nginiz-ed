@@ -73,7 +73,9 @@ pipeline {
                     env.SETUP_TOOLCHAIN = params.INSTALL_TOOLCHAIN ? '1' : '0'
                     env.VERSION = sh(script: './script/jenkins/version.sh', returnStdout: true).trim()
                     env.SHORT_SHA = sh(script: 'git rev-parse --short=8 HEAD', returnStdout: true).trim()
-                    env.GIT_BRANCH_NAME = sh(script: 'git rev-parse --abbrev-ref HEAD', returnStdout: true).trim()
+                    // Jenkins checks out a detached HEAD; the git plugin still exports
+                    // the branch it built (origin/nginiz-ed-dev), so prefer that.
+                    env.GIT_BRANCH_NAME = (env.GIT_BRANCH ?: sh(script: 'git rev-parse --abbrev-ref HEAD', returnStdout: true).trim()).replaceFirst('^origin/', '')
 
                     if (!(env.VERSION ==~ /^[A-Za-z0-9][A-Za-z0-9._+-]*$/)) {
                         error "版本号 '${env.VERSION}' 含有不适合做文件名的字符，请检查 VERSION_OVERRIDE"
