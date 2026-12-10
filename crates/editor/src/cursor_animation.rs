@@ -15,14 +15,10 @@ const SPRING_ACTIVE_EPSILON: f32 = 0.01;
 const CORNER_ACTIVE_DISTANCE: f32 = 0.5;
 const GEOMETRY_EPSILON: f32 = 0.01;
 const SHORT_MOVE_THRESHOLD: f32 = 8.0;
-const LEADING_SNAP_THRESHOLD: f32 = 0.5;
-const SNAP_ANIMATION_LENGTH_SECONDS: f32 = 0.02;
 const ANIMATION_RESET_THRESHOLD_SECONDS: f32 = 0.075;
 const MAX_TRAIL_DISTANCE_FACTOR: f32 = 100.0;
-const RANK_TRAIL_FACTORS: [f32; 4] = [1.0, 0.9, 0.5, 0.3];
 const ANIMATION_LENGTH_SECONDS: f32 = 0.125;
 const SHORT_ANIMATION_LENGTH_SECONDS: f32 = 0.05;
-const TRAIL_SIZE: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LogicalCursorPosition {
@@ -89,22 +85,6 @@ struct AnimationPoint {
 }
 
 impl AnimationPoint {
-    fn length(self) -> f32 {
-        self.x.hypot(self.y)
-    }
-
-    fn normalized(self) -> Self {
-        let length = self.length();
-        if length == 0.0 || !length.is_finite() {
-            return Self::default();
-        }
-
-        Self {
-            x: self.x / length,
-            y: self.y / length,
-        }
-    }
-
     fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
     }
@@ -117,17 +97,6 @@ impl std::ops::Add for AnimationPoint {
         Self {
             x: self.x + other.x,
             y: self.y + other.y,
-        }
-    }
-}
-
-impl std::ops::Sub for AnimationPoint {
-    type Output = Self;
-
-    fn sub(self, other: Self) -> Self {
-        Self {
-            x: self.x - other.x,
-            y: self.y - other.y,
         }
     }
 }
@@ -254,12 +223,6 @@ impl Corner {
         }
     }
 
-    fn direction_alignment(self, geometry: CursorGeometry) -> f32 {
-        let travel_direction = (self.destination(geometry) - self.current_position).normalized();
-        let corner_direction = self.relative_position.normalized();
-        travel_direction.x * corner_direction.x + travel_direction.y * corner_direction.y
-    }
-
     fn snap(&mut self, geometry: CursorGeometry) {
         let destination = self.destination(geometry);
         self.current_position = destination;
@@ -268,35 +231,22 @@ impl Corner {
         self.vertical_animation.reset();
     }
 
-    fn retarget(&mut self, geometry: CursorGeometry, rank: usize) {
+    fn retarget(&mut self, geometry: CursorGeometry) {
         let destination = self.destination(geometry);
         let horizontal_jump =
             (destination.x - self.target_position.x) / geometry.width.max(f32::EPSILON);
         let vertical_jump =
             (destination.y - self.target_position.y) / geometry.height.max(f32::EPSILON);
-        let normalized_jump = AnimationPoint {
-            x: horizontal_jump,
-            y: vertical_jump,
-        }
-        .normalized();
-        let corner_direction = self.relative_position.normalized();
-        let leading_alignment =
-            normalized_jump.x * corner_direction.x + normalized_jump.y * corner_direction.y;
         let is_short_jump = horizontal_jump.abs() <= SHORT_MOVE_THRESHOLD
             && vertical_jump.abs() <= SPRING_RESET_EPSILON;
 
-        let base_animation_length = if is_short_jump {
-            ANIMATION_LENGTH_SECONDS.min(SHORT_ANIMATION_LENGTH_SECONDS)
+        // All four corners have to advance with the same spring: per-corner speeds would turn
+        // the painted quad into a band stretched between the previous and the new position.
+        self.animation_length = if is_short_jump {
+            SHORT_ANIMATION_LENGTH_SECONDS
         } else {
             ANIMATION_LENGTH_SECONDS
         };
-        let reference_animation_length = if leading_alignment > LEADING_SNAP_THRESHOLD {
-            SNAP_ANIMATION_LENGTH_SECONDS
-        } else {
-            base_animation_length * RANK_TRAIL_FACTORS[rank.min(3)]
-        };
-        self.animation_length = base_animation_length
-            + (reference_animation_length - base_animation_length) * TRAIL_SIZE;
 
         if self.animation_length > ANIMATION_RESET_THRESHOLD_SECONDS {
             self.horizontal_animation.reset();
@@ -551,16 +501,8 @@ impl CursorAnimationState {
     }
 
     fn retarget(&mut self, geometry: CursorGeometry) {
-        let mut aligned_corners: [(usize, f32); 4] =
-            std::array::from_fn(|index| (index, self.corners[index].direction_alignment(geometry)));
-        aligned_corners.sort_by(|left, right| left.1.total_cmp(&right.1));
-        let mut ranks = [0; 4];
-        for (rank, (index, _)) in aligned_corners.into_iter().enumerate() {
-            ranks[index] = rank;
-        }
-
-        for (index, corner) in self.corners.iter_mut().enumerate() {
-            corner.retarget(geometry, ranks[index]);
+        for corner in &mut self.corners {
+            corner.retarget(geometry);
         }
         self.active = self.corners.iter().any(|corner| {
             corner.horizontal_animation.position != 0.0 || corner.vertical_animation.position != 0.0
@@ -773,10 +715,9 @@ mod tests {
         state.update(logical_position(0, 0), bounds(0.0, 0.0), viewport(0.0), now);
         state.update(logical_position(0, 1), bounds(4.0, 0.0), viewport(0.0), now);
 
-        assert!((state.corners[0].animation_length - 0.05).abs() < f32::EPSILON);
-        assert!((state.corners[3].animation_length - 0.045).abs() < f32::EPSILON);
-        assert!((state.corners[1].animation_length - 0.02).abs() < f32::EPSILON);
-        assert!((state.corners[2].animation_length - 0.02).abs() < f32::EPSILON);
+        for corner in state.corners {
+            assert!((corner.animation_length - 0.05).abs() < f32::EPSILON);
+        }
     }
 
     #[test]
@@ -977,7 +918,7 @@ mod tests {
     }
 
     #[test]
-    fn long_movement_ranks_leading_corners_ahead_of_trailing_corners() {
+    fn long_movement_uses_one_duration_for_all_corners() {
         let now = Instant::now();
         let mut state = CursorAnimationState::default();
         state.update(logical_position(0, 0), bounds(0.0, 0.0), viewport(0.0), now);
@@ -988,46 +929,9 @@ mod tests {
             now,
         );
 
-        assert!(state.corners[1].animation_length < state.corners[0].animation_length);
-        assert!(state.corners[2].animation_length < state.corners[3].animation_length);
-    }
-
-    #[test]
-    fn diagonal_bar_jump_keeps_dimensionally_leading_edge_together() {
-        let now = Instant::now();
-        let mut state = CursorAnimationState::default();
-        state.update(logical_position(0, 0), bounds(0.0, 0.0), viewport(0.0), now);
-        state.update(
-            logical_position(10, 25),
-            bounds(200.0, 200.0),
-            viewport(0.0),
-            now,
-        );
-
-        // Match the reference implementation: hard-snap alignment uses a jump vector
-        // normalized independently by cursor width and height. For a 2x20 bar moving 200px on
-        // both axes, horizontal travel dominates in cursor dimensions, so both right corners
-        // form one leading edge instead of only the diagonal-most corner racing ahead.
-        assert!(
-            (state.corners[1].animation_length - SNAP_ANIMATION_LENGTH_SECONDS).abs()
-                < f32::EPSILON
-        );
-        assert!(
-            (state.corners[2].animation_length - SNAP_ANIMATION_LENGTH_SECONDS).abs()
-                < f32::EPSILON
-        );
-        assert!(state.corners[0].animation_length > SNAP_ANIMATION_LENGTH_SECONDS);
-        assert!(state.corners[3].animation_length > SNAP_ANIMATION_LENGTH_SECONDS);
-
-        state.update(
-            logical_position(10, 25),
-            bounds(200.0, 200.0),
-            viewport(0.0),
-            now + Duration::from_millis(16),
-        );
-        let leading_edge_height =
-            state.corners[2].current_position.y - state.corners[1].current_position.y;
-        assert!((leading_edge_height - 20.0).abs() < GEOMETRY_EPSILON);
+        for corner in state.corners {
+            assert!((corner.animation_length - 0.125).abs() < f32::EPSILON);
+        }
     }
 
     #[test]
@@ -1338,6 +1242,63 @@ mod tests {
                     now,
                 )
                 .is_some()
+        );
+    }
+
+    /// Regression for the reported ghost: jumping the caret from one line's tail back to an
+    /// earlier line's head must never paint the cursor as a band that spans the travel. While the
+    /// corners of the cursor animate at different speeds the quad stretches between the previous
+    /// and the new position, which is exactly the artifact in the screenshot.
+    #[test]
+    fn diagonal_jump_does_not_stretch_the_painted_cursor() {
+        let now = Instant::now();
+        let mut state = CursorAnimationState::default();
+        // Matches the reported jump: ~300px left and ~5 rows up.
+        let previous_bounds = bounds(300.0, 100.0);
+        let target_bounds = bounds(0.0, 0.0);
+        state.update(
+            logical_position(18, 35),
+            previous_bounds,
+            viewport(0.0),
+            now,
+        );
+
+        let target_corners = state
+            .corners
+            .map(|corner| corner.destination(CursorGeometry::from_bounds(target_bounds)));
+        let mut widest_deformation = 0.0_f32;
+        let mut animated_frames = 0;
+
+        for frame in 0..10 {
+            let Some(corners) = state.update(
+                logical_position(13, 1),
+                target_bounds,
+                viewport(0.0),
+                now + Duration::from_millis(frame * 16),
+            ) else {
+                break;
+            };
+            animated_frames += 1;
+
+            // A rigidly translating quad keeps one shared offset from the target corners.
+            let first_offset_x = f32::from(corners[0].x) - target_corners[0].x;
+            let first_offset_y = f32::from(corners[0].y) - target_corners[0].y;
+            for (corner, target_corner) in corners.iter().zip(target_corners) {
+                let deviation_x = f32::from(corner.x) - target_corner.x - first_offset_x;
+                let deviation_y = f32::from(corner.y) - target_corner.y - first_offset_y;
+                widest_deformation = widest_deformation.max(deviation_x.hypot(deviation_y));
+            }
+        }
+
+        if animated_frames == 0 {
+            // Snapping straight to the new position paints no trail either.
+            return;
+        }
+
+        assert!(
+            widest_deformation <= 1.0,
+            "the animated cursor is stretched {widest_deformation:.1}px between the previous and \
+             the new position, painting a band across the text"
         );
     }
 }
