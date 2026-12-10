@@ -63,3 +63,6 @@ crates/docs_preprocessor/actions.json
 .local*
 .cache
 .agents/e-stack/
+
+# Jenkins artifact output (script/jenkins/package-windows.sh)
+/dist/
