@@ -51,9 +51,11 @@ pipeline {
     }
 
     triggers {
-        // Poll the repository for new commits on the configured branch.
-        // A real GitHub push webhook needs a publicly reachable Jenkins URL;
-        // see script/jenkins/README.md before switching to githubPush().
+        // Instant builds: GitHub posts push events to
+        //   http://219.128.23.134:3474/github-webhook/
+        // (Jenkins is reachable publicly on port 3474; see the README).
+        githubPush()
+        // Fallback in case the webhook is missing, delayed or fails.
         pollSCM('H/2 * * * *')
     }
 

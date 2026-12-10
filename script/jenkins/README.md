@@ -8,7 +8,7 @@
 
 ```text
 push to nginiz-ed-dev
-        │  （Jenkins 轮询 GitHub，约 1–2 分钟内发现新提交）
+        │  （GitHub push webhook 秒级触发；SCM 轮询每 1–2 分钟兜底）
         ▼
 Checkout  →  Prepare version  →  Cross-compile Windows x64
                                         │  script/jenkins/build-windows.sh
@@ -52,6 +52,10 @@ nginiz-ed-1.32.0.42-windows-x64-SHA256SUMS.txt      校验和
 ```
 
 ## 一次性配置（Jenkins 侧）
+
+> **当前状态（2026-12-10）**：SSH 节点 `nginiz-linux`、凭据
+> `nginiz-agent-ssh`、任务 `nginiz-ed-windows-x64` 已通过 Jenkins REST API
+> 创建完成并跑通首次构建；本节步骤用于重建、迁移或排错。
 
 前提：本机 Jenkins（`http://127.0.0.1:3366`，2.571）已运行，且已安装
 git / github / github-branch-source / credentials-binding / ssh-slaves /
@@ -119,35 +123,38 @@ ssh -i ~/.ssh/jenkins-agent -o BatchMode=yes jonter@127.0.0.1 'echo ok'
 - `Script Path`：`script/jenkins/Jenkinsfile`
 - 保存。
 
-首次保存后点一次“立即构建”以加载 `Jenkinsfile` 并应用其中的
-`pollSCM('H/2 * * * *')` 轮询触发器；之后每次推送最多约 1–2 分钟自动触发。
+首次保存后点一次“立即构建”以加载 `Jenkinsfile`；之后 `githubPush()` 与
+`pollSCM('H/2 * * * *')` 两个触发器都会生效（见下一节）。
 
-## 触发方式：轮询 vs Webhook
+## 触发方式：GitHub push webhook（+ 轮询兜底）
 
-**默认：SCM 轮询（当前可用）。** Jenkins 主动去 GitHub 查询
-`nginiz-ed-dev` 的新提交，不要求 Jenkins 有公网地址。代价是有 1–2 分钟延迟，
-且构建是“发现新提交”而不是“收到推送事件”。
+Jenkins 已经可以通过公网访问：**<http://219.128.23.134:3474/>**（登录页；
+该端口映射到本机 Jenkins 的 3366），所以可以直接使用真正的 push webhook：
 
-**真正的 GitHub push webhook（需要公网入口）。** 当前这台机器的公网出口
-（219.128.23.134）只把 17886 端口映射进来，Jenkins 的 3366 端口没有暴露，
-所以 GitHub 无法回调。要让 webhook 生效，需要任选其一：
-
-- 在路由器上增加端口映射：外网端口 → `192.168.100.180:3366`；
-- 或其他方式让 `https://<域名>/` 反代到 Jenkins 3366（nginx 在 17886 上只代理了
-  ext-platform 应用，没有 Jenkins 的 location）；
-- 或使用内网穿透（frp / cloudflared / ngrok）把 3366 映射到一个稳定地址上。
-
-打通之后：
-
-1. `Jenkinsfile` 的 `triggers` 块改成（或同时保留）
-   `githubPush()`，并在任务配置里勾选 `GitHub hook trigger for GITScm polling`；
-2. GitHub 仓库 `Settings → Webhooks → Add webhook`
-   - Payload URL：`http://<公网地址>/github-webhook/`
+1. GitHub 仓库 `Settings → Webhooks → Add webhook`
+   - Payload URL：`http://219.128.23.134:3474/github-webhook/`
    - Content type：`application/json`
-   - Secret：自定义一段随机串（可在 Jenkins 全局安全配置中校验）
-   - 事件：`Just the push event`，目标分支 `nginiz-ed-dev`
-3. 安全提醒：把 Jenkins 暴露到公网前，至少要启用 HTTPS、强口令/2FA，
-   并考虑只放行 `/github-webhook/` 路径或加来源 IP 白名单。
+   - Secret：建议填一段随机串（填了之后还需在 Jenkins
+     `系统管理 → 系统 → GitHub` 里配置同样的 secret）
+   - `Which events would you like to trigger this webhook?` → `Just the push event`
+   - Add webhook
+2. 向 `nginiz-ed-dev` 推送一次提交，Jenkins 会在数秒内开始构建；任务页
+   `nginiz-ed-windows-x64` 的构建记录里能看到由 push 触发的构建。
+
+`Jenkinsfile` 里同时保留两类触发器：
+
+```groovy
+triggers {
+    githubPush()           // 即时：GitHub push webhook
+    pollSCM('H/2 * * * *') // 兜底：每 1–2 分钟轮询一次
+}
+```
+
+轮询是兜底手段：即使 webhook 漏发（GitHub 偶发投递失败、Jenkins 重启、端口映射
+变更），最多 1–2 分钟内也会自动补上构建。
+
+安全提醒：Jenkins 已暴露在公网，务必使用强口令（并尽快为 `jonter` 开启 2FA）；
+条件允许时通过 nginx 加 HTTPS 并在反代层限制只有 `/github-webhook/` 等必要路径可达。
 
 ## 构建参数
 
