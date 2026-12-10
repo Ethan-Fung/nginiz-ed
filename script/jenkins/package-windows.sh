@@ -44,7 +44,7 @@ cp -f "$remote_src" "$out_dir/$remote"
 {
     echo "nginiz-ed Windows x64 release artifacts"
     echo "Version: $version"
-    echo "Branch:  $(git rev-parse --abbrev-ref HEAD)"
+    echo "Branch:  ${GIT_BRANCH_NAME:-$(git rev-parse --abbrev-ref HEAD)}"
     echo "Commit:  $(git rev-parse HEAD)"
     echo "Built:   $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     if [[ -n "${BUILD_URL:-}" ]]; then
