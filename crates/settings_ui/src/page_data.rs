@@ -11322,7 +11322,7 @@ fn language_settings_data() -> Box<[SettingsPageItem]> {
 /// LanguageSettings items that should be included in the "Languages & Tools" page
 /// not the "Editor" page
 fn non_editor_language_settings_data() -> Box<[SettingsPageItem]> {
-    fn lsp_section() -> [SettingsPageItem; 10] {
+    fn lsp_section() -> [SettingsPageItem; 11] {
         [
             SettingsPageItem::SectionHeader("LSP"),
             SettingsPageItem::SettingItem(SettingItem {
@@ -11436,6 +11436,25 @@ fn non_editor_language_settings_data() -> Box<[SettingsPageItem]> {
                     pick: |settings_content| settings_content.editor.lsp_results_location.as_ref(),
                     write: |settings_content, value, _| {
                         settings_content.editor.lsp_results_location = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Find All References Location",
+                description: "Where to show Find All References results when there are multiple usages. A single usage always opens directly.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("find_all_references_location"),
+                    pick: |settings_content| {
+                        settings_content
+                            .editor
+                            .find_all_references_location
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content.editor.find_all_references_location = value;
                     },
                 }),
                 metadata: None,

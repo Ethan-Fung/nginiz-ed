@@ -204,6 +204,12 @@ pub struct EditorSettingsContent {
     /// Default: multi_buffer
     pub lsp_results_location: Option<OpenResultsIn>,
 
+    /// Where to show Find All References results when there are multiple
+    /// usages. A single usage always opens directly.
+    ///
+    /// Default: popup
+    pub find_all_references_location: Option<FindAllReferencesLocation>,
+
     /// How to scroll the target into view when navigating to a definition or reference
     /// (e.g. Go to Definition, Go to Type Definition, Find All References).
     ///
@@ -911,6 +917,30 @@ pub enum OpenResultsIn {
     MultiBuffer,
     /// Open the results in a filterable picker.
     Picker,
+}
+
+/// Where to show Find All References results.
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    Default,
+    Serialize,
+    Deserialize,
+    PartialEq,
+    Eq,
+    JsonSchema,
+    MergeFrom,
+    strum::VariantArray,
+    strum::VariantNames,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FindAllReferencesLocation {
+    /// Open the usage popup when there is more than one usage.
+    #[default]
+    Popup,
+    /// Open the legacy multibuffer with all references.
+    MultiBuffer,
 }
 
 /// How to scroll the target into view when navigating to a definition or reference.

@@ -52148,3 +52148,77 @@ fn document_color_rows(
     rows.sort();
     rows
 }
+
+#[gpui::test]
+async fn test_usage_tooltip_fades_after_three_seconds(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+    let mut cx = EditorTestContext::new(cx).await;
+    cx.set_state("fn main() {\n    let aˇbc = 1;\n}\n");
+    cx.update_editor(|editor, window, cx| {
+        let anchor = editor.selections.newest_anchor().head();
+        editor.show_usage_tooltip(anchor, "No usages".into(), window, cx);
+    });
+    cx.run_until_parked();
+
+    let tooltip = cx
+        .editor(|editor, _, _| editor.usage_tooltip_snapshot())
+        .expect("tooltip should be visible right after showing");
+    assert!(!tooltip.fading, "tooltip should start in the visible phase");
+
+    cx.cx
+        .background_executor
+        .advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+    let tooltip = cx
+        .editor(|editor, _, _| editor.usage_tooltip_snapshot())
+        .expect("tooltip should still exist while fading");
+    assert!(
+        tooltip.fading,
+        "tooltip should enter the 500ms fade after three seconds"
+    );
+
+    cx.cx
+        .background_executor
+        .advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(
+        cx.editor(|editor, _, _| editor.usage_tooltip_snapshot())
+            .is_none(),
+        "tooltip should be removed after the fade completes"
+    );
+}
+
+#[gpui::test]
+async fn test_usage_tooltip_early_fade(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+    let mut cx = EditorTestContext::new(cx).await;
+    cx.set_state("fn main() {\n    let aˇbc = 1;\n}\n");
+    cx.update_editor(|editor, window, cx| {
+        let anchor = editor.selections.newest_anchor().head();
+        editor.show_usage_tooltip(anchor, "No usages".into(), window, cx);
+    });
+    cx.run_until_parked();
+
+    cx.update_editor(|editor, _window, cx| {
+        editor.dismiss_usage_tooltip(cx);
+    });
+    cx.run_until_parked();
+    let tooltip = cx
+        .editor(|editor, _, _| editor.usage_tooltip_snapshot())
+        .expect("tooltip should still exist while fading");
+    assert!(
+        tooltip.fading,
+        "dismissing the tooltip should start the fade immediately"
+    );
+
+    cx.cx
+        .background_executor
+        .advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(
+        cx.editor(|editor, _, _| editor.usage_tooltip_snapshot())
+            .is_none(),
+        "early dismissal should remove the tooltip after the fade"
+    );
+}
+

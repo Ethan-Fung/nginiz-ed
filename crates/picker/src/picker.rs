@@ -210,6 +210,13 @@ pub trait PickerDelegate: Sized + 'static {
         true
     }
 
+    /// Whether blurring the picker's query editor should cancel the picker.
+    /// Pickers that move focus into a preview or another embedded control can
+    /// opt out and handle dismissal themselves.
+    fn dismiss_on_blur(&self) -> bool {
+        true
+    }
+
     // Allows binding some optional effect to when the selection changes.
     fn selected_index_changed(
         &self,
@@ -1186,7 +1193,11 @@ impl<D: PickerDelegate> Picker<D> {
                 let menu_focused = self.actions_menu_handle.is_focused(window, cx)
                     || self.actions_menu_handle.is_deployed()
                     || self.delegate.has_another_open_menu(window, cx);
-                if self.draws_own_container() && window.is_window_active() && !menu_focused {
+                if self.draws_own_container()
+                    && window.is_window_active()
+                    && !menu_focused
+                    && self.delegate.dismiss_on_blur()
+                {
                     self.cancel(&menu::Cancel, window, cx);
                 }
             }
@@ -1592,6 +1603,24 @@ impl<D: PickerDelegate> Picker<D> {
             .shape
             .results_position_and_size(layout, &self.size_bounds, window);
         pos.right - pos.left
+    }
+
+    /// Shows the preview pane to the right of the results. Pickers created with
+    /// [`Self::list_with_preview`] start with the persisted (often hidden)
+    /// layout; callers that always want a preview use this after construction.
+    pub fn show_preview_right(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_preview_layout(preview::Layout::Right, window, cx);
+    }
+
+    /// Re-renders the preview for the current selection. Delegates use this when
+    /// their preview content changes without the selected index changing.
+    pub fn refresh_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_preview(window, cx);
+    }
+
+    /// Confirms the currently selected item, as if the user pressed Enter.
+    pub fn confirm_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.do_confirm(false, window, cx);
     }
 
     fn toggle_preview(&mut self, _: &TogglePreview, window: &mut Window, cx: &mut Context<Self>) {

@@ -2631,6 +2631,19 @@ See [Semantic Tokens](#semantic-tokens) to enable semantic highlighting.
 
 An action's `open_results_in` argument overrides this setting.
 
+## Find All References Location {#find-all-references-location}
+
+- Description: Where to show Find All References results when there are multiple usages. A single usage always opens directly.
+- Setting: `find_all_references_location`
+- Default: `"popup"`
+
+**Options**
+
+- `"popup"`: Show the usage popup with a file list and a preview of the selected file.
+- `"multi_buffer"`: Show the legacy multibuffer with all references.
+
+This setting only affects the multiple-usage case; a single usage opens the file directly and zero usages shows a hint at the symbol.
+
 ## LSP Highlight Debounce
 
 - Description: The debounce delay in milliseconds before querying highlights from the language server based on the current cursor location.

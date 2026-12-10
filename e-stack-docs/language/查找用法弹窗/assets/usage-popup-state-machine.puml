@@ -1,0 +1,32 @@
+@startuml
+title 查找用法的分流与零用法提示生命周期
+
+skinparam backgroundColor #FFFFFF
+skinparam state {
+  BackgroundColor #F6F8FA
+  BorderColor #8C959F
+}
+
+state "无浮层" as Idle
+state "查询中" as Querying
+state "用法提示" as Tooltip
+state "淡出中" as Fading
+state "用法弹窗" as Popup
+state "文件标签" as FileTab
+state "旧 References 标签" as LegacyTab
+state "LSP 错误提示" as Error
+
+[*] --> Querying : 触发查找用法
+Querying --> Error : 查询失败
+Querying --> Tooltip : 有效用法 = 0
+Querying --> FileTab : 有效用法 = 1
+Querying --> Popup : 有效用法 >= 2 且设置为弹窗
+Querying --> LegacyTab : 有效用法 >= 2 且设置为多缓冲区
+Tooltip --> Fading : 3 秒到期 / 点击其他位置
+Fading --> Idle : 0.5 秒后
+Error --> Idle : 提示消失
+FileTab --> Idle : 标签已激活或已跳转
+Popup --> FileTab : 双击文件 / Enter
+Popup --> Idle : Esc / 点击弹窗外
+LegacyTab --> Idle : 用户关闭标签
+@enduml

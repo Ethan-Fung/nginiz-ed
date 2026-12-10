@@ -482,6 +482,12 @@
   // 1. Open the results in a multibuffer: `multi_buffer` (default)
   // 2. Open the results in a filterable picker: `picker`
   "lsp_results_location": "multi_buffer",
+  // Where to show Find All References results when there are multiple usages.
+  // A single usage always opens directly; zero usages shows a hint.
+  //
+  // 1. Open the usage popup: `popup` (default)
+  // 2. Open the legacy multibuffer: `multi_buffer`
+  "find_all_references_location": "popup",
   // Which level to use to filter out diagnostics displayed in the editor.
   //
   // Affects the editor rendering only, and does not interrupt

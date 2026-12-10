@@ -29,14 +29,17 @@ use workspace::notifications::NotificationId;
 use workspace::pane::NavigationEntry;
 use workspace::{ModalView, Toast, Workspace};
 
+mod usage_popup;
+
 pub fn init(cx: &mut App) {
     cx.observe_new(register).detach();
 }
 
-/// Registers handlers for the navigation actions on each full editor. When the
-/// action resolves to [`OpenResultsIn::Picker`], we open the filterable picker;
-/// otherwise we `cx.propagate()` so the editor's own handler runs and builds a
-/// multibuffer.
+/// Registers handlers for the navigation actions on each full editor. Find All
+/// References goes through the usage popup flow; other actions open the
+/// filterable picker when `open_results_in`/`lsp_results_location` resolves to
+/// [`OpenResultsIn::Picker`], otherwise propagate to the editor's own handler
+/// and build a multibuffer.
 fn register(editor: &mut Editor, _window: Option<&mut Window>, cx: &mut Context<Editor>) {
     if !editor.mode().is_full() {
         return;
@@ -117,14 +120,10 @@ fn register(editor: &mut Editor, _window: Option<&mut Window>, cx: &mut Context<
         })
         .detach();
     editor
-        .register_action(move |action: &FindAllReferences, window, cx| {
-            handle_nav_action(
-                action.open_results_in,
-                LspPickerKind::References,
-                &handle,
-                window,
-                cx,
-            );
+        .register_action(move |_action: &FindAllReferences, window, cx| {
+            if !usage_popup::find_usages(&handle, window, cx) {
+                cx.propagate();
+            }
         })
         .detach();
 }
@@ -946,6 +945,17 @@ mod tests {
         cx.update(|_window, cx| workspace.read(cx).active_modal::<LspLocationsPicker>(cx))
     }
 
+    fn active_usage_popup(
+        cx: &mut EditorLspTestContext,
+    ) -> Option<Entity<super::usage_popup::UsagePopup>> {
+        let workspace = cx.workspace.clone();
+        cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .active_modal::<super::usage_popup::UsagePopup>(cx)
+        })
+    }
+
     fn references(uri: lsp::Uri, ranges: &[(u32, u32, u32)]) -> Vec<lsp::Location> {
         ranges
             .iter()
@@ -1115,7 +1125,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_cmd_click_fallback_honors_lsp_results_location(cx: &mut TestAppContext) {
+    async fn test_cmd_click_fallback_opens_usage_popup(cx: &mut TestAppContext) {
         cx.update(crate::init);
         let mut cx = rust_cx(
             lsp::ServerCapabilities {
@@ -1126,13 +1136,6 @@ mod tests {
             cx,
         )
         .await;
-        cx.update(|_window, cx| {
-            cx.update_global::<settings::SettingsStore, _>(|settings, cx| {
-                settings.update_user_settings(cx, |settings| {
-                    settings.editor.lsp_results_location = Some(OpenResultsIn::Picker);
-                });
-            });
-        });
         cx.set_state(SOURCE);
         cx.lsp
             .set_request_handler::<lsp::request::GotoDefinition, _, _>(async move |_params, _| {
@@ -1152,9 +1155,137 @@ mod tests {
         cx.run_until_parked();
 
         assert!(
-            active_picker(&mut cx).is_some(),
-            "the cmd-click go-to-definition fallback should open the references picker when lsp_results_location is picker"
+            active_usage_popup(&mut cx).is_some(),
+            "the cmd-click go-to-definition fallback should open the usage popup"
         );
+    }
+
+    #[gpui::test]
+    async fn test_find_all_references_opens_usage_popup(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut cx = rust_cx(
+            lsp::ServerCapabilities {
+                references_provider: Some(lsp::OneOf::Left(true)),
+                ..Default::default()
+            },
+            cx,
+        )
+        .await;
+        cx.set_state(SOURCE);
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(async move |params, _| {
+                let uri = params.text_document_position.text_document.uri;
+                Ok(Some(references(uri, &[(1, 8, 11), (2, 14, 17)])))
+            });
+
+        cx.dispatch_action(FindAllReferences::default());
+        cx.run_until_parked();
+
+        assert!(
+            active_usage_popup(&mut cx).is_some(),
+            "multiple usages should open the usage popup"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_find_all_references_single_usage_opens_file(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut cx = rust_cx(
+            lsp::ServerCapabilities {
+                references_provider: Some(lsp::OneOf::Left(true)),
+                ..Default::default()
+            },
+            cx,
+        )
+        .await;
+        cx.set_state(SOURCE);
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(async move |params, _| {
+                let uri = params.text_document_position.text_document.uri;
+                Ok(Some(references(uri, &[(2, 14, 17)])))
+            });
+
+        cx.dispatch_action(FindAllReferences::default());
+        cx.run_until_parked();
+
+        assert!(
+            active_usage_popup(&mut cx).is_none(),
+            "a single usage should open the file instead of the usage popup"
+        );
+        cx.assert_editor_state(indoc! {r#"
+            fn main() {
+                let abc = 123;
+                let xyz = «abcˇ»;
+            }
+        "#});
+    }
+
+    #[gpui::test]
+    async fn test_find_all_references_zero_usages_does_not_open_popup(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut cx = rust_cx(
+            lsp::ServerCapabilities {
+                references_provider: Some(lsp::OneOf::Left(true)),
+                ..Default::default()
+            },
+            cx,
+        )
+        .await;
+        cx.set_state(SOURCE);
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(async move |_params, _| {
+                Ok(Some(Vec::new()))
+            });
+
+        cx.dispatch_action(FindAllReferences::default());
+        cx.run_until_parked();
+
+        assert!(
+            active_usage_popup(&mut cx).is_none(),
+            "zero usages should not open the usage popup"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_find_all_references_excludes_declaration(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut cx = rust_cx(
+            lsp::ServerCapabilities {
+                definition_provider: Some(lsp::OneOf::Left(true)),
+                references_provider: Some(lsp::OneOf::Left(true)),
+                ..Default::default()
+            },
+            cx,
+        )
+        .await;
+        cx.set_state(SOURCE);
+        cx.lsp
+            .set_request_handler::<lsp::request::GotoDefinition, _, _>(async move |params, _| {
+                let uri = params.text_document_position_params.text_document.uri;
+                Ok(Some(lsp::GotoDefinitionResponse::Array(references(
+                    uri,
+                    &[(1, 8, 11)],
+                ))))
+            });
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(async move |params, _| {
+                let uri = params.text_document_position.text_document.uri;
+                Ok(Some(references(uri, &[(1, 8, 11), (2, 14, 17)])))
+            });
+
+        cx.dispatch_action(FindAllReferences::default());
+        cx.run_until_parked();
+
+        assert!(
+            active_usage_popup(&mut cx).is_none(),
+            "the declaration should be excluded, leaving a single usage"
+        );
+        cx.assert_editor_state(indoc! {r#"
+            fn main() {
+                let abc = 123;
+                let xyz = «abcˇ»;
+            }
+        "#});
     }
 
     #[gpui::test]

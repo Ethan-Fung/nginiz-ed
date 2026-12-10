@@ -5114,6 +5114,67 @@ impl EditorElement {
         window.defer_draw(element, final_origin, 2, None);
     }
 
+    fn layout_usage_tooltip(
+        &self,
+        snapshot: &EditorSnapshot,
+        hitbox: &Hitbox,
+        visible_display_row_range: Range<DisplayRow>,
+        content_origin: gpui::Point<Pixels>,
+        scroll_pixel_position: gpui::Point<ScrollPixelOffset>,
+        line_layouts: &[LineWithInvisibles],
+        line_height: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(tooltip) = self.editor.read(cx).usage_tooltip_snapshot() else {
+            return;
+        };
+        let display_point = tooltip.anchor.to_display_point(&snapshot.display_snapshot);
+        if !visible_display_row_range.contains(&display_point.row()) {
+            return;
+        }
+        let Some(row_layout) =
+            line_layouts.get(display_point.row().minus(visible_display_row_range.start) as usize)
+        else {
+            return;
+        };
+        let target_x = row_layout.x_for_index(display_point.column() as usize)
+            - Pixels::from(scroll_pixel_position.x);
+        let target_y = Pixels::from(
+            display_point.row().as_f64() * ScrollPixelOffset::from(line_height)
+                - scroll_pixel_position.y,
+        );
+        let target_point = content_origin + point(target_x, target_y);
+        let mut element =
+            crate::usage_tooltip::render_usage_tooltip(&tooltip, self.editor.clone(), cx);
+        let size = element.layout_as_root(Size::<AvailableSpace>::default(), window, cx);
+        let above = Bounds::new(
+            point(target_point.x, target_point.y - size.height - px(6.)),
+            size,
+        );
+        let below = Bounds::new(
+            point(target_point.x, target_point.y + line_height + px(6.)),
+            size,
+        );
+        let origin = if above.is_contained_within(hitbox) {
+            above.origin
+        } else if below.is_contained_within(hitbox) {
+            below.origin
+        } else {
+            point(
+                target_point
+                    .x
+                    .max(hitbox.left())
+                    .min((hitbox.right() - size.width).max(hitbox.left())),
+                target_point
+                    .y
+                    .max(hitbox.top())
+                    .min((hitbox.bottom() - size.height).max(hitbox.top())),
+            )
+        };
+        window.defer_draw(element, origin, 2, None);
+    }
+
     fn paint_background(&self, layout: &EditorLayout, window: &mut Window, cx: &mut App) {
         window.paint_layer(|window| {
             let scroll_top = layout.position_map.scroll_position.y;
@@ -7254,7 +7315,9 @@ pub fn render_breadcrumb_text(
                                             .pt_1()
                                             .border_t_1()
                                             .border_color(cx.theme().colors().border_variant)
-                                            .child(Label::new(i18n::tr!("Right-Click to Copy Path"))),
+                                            .child(Label::new(i18n::tr!(
+                                                "Right-Click to Copy Path"
+                                            ))),
                                     )
                                 })
                                 .into_any_element()
@@ -9869,6 +9932,18 @@ impl Element for EditorElement {
                             line_height,
                             em_width,
                             context_menu_layout,
+                            window,
+                            cx,
+                        );
+
+                        self.layout_usage_tooltip(
+                            &snapshot,
+                            &hitbox,
+                            start_row..end_row,
+                            content_origin,
+                            scroll_pixel_position,
+                            &line_layouts,
+                            line_height,
                             window,
                             cx,
                         );

@@ -48,6 +48,7 @@ mod selections_collection;
 pub mod semantic_tokens;
 mod split;
 pub mod split_editor_view;
+mod usage_tooltip;
 
 mod bookmarks;
 #[cfg(test)]
@@ -1096,6 +1097,8 @@ pub struct Editor {
     leader_id: Option<CollaboratorId>,
     remote_id: Option<ViewId>,
     pub hover_state: HoverState,
+    usage_tooltip: Option<usage_tooltip::UsageTooltip>,
+    usage_tooltip_generation: u64,
     pending_mouse_down: Option<Rc<RefCell<Option<MouseDownEvent>>>>,
     prev_pressure_stage: Option<PressureStage>,
     gutter_hovered: bool,
@@ -2486,6 +2489,8 @@ impl Editor {
             leader_id: None,
             remote_id: None,
             hover_state: HoverState::default(),
+            usage_tooltip: None,
+            usage_tooltip_generation: 0,
             pending_mouse_down: None,
             prev_pressure_stage: None,
             hovered_link_state: None,

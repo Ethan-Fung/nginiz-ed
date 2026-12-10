@@ -1465,8 +1465,7 @@ fn render_settings_item_layout(
                             )
                         })
                         .when_some(modified_in, |this, modified_in| {
-                            let modified_label =
-                                tr!("Modified in {source}", source = modified_in);
+                            let modified_label = tr!("Modified in {source}", source = modified_in);
                             this.child(
                                 Label::new(format!("\u{2014}  {modified_label}"))
                                     .color(Color::Muted)
@@ -2734,9 +2733,9 @@ impl SettingsWindow {
                         [english_title.as_str(), localized_title.as_str()]
                             .iter()
                             .any(|title| {
-                                title.split_whitespace().any(|title_word| {
-                                    title_word.starts_with(*query_word)
-                                })
+                                title
+                                    .split_whitespace()
+                                    .any(|title_word| title_word.starts_with(*query_word))
                             })
                     })
                     .count();
@@ -2764,9 +2763,9 @@ impl SettingsWindow {
                         [english_title.as_str(), localized_title.as_str()]
                             .iter()
                             .any(|title| {
-                                title.split_whitespace().any(|title_word| {
-                                    title_word.starts_with(query_word)
-                                })
+                                title
+                                    .split_whitespace()
+                                    .any(|title_word| title_word.starts_with(query_word))
                             })
                     })
                 }
@@ -3628,12 +3627,9 @@ impl SettingsWindow {
             .gap_1()
             .child(Label::new(tr!("No Results")))
             .child(
-                Label::new(tr!(
-                    "No settings match \"{query}\"",
-                    query = search_query
-                ))
-                .size(LabelSize::Small)
-                .color(Color::Muted),
+                Label::new(tr!("No settings match \"{query}\"", query = search_query))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
             )
     }
 
@@ -5202,7 +5198,10 @@ where
     T: strum::VariantArray + strum::VariantNames + Copy + PartialEq + Send + Sync + 'static,
 {
     let variants = || -> &'static [T] { <T as strum::VariantArray>::VARIANTS };
-    let labels = || -> &'static [&'static str] { <T as strum::VariantNames>::VARIANTS };
+    let labels: Vec<SharedString> = <T as strum::VariantNames>::VARIANTS
+        .iter()
+        .map(|label| settings_text(label))
+        .collect();
     let should_do_titlecase = metadata
         .and_then(|metadata| metadata.should_do_titlecase)
         .unwrap_or(true);
@@ -5212,7 +5211,7 @@ where
         .map(|current_value| (*current_value.value, current_value.disabled))
         .unwrap_or((variants()[0], false));
 
-    EnumVariantDropdown::new("dropdown", current_value, variants(), labels(), {
+    EnumVariantDropdown::new("dropdown", current_value, variants(), labels, {
         move |value, window, cx| {
             if value == current_value {
                 return;
@@ -8197,5 +8196,4 @@ mod project_settings_update_tests {
             );
         });
     }
-
 }

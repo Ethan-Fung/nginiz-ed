@@ -35,7 +35,7 @@
 | `languages` | `crates/languages` | 16222 | 内置语言定义（每门语言一个目录：`config.toml` + 适配器 + 查询文件） |
 | `lsp` | `crates/lsp` | 2939 | LSP 客户端：消息编解码、请求/通知分发、输入处理 |
 | `lsp_command_selector` | `crates/lsp_command_selector` | 1183 | 选择并执行语言服务器命令的界面 |
-| `lsp_locations` | `crates/lsp_locations` | 1582 | 多个跳转目标（定义/引用/实现）的选择界面 |
+| `lsp_locations` | `crates/lsp_locations` | 1582 | 多个跳转目标（定义/引用/实现）的选择界面与查找用法弹窗 |
 | `node_runtime` | `crates/node_runtime` | 2044 | Node 运行时探测与下载，供基于 Node 的语言服务器与格式化器使用 |
 | `prettier` | `crates/prettier` | 1222 | 外部 Prettier 格式化器的调用与配置解析 |
 | `diagnostics` | `crates/diagnostics` | 5552 | 诊断渲染元素、诊断面板与工具栏控件 |
@@ -101,3 +101,4 @@
 ## 8. 功能文档
 
 - [《语言服务器会话》](./语言服务器会话/语言服务器会话-功能设计说明书.md)：服务器启动、握手、请求路由与诊断更新。
+- [《查找用法弹窗》](./查找用法弹窗/查找用法弹窗-功能设计说明书.md)：查找用法的 0/1/≥2 分流、文件列表与整文件预览、零用法提示。
