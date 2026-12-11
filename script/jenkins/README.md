@@ -167,12 +167,21 @@ Jenkins 的 3366）。仓库可以从三个来源触发构建：
 
 ### 2. GitHub push webhook（`/github-webhook/`）
 
-1. GitHub 仓库 `Settings → Webhooks → Add webhook`
+> GitHub 插件的端点固定是 `/github-webhook/`，**没有** Gitee 那种
+> `/gitee-project/<任务名>` 的按任务路径（实测 `/github-project/nginiz-ed` 返回
+> 404）。GitHub 的 webhook 是“仓库级”配置：在每个仓库里单独添加，URL 相同但
+> 互不影响，效果上已经等价于“每个项目一个 webhook”。
+
+1. Jenkins 侧已启用签名校验：Secret text 凭据 `github-webhook-secret` +
+   GitHub 插件全局配置里的 Hook Secret（算法 SHA-256）。签名缺失或错误时
+   `/github-webhook/` 返回 400，正确时返回 200。
+2. GitHub 仓库 `Settings → Webhooks → Add webhook`
    - Payload URL：`http://219.128.23.134:3474/github-webhook/`
    - Content type：`application/json`
-   - Secret：可选
+   - Secret：与 Jenkins 凭据 `github-webhook-secret` 的值一致
    - 事件：`Just the push event`
-2. 仅当需要“GitHub 一推送就构建”时配置；不配也有轮询兜底。
+   - Add webhook（GitHub 会立刻发一次 ping，返回 200 表示地址与签名都正确）
+3. 不配 GitHub webhook 也有 SCM 轮询兜底。
 
 ### 3. SCM 轮询（兜底）
 
