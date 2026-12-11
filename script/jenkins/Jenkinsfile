@@ -1,0 +1,129 @@
+#!/usr/bin/env groovy
+/*
+ * Jenkins pipeline: cross-compile nginiz-ed for Windows 11 x64 on a Linux
+ * build agent and publish versioned artifacts on every push to nginiz-ed-dev.
+ *
+ * The job is expected to be configured as "Pipeline script from SCM" with
+ * this file as the script path.  See script/jenkins/README.md for the
+ * one-time Jenkins setup (SSH agent labelled `nginiz-linux`, credentials,
+ * trigger configuration).
+ *
+ * Artifacts (archived by Jenkins and optionally published as a GitHub
+ * release) are named:
+ *   nginiz-ed-<version>-windows-x64-portable.zip
+ *   nginiz-ed-<version>-windows-x64-remote-server.zip
+ *   nginiz-ed-<version>-windows-x64-BUILD_INFO.txt
+ *   nginiz-ed-<version>-windows-x64-SHA256SUMS.txt
+ */
+
+pipeline {
+    agent { label 'nginiz-linux' }
+
+    options {
+        timestamps()
+        buildDiscarder(logRotator(numToKeepStr: '15', artifactNumToKeepStr: '10'))
+        timeout(time: 150, unit: 'MINUTES')
+        disableConcurrentBuilds()
+        quietPeriod(30)
+    }
+
+    parameters {
+        string(
+            name: 'VERSION_OVERRIDE',
+            defaultValue: '',
+            description: '覆盖版本号。留空时使用 crates/zed/Cargo.toml 的版本 + Jenkins 构建号；HEAD 上有 tag 时优先使用 tag。'
+        )
+        booleanParam(
+            name: 'INSTALL_TOOLCHAIN',
+            defaultValue: false,
+            description: '交叉编译工具链缺失时先执行 script/windows-cross/setup.sh（首次约下载 3 GB，耗时较长）。'
+        )
+        booleanParam(
+            name: 'PUBLISH_GITHUB_RELEASE',
+            defaultValue: false,
+            description: '把版本化产物上传到 GitHub Release（需要 Jenkins 凭据 github-release-token）。'
+        )
+        string(
+            name: 'GITHUB_RELEASE_TAG',
+            defaultValue: '',
+            description: 'GitHub Release 使用的 tag。留空时使用 v<版本号>。'
+        )
+    }
+
+    triggers {
+        // Instant builds: GitHub posts push events to
+        //   http://219.128.23.134:3474/github-webhook/
+        // (Jenkins is reachable publicly on port 3474; see the README).
+        githubPush()
+        // Fallback in case the webhook is missing, delayed or fails.
+        pollSCM('H/2 * * * *')
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+                sh 'git log --oneline -3'
+            }
+        }
+
+        stage('Prepare version') {
+            steps {
+                script {
+                    env.SETUP_TOOLCHAIN = params.INSTALL_TOOLCHAIN ? '1' : '0'
+                    env.VERSION = sh(script: './script/jenkins/version.sh', returnStdout: true).trim()
+                    env.SHORT_SHA = sh(script: 'git rev-parse --short=8 HEAD', returnStdout: true).trim()
+                    // Jenkins checks out a detached HEAD; the git plugin still exports
+                    // the branch it built (origin/nginiz-ed-dev), so prefer that.
+                    env.GIT_BRANCH_NAME = (env.GIT_BRANCH ?: sh(script: 'git rev-parse --abbrev-ref HEAD', returnStdout: true).trim()).replaceFirst('^origin/', '')
+
+                    if (!(env.VERSION ==~ /^[A-Za-z0-9][A-Za-z0-9._+-]*$/)) {
+                        error "版本号 '${env.VERSION}' 含有不适合做文件名的字符，请检查 VERSION_OVERRIDE"
+                    }
+
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} ${env.VERSION}"
+                    currentBuild.description = "${env.GIT_BRANCH_NAME} @ ${env.SHORT_SHA}"
+                    echo "版本号: ${env.VERSION}（基础版本来自 crates/zed/Cargo.toml）"
+                    echo "提交:   ${env.SHORT_SHA}（${env.GIT_BRANCH_NAME}）"
+                }
+            }
+        }
+
+        stage('Cross-compile Windows x64') {
+            steps {
+                sh './script/jenkins/build-windows.sh'
+            }
+        }
+
+        stage('Package versioned artifacts') {
+            steps {
+                sh './script/jenkins/package-windows.sh "$VERSION"'
+                archiveArtifacts(artifacts: 'dist/*', fingerprint: true)
+            }
+        }
+
+        stage('Publish GitHub Release') {
+            when { expression { params.PUBLISH_GITHUB_RELEASE } }
+            steps {
+                withCredentials([string(credentialsId: 'github-release-token', variable: 'GITHUB_TOKEN')]) {
+                    sh './script/jenkins/publish-github-release.sh "$VERSION"'
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "构建成功：nginiz-ed ${env.VERSION}（Windows x64）"
+        }
+        unstable {
+            echo "构建结果为 unstable：nginiz-ed ${env.VERSION}"
+        }
+        failure {
+            echo "构建失败：nginiz-ed ${env.VERSION}，请查看上方日志"
+        }
+        always {
+            sh 'ls -lh dist 2>/dev/null || true'
+        }
+    }
+}
