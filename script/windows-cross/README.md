@@ -69,6 +69,9 @@ target/windows-x64/
   - `0002-zed-cross-compile-link-args.patch`：按目标平台而不是构建主机添加
     `/stack:8388608` 和延迟加载参数（避免 Windows 栈溢出，并兼容缺少
     `windowsperformancerecordercontrol.dll` 的系统）。
+  - `0003-zed-cross-compile-windows-resources.patch`：按目标平台（而不是构建
+    主机）编译 Windows 资源，并用 LLVM 的 `llvm-rc` 把图标、版本信息和 DPI
+    清单交叉编译后链接进 `Zed.exe`（见下方“工作原理”第 5 条）。
   - `build.sh` 还会修正 Cargo 缓存中的 livekit `jsep.h`：把
     `class PeerContext;` 改为 `struct PeerContext;`。clang-cl 的 MSVC ABI 会区分
     `class`/`struct` 的符号修饰，若不修改，链接 `Zed.exe` 时会出现
@@ -92,6 +95,11 @@ git checkout -- crates/gpui_windows/build.rs crates/zed/build.rs
    交叉编译时该步骤不会执行，改由 `build.sh` 下载并打包 `conpty.dll` 和
    `OpenConsole.exe`。
 4. 链接参数补丁确保生成的 `Zed.exe` 使用 8 MB 栈，并延迟加载性能记录器 DLL。
+5. Windows 资源（RT_GROUP_ICON、RT_VERSION、RT_MANIFEST）由
+   `crates/windows_resources` 通过 `embed-resource` + LLVM `llvm-rc` 生成
+   COFF 资源并链接进 `Zed.exe`。上游只在 Windows 主机上执行这一步；补丁 0003
+   改用 `CARGO_CFG_TARGET_OS` 判断，并把 `windows_resources`/`embed-resource`
+   改为在 Linux 主机上也能编译，因此交叉编译产物同样带图标和版本信息。
 
 ## 注意事项
 
@@ -100,8 +108,11 @@ git checkout -- crates/gpui_windows/build.rs crates/zed/build.rs
 - 产物未签名。Windows SmartScreen 可能提示，需要选择“更多信息”->“仍要运行”。
 - 脚本生成的是便携版 ZIP，不包含 Inno Setup 安装包和 Appx 包；Windows
   资源管理器右键集成 DLL 位于 `extras/`，需要额外注册 Appx 才能启用。
-- 由于 Zed 的 `build.rs` 使用构建主机条件，交叉编译产物没有嵌入 Zed 的
-  图标和版本信息资源；功能不受影响。
+- `Zed.exe` 的图标、版本信息（FileVersion/ProductVersion）和 DPI 清单由
+  `crates/windows_resources` 生成：交叉编译时 `build.rs` 按**目标平台**判断，
+  通过 LLVM 的 `llvm-rc` 编译资源并链接进 exe。若资源编译失败，先确认
+  `llvm-rc` 在 PATH 中（`env.sh` 已把 LLVM 目录排在最前），且 `cargo xwin`
+  能找到 `clang-cl`。
 - 构建需要大约 30 GB 磁盘空间（工具链 + `target`），建议至少 16 GB 内存；
   本机 24 核 / 124 GB 内存的 release 构建大约需要 30–60 分钟。
 - 如果下载 Rust 时出现 `tls handshake eof`，脚本已默认使用
