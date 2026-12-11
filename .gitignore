@@ -66,3 +66,5 @@ crates/docs_preprocessor/actions.json
 
 # Jenkins artifact output (script/jenkins/package-windows.sh)
 /dist/
+
+.zed
