@@ -1,0 +1,27 @@
+@startuml
+title 图 1：打开 SVG 与返回源码的页签状态迁移
+
+skinparam shadowing false
+hide empty description
+state "无页签" as Empty
+state "源码编辑器可见" as Editor
+state "预览可见" as Preview
+
+[*] --> Empty
+Empty --> Preview : 打开 SVG（设置开）
+Empty --> Editor : 打开 SVG（设置关 / 恢复 / 抑制）
+Editor --> Preview : 手动 OpenPreview
+Preview --> Editor : ShowSource
+Editor --> Empty : 关闭页签
+Preview --> Empty : 关闭页签
+Editor --> Editor : 再次打开（聚焦既有页签）
+
+note right of Preview
+  关闭时删除持久化行；
+  恢复出的页签也在此状态。
+end note
+note right of Editor
+  抑制集合只挡自动预览，
+  不影响手动 OpenPreview。
+end note
+@enduml

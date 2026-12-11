@@ -1446,6 +1446,10 @@ pub struct SvgPreviewSettingsContent {
     ///
     /// Default: "#ffffff"
     pub background: Option<ThemeColor>,
+    /// Whether to open SVG files in the preview automatically.
+    ///
+    /// Default: true
+    pub open_svg_files_in_preview: Option<bool>,
 }
 
 #[with_fallible_options]

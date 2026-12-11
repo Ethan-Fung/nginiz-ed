@@ -6,34 +6,41 @@ use settings::{RegisterSetting, Settings, SettingsContent};
 pub struct SvgPreviewSettings {
     /// The color drawn behind transparent SVG content.
     pub background: Hsla,
+    /// Whether to open SVG files in the preview automatically.
+    pub open_svg_files_in_preview: bool,
 }
 
 impl Default for SvgPreviewSettings {
     fn default() -> Self {
         Self {
             background: white(),
+            open_svg_files_in_preview: true,
         }
     }
 }
 
 impl Settings for SvgPreviewSettings {
     fn from_settings(content: &SettingsContent) -> Self {
-        let Some(background) = content
-            .svg_preview
-            .as_ref()
-            .and_then(|settings| settings.background.as_ref())
-        else {
-            return Self::default();
-        };
+        let settings = content.svg_preview.as_ref();
 
-        match Rgba::try_from(background) {
-            Ok(color) => Self {
-                background: Hsla::from(color),
-            },
-            Err(error) => {
-                log::warn!("invalid svg_preview.background: {error:#}");
-                Self::default()
-            }
+        let background = settings
+            .and_then(|settings| settings.background.as_ref())
+            .map(|background| match Rgba::try_from(background) {
+                Ok(color) => Hsla::from(color),
+                Err(error) => {
+                    log::warn!("invalid svg_preview.background: {error:#}");
+                    white()
+                }
+            })
+            .unwrap_or_else(white);
+
+        let open_svg_files_in_preview = settings
+            .and_then(|settings| settings.open_svg_files_in_preview)
+            .unwrap_or(true);
+
+        Self {
+            background,
+            open_svg_files_in_preview,
         }
     }
 }

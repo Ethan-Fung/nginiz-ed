@@ -1,0 +1,54 @@
+@startuml
+title 图 2：自动打开与持久化的组件归属
+
+skinparam shadowing false
+skinparam component {
+  BackgroundColor #F7F9FC
+  BorderColor #888888
+  ArrowColor #555555
+}
+top to bottom direction
+
+package "workspace" {
+  [Workspace\n（ItemAdded 事件与动作分发）] as Workspace
+  [Pane\n（标签与临时预览标记）] as Pane
+}
+
+package "svg_preview" {
+  [SvgPreviewView\n（持有缓冲与预览渲染）] as View
+  [SuppressedSvgAutoPreviews\n（按编辑器实体 ID 抑制）] as Suppress
+  [SvgPreviewDb\n（svg_previews 表）] as Db
+  [SvgPreviewSettings\n（open_svg_files_in_preview）] as Settings
+}
+
+package "editor" {
+  [Editor\n（源码编辑器）] as Editor
+}
+
+package "project" {
+  [Project\n（缓冲与工作树）] as Project
+}
+
+package "settings / i18n" {
+  [设置界面、默认键位与文案] as Ui
+}
+
+Workspace --> Pane : 添加编辑器项
+Workspace --> View : ItemAdded 触发替换
+View --> Pane : 加入或关闭预览页签
+View --> Settings : 读取开关
+View --> Project : 打开缓冲
+View --> Editor : Show Source 查找或新建
+View --> Suppress : 新建编辑器前插入
+View --> Db : 序列化 / 恢复路径
+Ui --> Settings : 写入用户设置
+
+note right of Suppress
+  会话内状态，不落库；
+  编辑器实体释放时移除。
+end note
+note bottom of Db
+  单表，主键 (workspace_id, item_id)；
+  工作区删除时级联清理。
+end note
+@enduml
