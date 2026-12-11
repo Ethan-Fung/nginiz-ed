@@ -15,6 +15,11 @@ RESOURCES = ROOT / "crates" / "zed" / "resources"
 ICO_DIR = RESOURCES / "windows"
 MASTER = HERE / "png" / "logo-b-sunset@1024.png"
 SMALL_MASTER = HERE / "png" / "logo-b-sunset-small@1024.png"
+# Windows draws taskbar icons edge to edge, so the .ico frames come from the
+# full-bleed masters; reusing the padded macOS grid makes the icon look smaller
+# than every other app in the taskbar.
+ICO_MASTER = HERE / "png" / "logo-b-sunset-windows@1024.png"
+ICO_SMALL_MASTER = HERE / "png" / "logo-b-sunset-windows-small@1024.png"
 
 PNG_TARGETS = [
     "app-icon.png",
@@ -119,7 +124,8 @@ def build_ico(master: Image.Image, small_master: Image.Image) -> bytes:
 
 def main() -> None:
     master = Image.open(MASTER).convert("RGBA")
-    small_master = Image.open(SMALL_MASTER).convert("RGBA")
+    ico_master = Image.open(ICO_MASTER).convert("RGBA")
+    ico_small_master = Image.open(ICO_SMALL_MASTER).convert("RGBA")
 
     for name in PNG_TARGETS:
         size = png_size(name)
@@ -127,7 +133,7 @@ def main() -> None:
         downscale(master, size).save(target, format="PNG", optimize=True)
         print(f"{target.relative_to(ROOT)}  {size}x{size}")
 
-    ico = build_ico(master, small_master)
+    ico = build_ico(ico_master, ico_small_master)
     for name in ICO_TARGETS:
         target = ICO_DIR / name
         target.write_bytes(ico)

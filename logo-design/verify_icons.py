@@ -110,16 +110,25 @@ def verify_ico(name: str) -> None:
     check(sorted(image.info.get("sizes", [])) == sorted((s, s) for s in EXPECTED_ICO_SIZES),
           f"{name}: Pillow sees {sorted(image.info.get('sizes', []))}")
 
-    for size in (256, 64, 32):
+    for size in EXPECTED_ICO_SIZES:
         image = Image.open(path)
         image.size = (size, size)
         image.load()
-        frame = image.convert("RGBA")
-        frame_pixels = np.array(frame)
-        check(
-            (frame_pixels[:, :, 3] > 8).any(),
-            f"{name}: {size}px frame renders empty",
+        frame_pixels = np.array(image.convert("RGBA"))
+        alpha = frame_pixels[:, :, 3]
+        check((alpha > 8).any(), f"{name}: {size}px frame renders empty")
+
+        # Windows draws these edge to edge; a padded frame shows up as an icon
+        # that is visibly smaller than every other app in the taskbar.
+        ys, xs = np.where(alpha > 8)
+        fills_canvas = (
+            len(xs) > 0
+            and xs.min() <= 1
+            and ys.min() <= 1
+            and xs.max() >= size - 2
+            and ys.max() >= size - 2
         )
+        check(fills_canvas, f"{name}: {size}px frame does not fill the canvas")
 
 
 def verify_channels_identical() -> None:

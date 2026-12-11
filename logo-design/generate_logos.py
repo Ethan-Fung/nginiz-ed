@@ -119,6 +119,70 @@ def variant_b_small(d: str) -> str:
     )
 
 
+# Windows draws taskbar icons edge to edge: the upstream .ico frames cover the
+# whole canvas, so the .ico masters use a full-bleed tile instead of the padded
+# macOS grid (47, 50, 418x420) that app-icon.png keeps.
+WINDOWS_BODY_OPEN = """  <defs>
+    <rect id="tile" x="0" y="0" width="512" height="512" rx="115"/>
+    <clipPath id="tile-clip"><use href="#tile"/></clipPath>
+"""
+
+WINDOWS_GLYPH_SCALE = 220 * (512 / 418) / 96
+WINDOWS_GLYPH_X = (512 - 220 * (512 / 418)) / 2
+
+
+def variant_b_windows(d: str) -> str:
+    """Sunset on a full-bleed tile, used for the 128/256px .ico frames."""
+    return (
+        HEADER
+        + WINDOWS_BODY_OPEN
+        + """    <radialGradient id="halo" cx="0.5" cy="0.48" r="0.62">
+      <stop offset="0" stop-color="#FF8A1F" stop-opacity="0.20"/>
+      <stop offset="0.55" stop-color="#FF6B1A" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#FF6B1A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mark" x1="0.12" y1="0.05" x2="0.88" y2="0.95">
+      <stop offset="0" stop-color="#FFD166"/>
+      <stop offset="0.45" stop-color="#FF8A1F"/>
+      <stop offset="1" stop-color="#EE4A0C"/>
+    </linearGradient>
+  </defs>
+  <use href="#tile" fill="#070708"/>
+  <g clip-path="url(#tile-clip)">
+    <rect x="0" y="0" width="512" height="512" fill="url(#halo)"/>
+    <use href="#tile" fill="none" stroke="#FFA64D" stroke-opacity="0.16" stroke-width="2.5"/>
+  </g>
+"""
+        + GLYPH_OPEN.format(x=WINDOWS_GLYPH_X, y=WINDOWS_GLYPH_X, scale=WINDOWS_GLYPH_SCALE)
+        + "\n"
+        + glyph_attributes(d, "url(#mark)")
+        + "\n  </g>\n</svg>\n"
+    )
+
+
+def variant_b_windows_small(d: str) -> str:
+    """Sunset on a full-bleed tile, tuned for the 16-64px .ico frames."""
+    return (
+        HEADER
+        + WINDOWS_BODY_OPEN
+        + """    <linearGradient id="mark" x1="0.12" y1="0.05" x2="0.88" y2="0.95">
+      <stop offset="0" stop-color="#FFC24D"/>
+      <stop offset="0.4" stop-color="#FF9631"/>
+      <stop offset="1" stop-color="#FF6A14"/>
+    </linearGradient>
+  </defs>
+  <use href="#tile" fill="#070708"/>
+  <g clip-path="url(#tile-clip)">
+    <use href="#tile" fill="none" stroke="#FFA64D" stroke-opacity="0.16" stroke-width="2.5"/>
+  </g>
+"""
+        + GLYPH_OPEN.format(x=WINDOWS_GLYPH_X, y=WINDOWS_GLYPH_X, scale=WINDOWS_GLYPH_SCALE)
+        + "\n"
+        + glyph_attributes(d, "url(#mark)")
+        + "\n  </g>\n</svg>\n"
+    )
+
+
 def variant_c(d: str) -> str:
     """Molten: pure black tile, rim light, hot highlight and a soft glow."""
     return (
@@ -179,6 +243,8 @@ def main() -> None:
         "logo-a-ember": variant_a,
         "logo-b-sunset": variant_b,
         "logo-b-sunset-small": variant_b_small,
+        "logo-b-sunset-windows": variant_b_windows,
+        "logo-b-sunset-windows-small": variant_b_windows_small,
         "logo-c-molten": variant_c,
     }
     for name, build in variants.items():

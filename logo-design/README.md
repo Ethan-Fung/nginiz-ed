@@ -7,6 +7,10 @@ without digging through twelve binary files.
   tile, orange `Z`, warm halo).
 - `svg/logo-b-sunset-small.svg` — same mark tuned for the 16/32/64px `.ico`
   frames: no halo and a brighter gradient so the `Z` survives the downscale.
+- `svg/logo-b-sunset-windows*.svg` — the same two palettes on a full-bleed tile.
+  Windows draws `.ico` frames edge to edge, so the `.ico` masters skip the
+  padding that `app-icon.png` keeps for the macOS grid; without this the icon
+  renders smaller than every other app in the taskbar.
 - `svg/logo-a-ember.svg`, `svg/logo-c-molten.svg` — the two alternative
   palettes that were considered.
 
