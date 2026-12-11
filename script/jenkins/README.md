@@ -8,7 +8,7 @@
 
 ```text
 push to nginiz-ed-dev
-        │  （GitHub push webhook 秒级触发；SCM 轮询每 1–2 分钟兜底）
+        │  （Gitee / GitHub push webhook 秒级触发；SCM 轮询 1–2 分钟兜底）
         ▼
 Checkout  →  Prepare version  →  Cross-compile Windows x64
                                         │  script/jenkins/build-windows.sh
@@ -32,6 +32,7 @@ Checkout  →  Prepare version  →  Cross-compile Windows x64
 | `build-windows.sh` | 检查交叉工具链后调用 `script/windows-cross/build.sh` |
 | `package-windows.sh` | 产物按版本号重命名、写 BUILD_INFO、生成 SHA256SUMS |
 | `publish-github-release.sh` | 调用 GitHub API 创建/更新 Release 并上传产物 |
+| `gitee-webhook.groovy` | 在任务上配置 Gitee push 触发器（含 Secret Token）；Gitee 插件没有 Jenkinsfile DSL |
 
 ## 版本号与产物命名
 
@@ -53,9 +54,9 @@ nginiz-ed-1.32.0.42-windows-x64-SHA256SUMS.txt      校验和
 
 ## 一次性配置（Jenkins 侧）
 
-> **当前状态（2026-12-10）**：SSH 节点 `nginiz-linux`、凭据
-> `nginiz-agent-ssh`、任务 `nginiz-ed-windows-x64` 已通过 Jenkins REST API
-> 创建完成并跑通首次构建；本节步骤用于重建、迁移或排错。
+> **当前状态（2026-12-11）**：SSH 节点 `nginiz-linux`、凭据
+> `nginiz-agent-ssh`、任务 `nginiz-ed`（原 `nginiz-ed-windows-x64` 已重命名）
+> 均已创建完成，并已配置 Gitee push webhook 触发器；本节步骤用于重建、迁移或排错。
 
 前提：本机 Jenkins（`http://127.0.0.1:3366`，2.571）已运行，且已安装
 git / github / github-branch-source / credentials-binding / ssh-slaves /
@@ -113,7 +114,10 @@ ssh -i ~/.ssh/jenkins-agent -o BatchMode=yes jonter@127.0.0.1 'echo ok'
 
 ### 3. 创建流水线任务
 
-`新建任务 → 名称 nginiz-ed-windows-x64 → Pipeline`
+`新建任务 → 名称 nginiz-ed → Pipeline`
+
+> Gitee webhook 的 URL 最后一段必须与任务名一致（`/gitee-project/nginiz-ed`），
+> 所以任务名用 `nginiz-ed`。
 
 - `Pipeline → Definition`：`Pipeline script from SCM`
 - `SCM`：`Git`
@@ -124,37 +128,62 @@ ssh -i ~/.ssh/jenkins-agent -o BatchMode=yes jonter@127.0.0.1 'echo ok'
 - 保存。
 
 首次保存后点一次“立即构建”以加载 `Jenkinsfile`；之后 `githubPush()` 与
-`pollSCM('H/2 * * * *')` 两个触发器都会生效（见下一节）。
+`pollSCM('H/2 * * * *')` 两个触发器生效。Gitee 触发器没有 Jenkinsfile DSL，
+需要在任务上再跑一次 `script/jenkins/gitee-webhook.groovy`（见 4.1）。
 
-## 触发方式：GitHub push webhook（+ 轮询兜底）
+### 4. 配置 Gitee push webhook 触发器
 
-Jenkins 已经可以通过公网访问：**<http://219.128.23.134:3474/>**（登录页；
-该端口映射到本机 Jenkins 的 3366），所以可以直接使用真正的 push webhook：
+Gitee 插件通过任务级的 `GiteePushTrigger` 接收 push 事件，Secret Token 存在
+该触发器中（插件没有 Jenkinsfile DSL），用脚本命令行配置：
+
+1. 打开 `系统管理 → 脚本命令行`；
+2. 把 `script/jenkins/gitee-webhook.groovy` 的内容粘贴进去，替换
+   `SECRET`（与 Gitee 仓库 webhook 的“密码”保持一致）、`JOB_NAME`、`BRANCH`；
+3. 点“运行”，输出里应看到 `Gitee webhook URL: .../gitee-project/nginiz-ed`。
+
+> 当前实例已经配置好（任务 `nginiz-ed`，分支 `nginiz-ed-dev`）。重建任务后需要
+> 重新执行本脚本。
+
+## 触发方式
+
+Jenkins 公网地址：**<http://219.128.23.134:3474/>**（登录页；映射到本机
+Jenkins 的 3366）。仓库可以从三个来源触发构建：
+
+### 1. Gitee push webhook（`/gitee-project/<任务名>`）
+
+在 Gitee 仓库 `管理 → WebHooks → 添加 WebHook`：
+
+- URL：`http://219.128.23.134:3474/gitee-project/nginiz-ed`
+  （路径最后一段 = Jenkins 任务名；任务改名后 URL 要同步修改）
+- 密码/Secret：与 `gitee-webhook.groovy` 里的 `SECRET` 一致
+  （Jenkins 通过 `X-Gitee-Token` 头校验，不一致返回 401）
+- 事件：Push
+- 添加后可用“测试”按钮或真实 push；`任务 → 构建历史` 里应出现
+  “Gitee 用户 xxx 推送触发构建”的构建。
+
+前提：Gitee 上要有对应仓库（`gitee.com/<owner>/nginiz-ed`），通常用 Gitee 的
+“从 GitHub 导入/镜像”创建。Jenkins 只按 URL 里的任务名路由，仓库名本身不影响
+触发；任务仍然从 GitHub 拉取代码构建。
+
+### 2. GitHub push webhook（`/github-webhook/`）
 
 1. GitHub 仓库 `Settings → Webhooks → Add webhook`
    - Payload URL：`http://219.128.23.134:3474/github-webhook/`
    - Content type：`application/json`
-   - Secret：建议填一段随机串（填了之后还需在 Jenkins
-     `系统管理 → 系统 → GitHub` 里配置同样的 secret）
-   - `Which events would you like to trigger this webhook?` → `Just the push event`
-   - Add webhook
-2. 向 `nginiz-ed-dev` 推送一次提交，Jenkins 会在数秒内开始构建；任务页
-   `nginiz-ed-windows-x64` 的构建记录里能看到由 push 触发的构建。
+   - Secret：可选
+   - 事件：`Just the push event`
+2. 仅当需要“GitHub 一推送就构建”时配置；不配也有轮询兜底。
 
-`Jenkinsfile` 里同时保留两类触发器：
+### 3. SCM 轮询（兜底）
 
-```groovy
-triggers {
-    githubPush()           // 即时：GitHub push webhook
-    pollSCM('H/2 * * * *') // 兜底：每 1–2 分钟轮询一次
-}
-```
+`Jenkinsfile` 里声明了 `pollSCM('H/2 * * * *')`，即使两个 webhook 都没配或漏发，
+最多 1–2 分钟也会自动发现新提交并构建。
 
-轮询是兜底手段：即使 webhook 漏发（GitHub 偶发投递失败、Jenkins 重启、端口映射
-变更），最多 1–2 分钟内也会自动补上构建。
+> 两个 webhook 可以同时存在；若 GitHub 和 Gitee 都会推送同一批提交，同一提交
+> 可能触发两次构建，建议只保留一个来源，或接受串行重复构建。
 
 安全提醒：Jenkins 已暴露在公网，务必使用强口令（并尽快为 `jonter` 开启 2FA）；
-条件允许时通过 nginx 加 HTTPS 并在反代层限制只有 `/github-webhook/` 等必要路径可达。
+条件允许时通过 nginx 加 HTTPS 并在反代层限制必要路径可达。
 
 ## 构建参数
 
@@ -200,6 +229,9 @@ DRY_RUN=1 ./script/jenkins/publish-github-release.sh "$VERSION"
 | 轮询不触发 | 任务必须用 “Pipeline script from SCM” 定义；确认分支 `*/nginiz-ed-dev`；首次构建后触发器才会生效 |
 | 版本号重复/回退 | `BUILD_NUMBER` 单调递增；如手动指定了 `VERSION_OVERRIDE` 需自行保证唯一 |
 | `gh` 未安装 | 发布脚本只用 `curl` + `jq`，不需要 `gh` |
+| Gitee webhook 返回 404 | URL 最后一段不是 Jenkins 任务名（任务改名后尤其容易忘），或事件头不是 Gitee 的 `X-Gitee-Event` |
+| Gitee webhook 返回 401 Invalid token | Gitee 里填的密码与任务 `GiteePushTrigger.secretToken` 不一致：改 Gitee 密码或重跑 `gitee-webhook.groovy` |
+| Gitee webhook 返回 500 | 手工构造的推送负载缺少 `project`/`sender` 等字段；用 Gitee 后台“测试”或真实 push 触发即可 |
 
 ## 维护建议
 
