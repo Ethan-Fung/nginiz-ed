@@ -246,7 +246,9 @@ etw_tracing.workspace = true
 windows = { workspace = true, features = ["Win32_System_Console", "Win32_System_Pipes"] }
 gpui = { workspace = true, features = ["profiler", "windows-manifest"] }
 
-[target.'cfg(target_os = "windows")'.build-dependencies]
+[build-dependencies]
+# Needed on every host: the Windows icon/manifest resources must also be
+# embedded when cross-compiling from Linux, where build.rs runs on the host.
 windows_resources.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

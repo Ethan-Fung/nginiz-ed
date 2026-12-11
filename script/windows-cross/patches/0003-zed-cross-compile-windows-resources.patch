@@ -1,0 +1,62 @@
+diff --git a/crates/windows_resources/Cargo.toml b/crates/windows_resources/Cargo.toml
+index 41a277cccd..5d35155f63 100644
+--- a/crates/windows_resources/Cargo.toml
++++ b/crates/windows_resources/Cargo.toml
+@@ -13,5 +13,6 @@ path = "src/windows_resources.rs"
+ doctest = false
+ test = false
+ 
+-[target.'cfg(target_os = "windows")'.dependencies]
++[dependencies]
++# embed-resource supports cross compilation to *-windows-msvc via llvm-rc.
+ embed-resource = "3.0"
+diff --git a/crates/windows_resources/src/windows_resources.rs b/crates/windows_resources/src/windows_resources.rs
+index 3cc5e5ef7a..3798b18a9f 100644
+--- a/crates/windows_resources/src/windows_resources.rs
++++ b/crates/windows_resources/src/windows_resources.rs
+@@ -2,8 +2,6 @@
+     clippy::disallowed_methods,
+     reason = "build helper used only from build scripts"
+ )]
+-#![cfg(target_os = "windows")]
+-
+ use std::process::Command;
+ 
+ fn git_sha() -> Option<String> {
+diff --git a/crates/zed/Cargo.toml b/crates/zed/Cargo.toml
+index 11de8399a1..603ec609b7 100644
+--- a/crates/zed/Cargo.toml
++++ b/crates/zed/Cargo.toml
+@@ -246,7 +246,9 @@ etw_tracing.workspace = true
+ windows = { workspace = true, features = ["Win32_System_Console", "Win32_System_Pipes"] }
+ gpui = { workspace = true, features = ["profiler", "windows-manifest"] }
+ 
+-[target.'cfg(target_os = "windows")'.build-dependencies]
++[build-dependencies]
++# Needed on every host: the Windows icon/manifest resources must also be
++# embedded when cross-compiling from Linux, where build.rs runs on the host.
+ windows_resources.workspace = true
+ 
+ [target.'cfg(target_os = "linux")'.dependencies]
+diff --git a/crates/zed/build.rs b/crates/zed/build.rs
+index 873d8d3a06..03a38196f7 100644
+--- a/crates/zed/build.rs
++++ b/crates/zed/build.rs
+@@ -209,11 +209,13 @@ fn main() {
+ 
+         println!("cargo:rerun-if-env-changed=RELEASE_CHANNEL");
+         println!("cargo:rerun-if-env-changed=GITHUB_RUN_NUMBER");
++    }
+ 
+-        #[cfg(windows)]
+-        {
+-            windows_resources::compile(false).expect("failed to compile Windows resources");
+-        }
++    // build.rs itself runs on the host, so `cfg!(windows)` is false when
++    // cross-compiling from Linux. Embed the Windows icon, manifest and
++    // version resources whenever the *target* is Windows.
++    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
++        windows_resources::compile(false).expect("failed to compile Windows resources");
+     }
+ 
+     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

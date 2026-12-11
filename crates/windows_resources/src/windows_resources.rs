@@ -2,8 +2,6 @@
     clippy::disallowed_methods,
     reason = "build helper used only from build scripts"
 )]
-#![cfg(target_os = "windows")]
-
 use std::process::Command;
 
 fn git_sha() -> Option<String> {

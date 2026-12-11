@@ -209,11 +209,13 @@ fn main() {
 
         println!("cargo:rerun-if-env-changed=RELEASE_CHANNEL");
         println!("cargo:rerun-if-env-changed=GITHUB_RUN_NUMBER");
+    }
 
-        #[cfg(windows)]
-        {
-            windows_resources::compile(false).expect("failed to compile Windows resources");
-        }
+    // build.rs itself runs on the host, so `cfg!(windows)` is false when
+    // cross-compiling from Linux. Embed the Windows icon, manifest and
+    // version resources whenever the *target* is Windows.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        windows_resources::compile(false).expect("failed to compile Windows resources");
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
