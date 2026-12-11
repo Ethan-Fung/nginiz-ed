@@ -1462,6 +1462,13 @@
     },
   },
   {
+    "context": "SvgPreview",
+    "use_key_equivalents": true,
+    "bindings": {
+      "ctrl-shift-v": "svg::ShowSource",
+    },
+  },
+  {
     "context": "KeymapEditor",
     "use_key_equivalents": true,
     "bindings": {

@@ -120,6 +120,8 @@
     // The background color drawn behind transparent SVG content.
     // Accepts #rgb, #rgba, #rrggbb, or #rrggbbaa. Use #00000000 to disable.
     "background": "#ffffff",
+    // Whether to open SVG files in the preview automatically.
+    "open_svg_files_in_preview": true,
   },
   // Markdown preview settings
   "markdown_preview": {

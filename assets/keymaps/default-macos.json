@@ -1524,6 +1524,12 @@
     },
   },
   {
+    "context": "SvgPreview",
+    "bindings": {
+      "cmd-shift-v": "svg::ShowSource",
+    },
+  },
+  {
     "context": "KeymapEditor",
     "use_key_equivalents": true,
     "bindings": {

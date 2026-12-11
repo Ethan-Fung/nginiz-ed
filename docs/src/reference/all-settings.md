@@ -4261,6 +4261,26 @@ Changes apply without restarting Zed.
 - `limit_content_width`: Whether to constrain and center preview content using `max_width`.
 - `max_width`: Maximum content width in pixels when `limit_content_width` is enabled.
 
+## SVG Preview {#svg-preview}
+
+- Description: Appearance and opening behavior of SVG previews.
+- Setting: `svg_preview`
+- Default:
+
+```json [settings]
+{
+  "svg_preview": {
+    "background": "#ffffff",
+    "open_svg_files_in_preview": true
+  }
+}
+```
+
+**Options**
+
+- `background`: The background color drawn behind transparent SVG content. Accepts `#rgb`, `#rgba`, `#rrggbb`, or `#rrggbbaa`; use `#00000000` to disable the background.
+- `open_svg_files_in_preview`: Whether to open SVG files in the rendered preview automatically.
+
 ## Mermaid Font Family {#mermaid-font-family}
 
 - Description: Font family for text in Mermaid diagrams rendered in the Agent Panel and Markdown preview.
