@@ -5,19 +5,21 @@ use gpui::{Context, Entity, SharedString, Window};
 use language::{self, ToOffset};
 use project::{self, CompletionDisplayOptions};
 
+use super::ActionLabel;
+
 pub struct ActionCompletionProvider {
     action_names: Vec<&'static str>,
-    humanized_names: HashMap<&'static str, SharedString>,
+    action_labels: HashMap<&'static str, ActionLabel>,
 }
 
 impl ActionCompletionProvider {
     pub fn new(
         action_names: Vec<&'static str>,
-        humanized_names: HashMap<&'static str, SharedString>,
+        action_labels: HashMap<&'static str, ActionLabel>,
     ) -> Self {
         Self {
             action_names,
-            humanized_names,
+            action_labels,
         }
     }
 }
@@ -58,19 +60,19 @@ impl CompletionProvider for ActionCompletionProvider {
             .iter()
             .enumerate()
             .map(|(ix, &name)| {
-                let humanized = self
-                    .humanized_names
+                let search_text = self
+                    .action_labels
                     .get(name)
-                    .cloned()
-                    .unwrap_or_else(|| name.into());
-                StringMatchCandidate::new(ix, &humanized)
+                    .map(|label| label.search_text(name))
+                    .unwrap_or_else(|| name.to_string());
+                StringMatchCandidate::new(ix, &search_text)
             })
             .collect();
 
         let executor = cx.background_executor().clone();
         let executor_for_fuzzy = executor.clone();
         let action_names = self.action_names.clone();
-        let humanized_names = self.humanized_names.clone();
+        let action_labels = self.action_labels.clone();
 
         executor.spawn(async move {
             let matches = fuzzy::match_strings(
@@ -89,14 +91,14 @@ impl CompletionProvider for ActionCompletionProvider {
                 .take(50)
                 .map(|m| {
                     let action_name = action_names[m.candidate_id];
-                    let humanized = humanized_names
+                    let display_name = action_labels
                         .get(action_name)
-                        .cloned()
-                        .unwrap_or_else(|| action_name.into());
+                        .map(|label| label.display.clone())
+                        .unwrap_or_else(|| SharedString::from(action_name));
 
                     project::Completion {
                         replace_range: replace_range.clone(),
-                        label: language::CodeLabel::plain(humanized.to_string(), None),
+                        label: language::CodeLabel::plain(display_name.to_string(), None),
                         new_text: action_name.to_string(),
                         documentation: None,
                         source: project::CompletionSource::Custom,

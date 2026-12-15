@@ -22,6 +22,9 @@ CARGO="$CARGO_HOME/bin/cargo"
 TOOLS="$ROOT/tools"
 SKIP_BUILD=0
 NO_ZIP=0
+CONPTY_VERSION="1.25.260710002-preview"
+CONPTY_URL="https://github.com/microsoft/terminal/releases/download/v1.25.1912.0/Microsoft.Windows.Console.ConPTY.${CONPTY_VERSION}.nupkg"
+CONPTY_SHA256="05fe9b571ea4fb198f5012405cb39a132cf23eee50feaa496524c149b2502692"
 
 for arg in "$@"; do
     case "$arg" in
@@ -119,12 +122,9 @@ prepare_conpty() {
     local extract_dir="$ROOT/conpty"
     if [[ ! -f "$extract_dir/runtimes/win-x64/native/conpty.dll" ]]; then
         mkdir -p "$ROOT/dl"
-        if [[ ! -s "$nupkg" ]]; then
-            log "Downloading ConPTY"
-            curl -fL --retry 5 --retry-delay 2 --progress-bar -o "$nupkg.part" \
-                "https://github.com/microsoft/terminal/releases/download/v1.25.1912.0/Microsoft.Windows.Console.ConPTY.1.25.260710002-preview.nupkg"
-            mv "$nupkg.part" "$nupkg"
-        fi
+        wc_fetch_verified "$CONPTY_URL" "$nupkg" "$CONPTY_SHA256" "ConPTY ${CONPTY_VERSION} package" \
+            || die "Could not obtain verified ConPTY package; refusing to extract unverified download"
+        log "Extracting ConPTY"
         rm -rf "$extract_dir"
         mkdir -p "$extract_dir"
         unzip -q -o "$nupkg" -d "$extract_dir"

@@ -15,8 +15,9 @@ use gpui::{
     WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, actions, container_query, div,
     list, point, prelude::*, px, uniform_list,
 };
+use heck::ToTitleCase as _;
 
-use i18n::{tr, translate_runtime_in};
+use i18n::{tr, translate_runtime, translate_runtime_in};
 use language::Buffer;
 use platform_title_bar::PlatformTitleBar;
 use project::{DisableAiSettings, Project, ProjectPath, Worktree, WorktreeId};
@@ -1410,9 +1411,44 @@ impl SettingsPageItem {
 
 /// Settings pages keep their English source text in `page_data.rs`; rendering
 /// goes through the `settings` namespace so the data does not need `tr!` at
-/// every construction site.
+/// every construction site. The namespace-specific entry wins over `$common`
+/// when both define the same English source with different wording; `$common`
+/// supplies generic labels that have no settings-specific entry.
 fn settings_text(source: &str) -> SharedString {
-    translate_runtime_in("settings", source).unwrap_or_else(|| source.into())
+    translate_runtime_in("settings", source)
+        .or_else(|| translate_runtime(source))
+        .unwrap_or_else(|| source.into())
+}
+
+/// Settings dropdown labels come from `strum::VariantNames` and keep their own
+/// namespace so a label such as `Cursor` cannot collide with an unrelated
+/// settings title that happens to use the same English source text.
+const SETTINGS_ENUM_NAMESPACE: &str = "settings_enum";
+
+fn translated_enum_label(source: &str) -> Option<SharedString> {
+    translate_runtime_in(SETTINGS_ENUM_NAMESPACE, source)
+        .or_else(|| translate_runtime(source))
+}
+
+fn settings_enum_text(source: &str) -> SharedString {
+    translated_enum_label(source).unwrap_or_else(|| source.into())
+}
+
+fn dropdown_labels<T>(title_case_fallback: bool) -> Vec<SharedString>
+where
+    T: strum::VariantNames,
+{
+    <T as strum::VariantNames>::VARIANTS
+        .iter()
+        .map(|label| {
+            if title_case_fallback {
+                translated_enum_label(label)
+                    .unwrap_or_else(|| SharedString::from(label.to_title_case()))
+            } else {
+                settings_enum_text(label)
+            }
+        })
+        .collect()
 }
 
 /// Shared layout for both JSON-backed and non-JSON-backed setting items.
@@ -5198,13 +5234,10 @@ where
     T: strum::VariantArray + strum::VariantNames + Copy + PartialEq + Send + Sync + 'static,
 {
     let variants = || -> &'static [T] { <T as strum::VariantArray>::VARIANTS };
-    let labels: Vec<SharedString> = <T as strum::VariantNames>::VARIANTS
-        .iter()
-        .map(|label| settings_text(label))
-        .collect();
     let should_do_titlecase = metadata
         .and_then(|metadata| metadata.should_do_titlecase)
         .unwrap_or(true);
+    let labels = dropdown_labels::<T>(should_do_titlecase);
 
     let current_value = get_current_value(&SettingsStore::global(cx), &file, &field, cx);
     let (current_value, disabled) = current_value
@@ -5234,7 +5267,6 @@ where
     })
     .disabled(disabled)
     .tab_index(0)
-    .title_case(should_do_titlecase)
     .into_any_element()
 }
 
@@ -8195,5 +8227,102 @@ mod project_settings_update_tests {
                 &["简体中文"]
             );
         });
+    }
+}
+
+#[cfg(test)]
+mod dropdown_i18n_tests {
+    use super::{dropdown_labels, settings_enum_text, settings_text};
+
+    fn assert_dropdown_labels<T: strum::VariantNames>(expected: &[&str]) {
+        let labels = dropdown_labels::<T>(true);
+        let actual: Vec<&str> = labels.iter().map(|label| label.as_ref()).collect();
+        assert_eq!(
+            actual,
+            expected,
+            "unexpected dropdown labels for {}",
+            std::any::type_name::<T>()
+        );
+    }
+
+    #[test]
+    fn settings_text_prefers_settings_namespace_and_falls_back_to_common() {
+        i18n::init("zh-CN");
+
+        assert_eq!(settings_text("Code Lens").as_ref(), "代码镜头");
+        assert_eq!(settings_text("System").as_ref(), "跟随系统");
+        assert_eq!(settings_text("None").as_ref(), "无");
+        assert_eq!(
+            settings_text("Missing Settings And Common Entry").as_ref(),
+            "Missing Settings And Common Entry"
+        );
+    }
+
+    #[test]
+    fn dropdown_enum_labels_are_localized_in_chinese() {
+        i18n::init("zh-CN");
+
+        assert_dropdown_labels::<settings::ShowScrollbar>(&["自动", "跟随系统", "始终", "从不"]);
+        assert_dropdown_labels::<settings::ShowMinimap>(&["自动", "始终", "从不"]);
+        assert_dropdown_labels::<settings::MinimapThumb>(&["悬停", "始终"]);
+        assert_dropdown_labels::<settings::MinimapThumbBorder>(&[
+            "全部",
+            "左侧无边框",
+            "右侧无边框",
+            "仅左侧边框",
+            "无",
+        ]);
+        assert_dropdown_labels::<settings::FormatOnSave>(&[
+            "开启",
+            "关闭",
+            "仅修改行",
+            "修改行（回退全文）",
+        ]);
+        assert_dropdown_labels::<settings::MultiCursorModifier>(&["Alt", "Cmd/Ctrl"]);
+        assert_dropdown_labels::<settings::OpenResultsIn>(&["多缓冲区标签页", "选择器"]);
+        assert_dropdown_labels::<settings::FindAllReferencesLocation>(&[
+            "用法弹窗",
+            "多缓冲区标签页",
+        ]);
+        assert_dropdown_labels::<settings::ShowDiagnostics>(&["关闭", "仅错误", "全部"]);
+        assert_dropdown_labels::<settings::BaseKeymapContent>(&[
+            "Zed",
+            "VSCode",
+            "JetBrains",
+            "Sublime Text",
+            "Atom",
+            "TextMate",
+            "Emacs",
+            "Cursor",
+            "无",
+        ]);
+        assert_dropdown_labels::<settings::ThemeSelectionDiscriminants>(&["静态", "动态"]);
+        assert_dropdown_labels::<settings::ShellDiscriminants>(&[
+            "跟随系统",
+            "指定程序",
+            "指定程序及参数",
+        ]);
+        assert_dropdown_labels::<settings::LineEndingSetting>(&[
+            "自动检测",
+            "优先 LF",
+            "优先 CRLF",
+            "强制 LF",
+            "强制 CRLF",
+        ]);
+        assert_dropdown_labels::<settings::AutosaveSettingDiscriminants>(&[
+            "关闭",
+            "延迟后",
+            "焦点变化时",
+            "活动窗口变化时",
+        ]);
+        assert_dropdown_labels::<settings::UiLocale>(&["简体中文"]);
+    }
+
+    #[test]
+    fn dropdown_labels_use_the_enum_namespace_instead_of_settings_titles() {
+        i18n::init("zh-CN");
+
+        assert_eq!(settings_text("Cursor").as_ref(), "光标");
+        assert_eq!(settings_enum_text("Cursor").as_ref(), "Cursor");
     }
 }

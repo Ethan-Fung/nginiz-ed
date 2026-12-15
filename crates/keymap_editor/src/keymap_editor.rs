@@ -898,8 +898,8 @@ impl KeymapEditor {
             );
 
             let index = processed_bindings.len();
-            let string_match_candidate =
-                StringMatchCandidate::new(index, &action_information.humanized_name);
+            let search_text = humanized_action_names.search_text(action_name);
+            let string_match_candidate = StringMatchCandidate::new(index, &search_text);
             processed_bindings.push(ProcessedBinding::new_mapped(
                 keystroke_text,
                 binding,
@@ -921,8 +921,8 @@ impl KeymapEditor {
                 action_documentation,
                 humanized_action_names,
             );
-            let string_match_candidate =
-                StringMatchCandidate::new(index, &action_information.humanized_name);
+            let search_text = humanized_action_names.search_text(action_name);
+            let string_match_candidate = StringMatchCandidate::new(index, &search_text);
 
             processed_bindings.push(ProcessedBinding::Unmapped(action_information));
             string_match_candidates.push(string_match_candidate);
@@ -1742,26 +1742,52 @@ impl KeymapEditor {
     }
 }
 
+#[derive(Clone)]
+struct ActionLabel {
+    display: SharedString,
+    english: SharedString,
+}
+
+impl ActionLabel {
+    fn new(action_name: &str) -> Self {
+        let english = command_palette::humanize_action_name(action_name);
+        let display = i18n::translate_action_label(&english);
+        Self {
+            display,
+            english: english.into(),
+        }
+    }
+
+    fn search_text(&self, action_name: &str) -> String {
+        format!("{} {} {}", self.display, self.english, action_name)
+    }
+}
+
 struct HumanizedActionNameCache {
-    cache: HashMap<&'static str, SharedString>,
+    cache: HashMap<&'static str, ActionLabel>,
 }
 
 impl HumanizedActionNameCache {
     fn new(cx: &App) -> Self {
-        let cache = HashMap::from_iter(cx.all_action_names().iter().map(|&action_name| {
-            let humanized = command_palette::humanize_action_name(action_name);
-            (
-                action_name,
-                i18n::translate_action_label(&humanized),
-            )
-        }));
+        let cache = HashMap::from_iter(
+            cx.all_action_names()
+                .iter()
+                .map(|&action_name| (action_name, ActionLabel::new(action_name))),
+        );
         Self { cache }
     }
 
     fn get(&self, action_name: &'static str) -> SharedString {
         match self.cache.get(action_name) {
-            Some(name) => name.clone(),
+            Some(label) => label.display.clone(),
             None => action_name.into(),
+        }
+    }
+
+    fn search_text(&self, action_name: &'static str) -> String {
+        match self.cache.get(action_name) {
+            Some(label) => label.search_text(action_name),
+            None => action_name.to_string(),
         }
     }
 }
@@ -2572,12 +2598,9 @@ impl KeybindingEditorModal {
         let (action_editor, action_name_to_static) = if has_action_editor {
             let actions: Vec<&'static str> = cx.all_action_names().to_vec();
 
-            let humanized_names: HashMap<&'static str, SharedString> = actions
+            let action_labels: HashMap<&'static str, ActionLabel> = actions
                 .iter()
-                .map(|&name| {
-                    let humanized = command_palette::humanize_action_name(name);
-                    (name, i18n::translate_action_label(&humanized))
-                })
+                .map(|&name| (name, ActionLabel::new(name)))
                 .collect();
 
             let action_name_to_static: HashMap<String, &'static str> = actions
@@ -2597,7 +2620,7 @@ impl KeybindingEditorModal {
                     .unwrap();
                 editor_entity.update(cx, |editor, _cx| {
                     editor.set_completion_provider(Some(std::rc::Rc::new(
-                        ActionCompletionProvider::new(actions, humanized_names),
+                        ActionCompletionProvider::new(actions, action_labels),
                     )));
                 });
 
@@ -4133,6 +4156,43 @@ mod tests {
             .collect()
     }
 
+    fn matching_action_rows(editor: &KeymapEditor, action_name: &str) -> Vec<usize> {
+        editor
+            .matches
+            .iter()
+            .enumerate()
+            .filter_map(|(row_index, string_match)| {
+                let binding = editor.keybindings.get(string_match.candidate_id)?;
+                (binding.action().name == action_name).then_some(row_index)
+            })
+            .collect()
+    }
+
+    fn init_chinese_localization() {
+        let outcome = i18n::init("zh-CN");
+        assert!(
+            matches!(
+                outcome,
+                i18n::InitOutcome::Applied(i18n::Locale::ZhCn)
+                    | i18n::InitOutcome::AlreadyInitialized(i18n::Locale::ZhCn)
+            ),
+            "unexpected i18n init outcome: {outcome:?}"
+        );
+    }
+
+    fn set_action_query(
+        keymap_editor: &Entity<KeymapEditor>,
+        cx: &mut VisualTestContext,
+        query: &str,
+    ) {
+        keymap_editor.update_in(cx, |editor, window, cx| {
+            editor.filter_editor.update(cx, |filter_editor, cx| {
+                filter_editor.set_text(query, window, cx);
+            });
+        });
+        cx.run_until_parked();
+    }
+
     #[test]
     fn test_partial_keystroke_matching() {
         // A released modifier becomes a key, but must still act as a modifier in partial searches.
@@ -4540,5 +4600,115 @@ mod tests {
             0,
             &binding_then_unbind,
         ));
+    }
+
+    #[gpui::test]
+    async fn test_action_search_matches_english_aliases_with_chinese_display(
+        cx: &mut TestAppContext,
+    ) {
+        init_chinese_localization();
+        let keymap_content = r#"[{"bindings": {
+            "ctrl-alt-shift-b": "editor::Backspace"
+        }}]"#;
+        let (_fs, keymap_editor, mut cx) = setup_keymap_editor(cx, keymap_content).await;
+
+        for query in [
+            "backspace",
+            "editor: backspace",
+            "editor::Backspace",
+            "退格",
+        ] {
+            set_action_query(&keymap_editor, &mut cx, query);
+            keymap_editor.read_with(&cx, |editor, _| {
+                let rows = matching_action_rows(editor, "editor::Backspace");
+                assert_eq!(
+                    rows.len(),
+                    1,
+                    "query {query:?} should match editor::Backspace"
+                );
+                let binding = &editor.keybindings[editor.matches[rows[0]].candidate_id];
+                assert!(binding.keystrokes().is_some());
+                assert_eq!(
+                    binding.action().humanized_name.as_ref(),
+                    "编辑器：退格",
+                    "query {query:?} should keep the translated display name"
+                );
+            });
+        }
+
+        set_action_query(&keymap_editor, &mut cx, "delete");
+        keymap_editor.read_with(&cx, |editor, _| {
+            let rows = matching_action_rows(editor, "editor::Delete");
+            assert_eq!(
+                rows.len(),
+                1,
+                "unmapped actions must also match their English alias"
+            );
+            let binding = &editor.keybindings[editor.matches[rows[0]].candidate_id];
+            assert!(binding.is_unbound());
+            assert_eq!(binding.action().humanized_name.as_ref(), "编辑器：删除");
+        });
+    }
+
+    #[gpui::test]
+    async fn test_action_completion_matches_english_aliases_with_chinese_display(
+        cx: &mut TestAppContext,
+    ) {
+        init_chinese_localization();
+        cx.update(|cx| {
+            let _state = AppState::test(cx);
+            editor::init(cx);
+        });
+        let editor = cx.add_window(|window, cx| Editor::single_line(window, cx));
+        let action_names = vec!["editor::Backspace", "editor::Delete", "editor::Copy"];
+        let action_labels: HashMap<&'static str, ActionLabel> = action_names
+            .iter()
+            .map(|&action_name| (action_name, ActionLabel::new(action_name)))
+            .collect();
+        let provider = ActionCompletionProvider::new(action_names, action_labels);
+
+        for query in ["editor::Backspace", "editor: backspace", "backspace"] {
+            let completions = editor
+                .update(cx, |editor, window, cx| {
+                    editor.set_text(query, window, cx);
+                    let buffer = editor
+                        .buffer()
+                        .read(cx)
+                        .as_singleton()
+                        .expect("single-line editor has a singleton buffer");
+                    provider.completions(
+                        &buffer,
+                        language::Anchor::max_for_buffer(buffer.read(cx).remote_id()),
+                        project::DEFAULT_COMPLETION_CONTEXT,
+                        window,
+                        cx,
+                    )
+                })
+                .expect("editor window should be open");
+            let responses = completions
+                .await
+                .expect("completion request should succeed");
+            let completions = responses
+                .into_iter()
+                .flat_map(|response| response.completions)
+                .collect::<Vec<_>>();
+            let completion = completions
+                .iter()
+                .find(|completion| completion.new_text == "editor::Backspace")
+                .unwrap_or_else(|| {
+                    panic!(
+                        "query {query:?} should match editor::Backspace, got {:?}",
+                        completions
+                            .iter()
+                            .map(|completion| completion.new_text.as_str())
+                            .collect::<Vec<_>>()
+                    )
+                });
+            assert_eq!(
+                completion.label.text(),
+                "编辑器：退格",
+                "query {query:?} should keep the translated display label"
+            );
+        }
     }
 }

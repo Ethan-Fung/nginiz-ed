@@ -35,6 +35,7 @@
 | `open_path_prompt` | `crates/open_path_prompt` | 2821 | 打开任意路径的输入提示（支持 `path:line:column`） |
 | `menu` | `crates/menu` | 37 | 菜单项类型的薄封装，供标题栏与原生菜单共用 |
 | `zed_actions` | `crates/zed_actions` | 1007 | 跨分系统共用的动作定义（如应用级菜单动作） |
+| `run_ui` | `crates/run_ui` | 5143 | 运行与调试界面：顶部运行配置控件、实例标签式运行窗口、运行配置表单与调试入口 |
 
 ![图 1：工作区的容器结构与项目项协议](assets/01-容器与项目项.svg)
 

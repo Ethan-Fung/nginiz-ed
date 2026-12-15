@@ -516,9 +516,11 @@ impl Render for RunPanel {
                     .child(
                         div()
                             .id(SharedString::from(format!("run-tab-close-{index}")))
+                            .debug_selector(move || format!("run-tab-close-{index}"))
                             .cursor_pointer()
                             .child(ui::Icon::new(IconName::Close).size(ui::IconSize::XSmall))
                             .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 if is_running {
                                     let service = this.service.clone();
                                     let Some(workspace) = this.workspace.upgrade() else {

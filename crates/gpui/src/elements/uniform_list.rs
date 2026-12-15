@@ -148,7 +148,7 @@ impl UniformListScrollHandle {
     /// If the item is out of view, it scrolls the minimum amount to bring it into view according
     /// to the strategy.
     pub fn scroll_to_item(&self, ix: usize, strategy: ScrollStrategy) {
-        self.0.borrow_mut().deferred_scroll_to_item = Some(DeferredScrollToItem {
+        self.set_deferred_scroll_to_item(DeferredScrollToItem {
             item_index: ix,
             strategy,
             offset: 0,
@@ -161,7 +161,7 @@ impl UniformListScrollHandle {
     /// This uses strict scrolling: the item will always be scrolled to match the strategy position,
     /// even if it's already visible. Use this when you need precise positioning.
     pub fn scroll_to_item_strict(&self, ix: usize, strategy: ScrollStrategy) {
-        self.0.borrow_mut().deferred_scroll_to_item = Some(DeferredScrollToItem {
+        self.set_deferred_scroll_to_item(DeferredScrollToItem {
             item_index: ix,
             strategy,
             offset: 0,
@@ -180,7 +180,7 @@ impl UniformListScrollHandle {
     /// - `ScrollStrategy::Center`: Shrinks from top, centers item in the reduced viewport
     /// - `ScrollStrategy::Bottom`: Shrinks from bottom, positions item at the new bottom
     pub fn scroll_to_item_with_offset(&self, ix: usize, strategy: ScrollStrategy, offset: usize) {
-        self.0.borrow_mut().deferred_scroll_to_item = Some(DeferredScrollToItem {
+        self.set_deferred_scroll_to_item(DeferredScrollToItem {
             item_index: ix,
             strategy,
             offset,
@@ -204,12 +204,18 @@ impl UniformListScrollHandle {
         strategy: ScrollStrategy,
         offset: usize,
     ) {
-        self.0.borrow_mut().deferred_scroll_to_item = Some(DeferredScrollToItem {
+        self.set_deferred_scroll_to_item(DeferredScrollToItem {
             item_index: ix,
             strategy,
             offset,
             scroll_strict: true,
         });
+    }
+
+    fn set_deferred_scroll_to_item(&self, deferred: DeferredScrollToItem) {
+        let mut state = self.0.borrow_mut();
+        state.deferred_scroll_to_item = Some(deferred);
+        state.base_handle.cancel_smooth_scroll();
     }
 
     /// Check if the list is flipped vertically.
@@ -925,5 +931,164 @@ mod test {
             .map(|ix| (ix, px(-16.0 + 24.0 * (ix - 9_000_002) as f32)))
             .collect::<Vec<_>>();
         assert_eq!(item_tops, expected_tops);
+    }
+
+    mod smooth_scroll_regressions {
+        use crate::{
+            Context, Entity, Pixels, Point, Render, ScrollDelta, ScrollEvent, ScrollStrategy,
+            TestAppContext, UniformListScrollHandle, VisualTestContext, Window, div, point,
+            prelude::*, px, uniform_list,
+        };
+        use std::{ops::Range, time::Duration};
+
+        struct SmoothScrollTestView {
+            scroll_handle: UniformListScrollHandle,
+            item_count: usize,
+        }
+
+        impl Render for SmoothScrollTestView {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    uniform_list(
+                        "entries",
+                        self.item_count,
+                        cx.processor(|_, range: Range<usize>, _window, _cx| {
+                            range
+                                .map(|ix| div().id(ix).h(px(20.0)).child(format!("Item {ix}")))
+                                .collect()
+                        }),
+                    )
+                    .track_scroll(&self.scroll_handle)
+                    .w(px(200.0))
+                    .h(px(200.0)),
+                )
+            }
+        }
+
+        fn base_offset(scroll_handle: &UniformListScrollHandle) -> Point<Pixels> {
+            scroll_handle.0.borrow().base_handle.offset()
+        }
+
+        fn draw(cx: &mut VisualTestContext, view: &Entity<SmoothScrollTestView>) {
+            view.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+
+        fn next_frame(cx: &mut VisualTestContext) -> usize {
+            cx.update(|window, cx| window.simulate_next_frame(cx))
+        }
+
+        fn wheel_lines(cx: &mut VisualTestContext, lines: f32) {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(10.0), px(10.0)),
+                delta: ScrollDelta::Lines(point(0.0, lines)),
+                ..Default::default()
+            });
+        }
+
+        fn open_list<'a>(
+            cx: &'a mut TestAppContext,
+            item_count: usize,
+        ) -> (
+            Entity<SmoothScrollTestView>,
+            UniformListScrollHandle,
+            &'a mut VisualTestContext,
+        ) {
+            let (view, cx) = cx.add_window_view(|_, _| SmoothScrollTestView {
+                scroll_handle: UniformListScrollHandle::new(),
+                item_count,
+            });
+            let scroll_handle = view.read_with(cx, |view, _| view.scroll_handle.clone());
+            scroll_handle
+                .0
+                .borrow()
+                .base_handle
+                .force_smooth_scroll_animation_for_tests();
+            (view, scroll_handle, cx)
+        }
+
+        #[gpui::test]
+        fn scroll_to_item_cancels_in_flight_smooth_scroll(cx: &mut TestAppContext) {
+            let (view, scroll_handle, cx) = open_list(cx, 47);
+            let line_height = cx.update(|window, _| window.line_height());
+            assert_eq!(base_offset(&scroll_handle).y, px(0.0));
+
+            wheel_lines(cx, -3.0);
+            cx.executor().advance_clock(Duration::from_millis(16));
+            assert!(next_frame(cx) > 0);
+            let in_flight_offset = base_offset(&scroll_handle).y;
+            assert!(
+                in_flight_offset < px(0.0) && in_flight_offset > -(line_height * 3.0),
+                "expected the wheel animation to be in flight, got {in_flight_offset:?}"
+            );
+
+            scroll_handle.scroll_to_item(30, ScrollStrategy::Top);
+            draw(cx, &view);
+            assert_eq!(base_offset(&scroll_handle).y, px(-600.0));
+
+            for _ in 0..8 {
+                cx.executor().advance_clock(Duration::from_millis(16));
+                next_frame(cx);
+                assert_eq!(
+                    base_offset(&scroll_handle).y,
+                    px(-600.0),
+                    "a later animation tick must not pull back toward the stale wheel target"
+                );
+            }
+        }
+
+        #[gpui::test]
+        fn scroll_to_bottom_cancels_in_flight_smooth_scroll(cx: &mut TestAppContext) {
+            let (view, scroll_handle, cx) = open_list(cx, 47);
+            let line_height = cx.update(|window, _| window.line_height());
+            assert_eq!(base_offset(&scroll_handle).y, px(0.0));
+
+            wheel_lines(cx, -3.0);
+            cx.executor().advance_clock(Duration::from_millis(16));
+            assert!(next_frame(cx) > 0);
+            let in_flight_offset = base_offset(&scroll_handle).y;
+            assert!(
+                in_flight_offset < px(0.0) && in_flight_offset > -(line_height * 3.0),
+                "expected the wheel animation to be in flight, got {in_flight_offset:?}"
+            );
+
+            scroll_handle.scroll_to_bottom();
+            draw(cx, &view);
+            assert_eq!(base_offset(&scroll_handle).y, px(-740.0));
+
+            for _ in 0..8 {
+                cx.executor().advance_clock(Duration::from_millis(16));
+                next_frame(cx);
+                assert_eq!(
+                    base_offset(&scroll_handle).y,
+                    px(-740.0),
+                    "a later animation tick must not pull back toward the stale wheel target"
+                );
+            }
+        }
+
+        #[gpui::test]
+        fn wheel_before_prepaint_after_scroll_to_item_uses_new_offset(cx: &mut TestAppContext) {
+            let (view, scroll_handle, cx) = open_list(cx, 47);
+            let line_height = cx.update(|window, _| window.line_height());
+            assert_eq!(base_offset(&scroll_handle).y, px(0.0));
+
+            scroll_handle.scroll_to_item(30, ScrollStrategy::Top);
+            wheel_lines(cx, -3.0);
+            draw(cx, &view);
+            assert_eq!(base_offset(&scroll_handle).y, px(-600.0));
+
+            cx.executor().advance_clock(Duration::from_millis(16));
+            assert!(next_frame(cx) > 0);
+            let after_tick = base_offset(&scroll_handle).y;
+            assert!(
+                after_tick < px(-600.0),
+                "the wheel should continue from the programmatic offset, got {after_tick:?}"
+            );
+            assert!(
+                after_tick > px(-600.0) - line_height * 3.0,
+                "a single tick should not jump straight to the new wheel target, got {after_tick:?}"
+            );
+        }
     }
 }

@@ -402,10 +402,14 @@ impl RunService {
             id_base: Cow::Borrowed(RUN_CONFIG_FILE),
             abs_path: project_path,
         };
-        let already_running = self
-            .instances
-            .iter()
-            .any(|instance| instance.source == InstanceSource::Configuration(label.clone()));
+        let pending_key = InstanceSource::Configuration(label.clone()).key();
+        let already_running = configuration_is_active(
+            self.instances
+                .iter()
+                .map(|instance| (&instance.source, instance.status)),
+            self.pending.contains_key(&pending_key),
+            &label,
+        );
 
         cx.spawn_in(window, async move |this, cx| {
             let scenarios = match fs.load(&debug_path).await {
@@ -531,7 +535,10 @@ impl RunService {
 
     pub fn remove_instance(&mut self, id: u64, cx: &mut Context<Self>) {
         self.instances.retain(|instance| instance.id != id);
-        if self.selected_instance == Some(id) {
+        if self
+            .selected_instance
+            .is_some_and(|selected| self.instances.iter().all(|instance| instance.id != selected))
+        {
             self.selected_instance = self.instances.last().map(|instance| instance.id);
         }
         cx.emit(RunServiceEvent::InstancesChanged);
@@ -876,6 +883,21 @@ impl RunService {
     }
 }
 
+fn configuration_is_active<'a>(
+    instances: impl Iterator<Item = (&'a InstanceSource, InstanceStatus)>,
+    has_pending_start: bool,
+    label: &SharedString,
+) -> bool {
+    has_pending_start
+        || instances.into_iter().any(|(source, status)| {
+            status.is_running()
+                && matches!(
+                    source,
+                    InstanceSource::Configuration(configuration) if configuration == label
+                )
+        })
+}
+
 /// Workspace-level handle that forwards every task spawn to the run service.
 pub struct RunTaskHost(pub Entity<RunService>);
 
@@ -889,5 +911,46 @@ impl TerminalProvider for RunTaskHost {
         let label = SharedString::from(task.label.clone());
         self.0
             .update(cx, |service, cx| service.spawn_task(task, label, window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configuration_is_active_only_for_running_or_pending_starts() {
+        let label = SharedString::from("backend");
+        let other = SharedString::from("frontend");
+        let source_for = |label: &SharedString| InstanceSource::Configuration(label.clone());
+        let instances = [
+            (source_for(&label), InstanceStatus::Succeeded),
+            (source_for(&label), InstanceStatus::Failed),
+            (source_for(&label), InstanceStatus::Stopped),
+            (source_for(&label), InstanceStatus::Unknown),
+        ];
+
+        assert!(!configuration_is_active(
+            instances.iter().map(|(source, status)| (source, *status)),
+            false,
+            &label,
+        ));
+        assert!(configuration_is_active(
+            instances.iter().map(|(source, status)| (source, *status)),
+            true,
+            &label,
+        ));
+
+        let running = [(source_for(&label), InstanceStatus::Running)];
+        assert!(configuration_is_active(
+            running.iter().map(|(source, status)| (source, *status)),
+            false,
+            &label,
+        ));
+        assert!(!configuration_is_active(
+            running.iter().map(|(source, status)| (source, *status)),
+            false,
+            &other,
+        ));
     }
 }

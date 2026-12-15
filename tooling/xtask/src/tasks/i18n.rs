@@ -65,6 +65,12 @@ struct Allowlist {
     /// Files that feed user-visible strings into a namespace at runtime.
     #[serde(default)]
     dynamic_files: Vec<String>,
+    /// Files registering settings dropdown renderers with `add_basic_renderer`.
+    #[serde(default)]
+    enum_registration_files: Vec<String>,
+    /// Files or directories defining the enums rendered by settings dropdowns.
+    #[serde(default)]
+    enum_definition_files: Vec<String>,
 }
 
 fn run_extract(args: ExtractArgs) -> Result<()> {
@@ -146,7 +152,16 @@ fn run_check(args: CheckArgs) -> Result<()> {
         && unused.is_empty()
         && hardcoded.is_empty()
     {
-        println!("i18n check passed: {} keys scanned", keys.len() + dynamic_keys.len());
+        println!(
+            "i18n check passed: {} keys scanned ({} missing, {} untranslated, {} placeholder mismatches, {} duplicate, {} unused, {} hardcoded)",
+            keys.len() + dynamic_keys.len(),
+            missing.len(),
+            untranslated.len(),
+            placeholder_mismatches.len(),
+            duplicates.len(),
+            unused.len(),
+            hardcoded.len()
+        );
         Ok(())
     } else {
         bail!(
@@ -192,7 +207,11 @@ fn extract_keys(paths: &[PathBuf]) -> Result<BTreeMap<String, Vec<String>>> {
                 .with_context(|| format!("failed to read {}", file.display()))?;
             let display = file.display().to_string();
 
-            for key in key_matches(&source) {
+            let mut matched = extract_keys_from_source(&source)
+                .with_context(|| format!("failed to scan Rust source {}", file.display()))?;
+            matched.sort();
+            matched.dedup();
+            for key in matched {
                 keys.entry(key).or_default().push(display.clone());
             }
         }
@@ -233,46 +252,869 @@ fn rust_files(path: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn key_matches(source: &str) -> Vec<String> {
-    let context_tr = regex::Regex::new(
-        r#"\btr!\(\s*ctxt\s*=\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)""#,
-    )
-    .expect("valid context tr regex");
-    let context_trc = regex::Regex::new(
-        r#"\btrc!\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)""#,
-    )
-    .expect("valid trc regex");
-    let plain_tr =
-        regex::Regex::new(r#"\btr!\(\s*"((?:[^"\\]|\\.)*)""#).expect("valid tr regex");
-
-    let mut keys = Vec::new();
-    for captures in context_tr.captures_iter(source) {
-        keys.push(format!(
-            "{}{KEY_SEPARATOR}{}",
-            unescape_rust_literal(&captures[1]),
-            unescape_rust_literal(&captures[2])
-        ));
-    }
-    for captures in context_trc.captures_iter(source) {
-        keys.push(format!(
-            "{}{KEY_SEPARATOR}{}",
-            unescape_rust_literal(&captures[1]),
-            unescape_rust_literal(&captures[2])
-        ));
-    }
-    for captures in plain_tr.captures_iter(source) {
-        keys.push(unescape_rust_literal(&captures[1]));
-    }
-
-    keys
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Token {
+    Ident(String),
+    StringLiteral(String),
+    OtherLiteral,
+    Punct(char),
 }
 
-/// Keys that reach a namespace through data structures instead of `tr!` calls.
+fn is_ident_start(character: char) -> bool {
+    character == '_' || character.is_alphabetic()
+}
+
+fn is_ident_continue(character: char) -> bool {
+    character == '_' || character.is_alphanumeric()
+}
+
+fn normalize_line_endings(value: &str) -> String {
+    value.chars().filter(|character| *character != '\r').collect()
+}
+
+/// Lexes the subset of Rust needed to find translation call sites reliably:
+/// comments are skipped, string literals are decoded (including raw strings and
+/// backslash-newline continuations), and character literals are separated from
+/// lifetimes so neither is confused with punctuation or identifiers.
+fn tokenize_rust(source: &str) -> Result<Vec<Token>> {
+    let characters: Vec<char> = source.chars().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < characters.len() {
+        let character = characters[index];
+        if character.is_whitespace() {
+            index += 1;
+            continue;
+        }
+        if character == '/' && characters.get(index + 1) == Some(&'/') {
+            index += 2;
+            while index < characters.len() && characters[index] != '\n' {
+                index += 1;
+            }
+            continue;
+        }
+        if character == '/' && characters.get(index + 1) == Some(&'*') {
+            let mut depth = 1usize;
+            index += 2;
+            while index < characters.len() && depth > 0 {
+                if characters[index] == '/' && characters.get(index + 1) == Some(&'*') {
+                    depth += 1;
+                    index += 2;
+                } else if characters[index] == '*' && characters.get(index + 1) == Some(&'/') {
+                    depth -= 1;
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+            if depth != 0 {
+                bail!("unterminated block comment while scanning Rust source");
+            }
+            continue;
+        }
+
+        let raw_prefix_len = if character == 'r' {
+            Some(1)
+        } else if (character == 'b' || character == 'c')
+            && characters.get(index + 1) == Some(&'r')
+        {
+            Some(2)
+        } else {
+            None
+        };
+        if let Some(prefix_len) = raw_prefix_len {
+            let hashes_start = index + prefix_len;
+            let mut cursor = hashes_start;
+            while cursor < characters.len() && characters[cursor] == '#' {
+                cursor += 1;
+            }
+            if cursor < characters.len() && characters[cursor] == '"' {
+                let hash_count = cursor - hashes_start;
+                cursor += 1;
+                let mut content = String::new();
+                let mut closed = false;
+                while cursor < characters.len() {
+                    if characters[cursor] == '"' {
+                        let mut matched_hashes = 0;
+                        while matched_hashes < hash_count
+                            && characters.get(cursor + 1 + matched_hashes) == Some(&'#')
+                        {
+                            matched_hashes += 1;
+                        }
+                        if matched_hashes == hash_count {
+                            cursor += 1 + hash_count;
+                            closed = true;
+                            break;
+                        }
+                    }
+                    content.push(characters[cursor]);
+                    cursor += 1;
+                }
+                if !closed {
+                    bail!("unterminated raw string literal while scanning Rust source");
+                }
+                if prefix_len == 1 {
+                    tokens.push(Token::StringLiteral(normalize_line_endings(&content)));
+                } else {
+                    tokens.push(Token::OtherLiteral);
+                }
+                index = cursor;
+                continue;
+            }
+            if prefix_len == 1
+                && characters.get(index + 1) == Some(&'#')
+                && characters
+                    .get(index + 2)
+                    .is_some_and(|next| is_ident_start(*next))
+            {
+                let mut cursor = index + 2;
+                let mut ident = String::new();
+                while cursor < characters.len() && is_ident_continue(characters[cursor]) {
+                    ident.push(characters[cursor]);
+                    cursor += 1;
+                }
+                tokens.push(Token::Ident(ident));
+                index = cursor;
+                continue;
+            }
+        }
+
+        let string_prefix_len = if character == '"' {
+            Some(1)
+        } else if (character == 'b' || character == 'c')
+            && characters.get(index + 1) == Some(&'"')
+        {
+            Some(2)
+        } else {
+            None
+        };
+        if let Some(prefix_len) = string_prefix_len {
+            let mut cursor = index + prefix_len;
+            let mut content = String::new();
+            let mut closed = false;
+            while cursor < characters.len() {
+                let current = characters[cursor];
+                if current == '\\' {
+                    content.push(current);
+                    cursor += 1;
+                    if cursor < characters.len() {
+                        let escaped = characters[cursor];
+                        content.push(escaped);
+                        if escaped == '\r' && characters.get(cursor + 1) == Some(&'\n') {
+                            content.push('\n');
+                            cursor += 2;
+                        } else {
+                            cursor += 1;
+                        }
+                    }
+                    continue;
+                }
+                if current == '"' {
+                    cursor += 1;
+                    closed = true;
+                    break;
+                }
+                content.push(current);
+                cursor += 1;
+            }
+            if !closed {
+                bail!("unterminated string literal while scanning Rust source");
+            }
+            if prefix_len == 1 {
+                tokens.push(Token::StringLiteral(unescape_rust_literal(&content)));
+            } else {
+                tokens.push(Token::OtherLiteral);
+            }
+            index = cursor;
+            continue;
+        }
+
+        let char_literal_prefix = if character == '\'' {
+            Some(1)
+        } else if character == 'b' && characters.get(index + 1) == Some(&'\'') {
+            Some(2)
+        } else {
+            None
+        };
+        if let Some(prefix_len) = char_literal_prefix {
+            let mut cursor = index + prefix_len;
+            let is_char_literal = if characters.get(cursor) == Some(&'\\') {
+                true
+            } else {
+                characters.get(cursor + 1) == Some(&'\'')
+            };
+            if is_char_literal {
+                if characters.get(cursor) == Some(&'\\') {
+                    cursor += 2;
+                    while cursor < characters.len() && characters[cursor] != '\'' {
+                        cursor += 1;
+                    }
+                } else {
+                    cursor += 1;
+                }
+                if characters.get(cursor) != Some(&'\'') {
+                    bail!("unterminated character literal while scanning Rust source");
+                }
+                tokens.push(Token::OtherLiteral);
+                index = cursor + 1;
+                continue;
+            }
+            if prefix_len == 1 {
+                let mut cursor = index + 1;
+                while cursor < characters.len() && is_ident_continue(characters[cursor]) {
+                    cursor += 1;
+                }
+                index = cursor;
+                continue;
+            }
+        }
+
+        if is_ident_start(character) {
+            let mut cursor = index;
+            let mut ident = String::new();
+            while cursor < characters.len() && is_ident_continue(characters[cursor]) {
+                ident.push(characters[cursor]);
+                cursor += 1;
+            }
+            tokens.push(Token::Ident(ident));
+            index = cursor;
+            continue;
+        }
+
+        if character.is_ascii_digit() {
+            let mut cursor = index + 1;
+            while cursor < characters.len()
+                && (characters[cursor].is_ascii_alphanumeric()
+                    || characters[cursor] == '_'
+                    || characters[cursor] == '.')
+            {
+                cursor += 1;
+            }
+            tokens.push(Token::OtherLiteral);
+            index = cursor;
+            continue;
+        }
+
+        tokens.push(Token::Punct(character));
+        index += 1;
+    }
+    Ok(tokens)
+}
+
+fn is_punct(token: &Token, expected: char) -> bool {
+    matches!(token, Token::Punct(character) if *character == expected)
+}
+
+fn is_open_delimiter(token: &Token) -> bool {
+    matches!(token, Token::Punct('(' | '[' | '{'))
+}
+
+fn matching_delimiter(tokens: &[Token], open_index: usize) -> Option<usize> {
+    let mut expected = Vec::new();
+    for (offset, token) in tokens[open_index..].iter().enumerate() {
+        if let Token::Punct(character) = token {
+            match character {
+                '(' => expected.push(')'),
+                '[' => expected.push(']'),
+                '{' => expected.push('}'),
+                ')' | ']' | '}' => {
+                    if expected.pop() != Some(*character) {
+                        return None;
+                    }
+                    if expected.is_empty() {
+                        return Some(open_index + offset);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn matching_open_delimiter(tokens: &[Token], close_index: usize) -> Option<usize> {
+    let mut expected = Vec::new();
+    for index in (0..=close_index).rev() {
+        if let Token::Punct(character) = &tokens[index] {
+            match character {
+                ')' => expected.push('('),
+                ']' => expected.push('['),
+                '}' => expected.push('{'),
+                '(' | '[' | '{' => {
+                    if expected.pop() != Some(*character) {
+                        return None;
+                    }
+                    if expected.is_empty() {
+                        return Some(index);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn contains_ident(tokens: &[Token], expected: &str) -> bool {
+    tokens
+        .iter()
+        .any(|token| matches!(token, Token::Ident(name) if name == expected))
+}
+
+fn split_top_level(tokens: &[Token], separator: char) -> Vec<&[Token]> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate() {
+        if let Token::Punct(character) = token {
+            match character {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                _ if *character == separator && depth == 0 => {
+                    parts.push(&tokens[start..index]);
+                    start = index + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    parts.push(&tokens[start..]);
+    parts
+}
+
+fn extract_keys_from_source(source: &str) -> Result<Vec<String>> {
+    let tokens = tokenize_rust(source)?;
+    let mut keys = Vec::new();
+    let test_ranges = cfg_test_ranges(&tokens);
+
+    for index in 0..tokens.len() {
+        let Token::Ident(name) = &tokens[index] else {
+            continue;
+        };
+        if tokens.get(index + 1).is_some_and(|token| is_punct(token, '!'))
+            && tokens.get(index + 2).is_some_and(is_open_delimiter)
+        {
+            if matches!(name.as_str(), "tr" | "trc") {
+                if let Some(close) = matching_delimiter(&tokens, index + 2) {
+                    macro_keys(name, &tokens[index + 3..close], &mut keys);
+                }
+            }
+        }
+
+        if !tokens.get(index + 1).is_some_and(|token| is_punct(token, '(')) {
+            continue;
+        }
+        if matches!(tokens.get(index.wrapping_sub(1)), Some(Token::Ident(previous)) if previous == "fn")
+        {
+            continue;
+        }
+        if test_ranges
+            .iter()
+            .any(|(start, end)| *start <= index && index <= *end)
+        {
+            continue;
+        }
+        let Some(close) = matching_delimiter(&tokens, index + 1) else {
+            continue;
+        };
+        runtime_function_keys(name, &tokens[index + 2..close], &mut keys);
+    }
+
+    Ok(keys)
+}
+
+fn macro_keys(name: &str, arguments: &[Token], keys: &mut Vec<String>) {
+    match name {
+        "tr" => {
+            if let Some(Token::StringLiteral(source)) = arguments.first() {
+                keys.push(source.clone());
+                return;
+            }
+            if arguments.len() >= 5
+                && matches!(arguments.first(), Some(Token::Ident(context)) if context == "ctxt")
+                && is_punct(&arguments[1], '=')
+                && is_punct(&arguments[3], ',')
+            {
+                if let (Token::StringLiteral(context), Token::StringLiteral(source)) =
+                    (&arguments[2], &arguments[4])
+                {
+                    keys.push(format!("{context}{KEY_SEPARATOR}{source}"));
+                }
+            }
+        }
+        "trc" => {
+            if arguments.len() >= 3 && is_punct(&arguments[1], ',') {
+                if let (Token::StringLiteral(context), Token::StringLiteral(source)) =
+                    (&arguments[0], &arguments[2])
+                {
+                    keys.push(format!("{context}{KEY_SEPARATOR}{source}"));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn runtime_function_keys(name: &str, arguments: &[Token], keys: &mut Vec<String>) {
+    match name {
+        "translate_runtime" | "translate_dynamic" | "tr_dyn" => {
+            if let Some(Token::StringLiteral(source)) = arguments.first() {
+                keys.push(source.clone());
+            }
+        }
+        "translate_action" | "translate_action_label" => {
+            if let Some(Token::StringLiteral(source)) = arguments.first() {
+                keys.push(format!("action{KEY_SEPARATOR}{source}"));
+            }
+        }
+        "translate_in" | "translate_runtime_in" | "translate_dynamic_in" | "tr_dyn_in" => {
+            if arguments.len() >= 3 && is_punct(&arguments[1], ',') {
+                if let (Token::StringLiteral(namespace), Token::StringLiteral(source)) =
+                    (&arguments[0], &arguments[2])
+                {
+                    keys.push(format!("{namespace}{KEY_SEPARATOR}{source}"));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn cfg_test_ranges(tokens: &[Token]) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    for index in 0..tokens.len() {
+        if !is_punct(&tokens[index], '#')
+            || !tokens
+                .get(index + 1)
+                .is_some_and(|token| is_punct(token, '['))
+        {
+            continue;
+        }
+        let Some(close) = matching_delimiter(tokens, index + 1) else {
+            continue;
+        };
+        let attribute = &tokens[index + 2..close];
+        if !matches!(attribute.first(), Some(Token::Ident(name)) if name == "cfg")
+            || !contains_ident(attribute, "test")
+        {
+            continue;
+        }
+        let mut cursor = close + 1;
+        while cursor < tokens.len() {
+            if is_punct(&tokens[cursor], ';') {
+                ranges.push((index, cursor));
+                break;
+            }
+            if is_punct(&tokens[cursor], '{') {
+                if let Some(end) = matching_delimiter(tokens, cursor) {
+                    ranges.push((index, end));
+                }
+                break;
+            }
+            cursor += 1;
+        }
+    }
+    ranges
+}
+
+fn preceding_attributes(tokens: &[Token], item_index: usize) -> Vec<&[Token]> {
+    let mut position = item_index;
+    if position > 0
+        && matches!(&tokens[position - 1], Token::Ident(visibility) if visibility == "pub")
+    {
+        position -= 1;
+    } else if position > 0 && is_punct(&tokens[position - 1], ')') {
+        if let Some(open) = matching_open_delimiter(tokens, position - 1) {
+            if open > 0
+                && matches!(&tokens[open - 1], Token::Ident(visibility) if visibility == "pub")
+            {
+                position = open - 1;
+            }
+        }
+    }
+
+    let mut attributes = Vec::new();
+    while position > 1 && is_punct(&tokens[position - 1], ']') {
+        let Some(open) = matching_open_delimiter(tokens, position - 1) else {
+            break;
+        };
+        if open == 0 || !is_punct(&tokens[open - 1], '#') {
+            break;
+        }
+        attributes.push(&tokens[open + 1..position - 1]);
+        position = open - 1;
+    }
+    attributes.reverse();
+    attributes
+}
+
+fn strum_name_overrides(tokens: &[Token]) -> Result<(Vec<String>, Option<String>)> {
+    let mut serialize = Vec::new();
+    let mut to_string = None;
+    let mut index = 0;
+    while index < tokens.len() {
+        if let Token::Ident(name) = &tokens[index] {
+            if matches!(name.as_str(), "serialize_all" | "prefix" | "suffix" | "crate")
+                && tokens
+                    .get(index.wrapping_add(1))
+                    .is_some_and(|token| is_punct(token, '='))
+            {
+                bail!("unsupported strum attribute `{name}` in settings enum scan");
+            }
+            if matches!(name.as_str(), "serialize" | "to_string")
+                && tokens
+                    .get(index.wrapping_add(1))
+                    .is_some_and(|token| is_punct(token, '='))
+            {
+                if let Some(Token::StringLiteral(value)) = tokens.get(index.wrapping_add(2)) {
+                    if name == "to_string" {
+                        to_string = Some(value.clone());
+                    } else {
+                        serialize.push(value.clone());
+                    }
+                    index += 3;
+                    continue;
+                }
+            }
+        }
+        index += 1;
+    }
+    Ok((serialize, to_string))
+}
+
+fn parse_enum_variant(segment: &[Token]) -> Result<Option<(String, String)>> {
+    let mut position = 0;
+    let mut attributes = Vec::new();
+    while position + 1 < segment.len()
+        && is_punct(&segment[position], '#')
+        && is_punct(&segment[position + 1], '[')
+    {
+        let Some(close) = matching_delimiter(segment, position + 1) else {
+            bail!("unterminated variant attribute in settings enum scan");
+        };
+        attributes.push(&segment[position + 2..close]);
+        position = close + 1;
+    }
+    let Some(Token::Ident(variant_name)) = segment.get(position) else {
+        return Ok(None);
+    };
+
+    let mut serialize = Vec::new();
+    let mut to_string = None;
+    let mut discriminant_serialize = Vec::new();
+    let mut discriminant_to_string = None;
+    for attribute in attributes {
+        let Some(Token::Ident(attribute_name)) = attribute.first() else {
+            continue;
+        };
+        if attribute_name == "strum"
+            && attribute
+                .get(1)
+                .is_some_and(|token| is_punct(token, '('))
+        {
+            let Some(close) = matching_delimiter(attribute, 1) else {
+                continue;
+            };
+            let (values, string) = strum_name_overrides(&attribute[2..close])?;
+            serialize.extend(values);
+            if string.is_some() {
+                to_string = string;
+            }
+        } else if attribute_name == "strum_discriminants"
+            && attribute
+                .get(1)
+                .is_some_and(|token| is_punct(token, '('))
+        {
+            let Some(close) = matching_delimiter(attribute, 1) else {
+                continue;
+            };
+            let inner = &attribute[2..close];
+            for index in 0..inner.len() {
+                if matches!(&inner[index], Token::Ident(name) if name == "strum")
+                    && inner
+                        .get(index + 1)
+                        .is_some_and(|token| is_punct(token, '('))
+                {
+                    if let Some(inner_close) = matching_delimiter(inner, index + 1) {
+                        let (values, string) =
+                            strum_name_overrides(&inner[index + 2..inner_close])?;
+                        discriminant_serialize.extend(values);
+                        if string.is_some() {
+                            discriminant_to_string = string;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let label = to_string
+        .or_else(|| {
+            serialize
+                .into_iter()
+                .max_by_key(String::len)
+        })
+        .unwrap_or_else(|| variant_name.clone());
+    let discriminant_label = discriminant_to_string.unwrap_or_else(|| {
+        discriminant_serialize
+            .into_iter()
+            .max_by_key(String::len)
+            .unwrap_or_else(|| variant_name.clone())
+    });
+    Ok(Some((label, discriminant_label)))
+}
+
+fn enum_labels_from_tokens(tokens: &[Token]) -> Result<Vec<(String, Vec<String>)>> {
+    let mut enums = Vec::new();
+    for index in 0..tokens.len() {
+        if !matches!(&tokens[index], Token::Ident(name) if name == "enum") {
+            continue;
+        }
+        let Some(Token::Ident(enum_name)) = tokens.get(index + 1) else {
+            continue;
+        };
+        let mut brace = index + 2;
+        while brace < tokens.len()
+            && !is_punct(&tokens[brace], '{')
+            && !is_punct(&tokens[brace], ';')
+        {
+            brace += 1;
+        }
+        if brace >= tokens.len() || !is_punct(&tokens[brace], '{') {
+            continue;
+        }
+        let Some(end) = matching_delimiter(tokens, brace) else {
+            bail!("unterminated enum `{enum_name}` in settings enum scan");
+        };
+
+        let mut derive_variant_names = false;
+        let mut has_discriminants = false;
+        let mut discriminants_variant_names = false;
+        for attribute in preceding_attributes(tokens, index) {
+            let Some(Token::Ident(attribute_name)) = attribute.first() else {
+                continue;
+            };
+            match attribute_name.as_str() {
+                "derive"
+                    if attribute
+                        .get(1)
+                        .is_some_and(|token| is_punct(token, '(')) =>
+                {
+                    if contains_ident(attribute, "VariantNames") {
+                        derive_variant_names = true;
+                    }
+                    if contains_ident(attribute, "EnumDiscriminants") {
+                        has_discriminants = true;
+                    }
+                }
+                "strum_discriminants"
+                    if attribute
+                        .get(1)
+                        .is_some_and(|token| is_punct(token, '(')) =>
+                {
+                    if contains_ident(attribute, "VariantNames") {
+                        discriminants_variant_names = true;
+                    }
+                }
+                "strum"
+                    if attribute
+                        .get(1)
+                        .is_some_and(|token| is_punct(token, '(')) =>
+                {
+                    if let Some(close) = matching_delimiter(attribute, 1) {
+                        strum_name_overrides(&attribute[2..close])?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !derive_variant_names && !(has_discriminants && discriminants_variant_names) {
+            continue;
+        }
+
+        let mut labels = Vec::new();
+        let mut discriminant_labels = Vec::new();
+        for variant in split_top_level(&tokens[brace + 1..end], ',') {
+            if let Some((label, discriminant_label)) = parse_enum_variant(variant)? {
+                labels.push(label);
+                discriminant_labels.push(discriminant_label);
+            }
+        }
+        if derive_variant_names {
+            enums.push((enum_name.clone(), labels));
+        }
+        if has_discriminants && discriminants_variant_names {
+            enums.push((format!("{enum_name}Discriminants"), discriminant_labels));
+        }
+    }
+    Ok(enums)
+}
+
+fn manual_variant_names_from_tokens(tokens: &[Token]) -> Result<Vec<(String, Vec<String>)>> {
+    let mut implementations = Vec::new();
+    for index in 0..tokens.len() {
+        if !matches!(&tokens[index], Token::Ident(name) if name == "impl") {
+            continue;
+        }
+        let mut cursor = index + 1;
+        let mut mentions_variant_names = false;
+        while cursor < tokens.len()
+            && !is_punct(&tokens[cursor], '{')
+            && !is_punct(&tokens[cursor], ';')
+        {
+            if matches!(&tokens[cursor], Token::Ident(name) if name == "VariantNames") {
+                mentions_variant_names = true;
+            }
+            cursor += 1;
+        }
+        if !mentions_variant_names || cursor >= tokens.len() || !is_punct(&tokens[cursor], '{') {
+            continue;
+        }
+        let Some(Token::Ident(type_name)) = tokens.get(cursor.wrapping_sub(1)) else {
+            continue;
+        };
+        let Some(end) = matching_delimiter(tokens, cursor) else {
+            continue;
+        };
+        let body = &tokens[cursor + 1..end];
+        let Some(constants_index) = body.iter().position(
+            |token| matches!(token, Token::Ident(name) if name == "VARIANTS"),
+        ) else {
+            continue;
+        };
+        let mut label_cursor = constants_index + 1;
+        while label_cursor < body.len() && !is_punct(&body[label_cursor], '=') {
+            label_cursor += 1;
+        }
+        let mut labels = Vec::new();
+        while label_cursor < body.len() && !is_punct(&body[label_cursor], ';') {
+            if let Token::StringLiteral(label) = &body[label_cursor] {
+                labels.push(label.clone());
+            }
+            label_cursor += 1;
+        }
+        if !labels.is_empty() {
+            implementations.push((type_name.clone(), labels));
+        }
+    }
+    Ok(implementations)
+}
+
+fn registered_dropdown_types(tokens: &[Token]) -> Vec<String> {
+    let mut types = Vec::new();
+    for index in 0..tokens.len() {
+        if !matches!(&tokens[index], Token::Ident(name) if name == "add_basic_renderer")
+            || !tokens.get(index + 1).is_some_and(|token| is_punct(token, ':'))
+            || !tokens.get(index + 2).is_some_and(|token| is_punct(token, ':'))
+            || !tokens.get(index + 3).is_some_and(|token| is_punct(token, '<'))
+        {
+            continue;
+        }
+        let open = index + 3;
+        let mut depth = 1usize;
+        let mut close = open + 1;
+        while close < tokens.len() && depth > 0 {
+            if is_punct(&tokens[close], '<') {
+                depth += 1;
+            } else if is_punct(&tokens[close], '>') {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            close += 1;
+        }
+        if depth != 0
+            || !tokens.get(close + 1).is_some_and(|token| is_punct(token, '('))
+            || !matches!(tokens.get(close + 2), Some(Token::Ident(name)) if name == "render_dropdown")
+        {
+            continue;
+        }
+        if let Some(type_name) = tokens[open + 1..close].iter().rev().find_map(|token| {
+            if let Token::Ident(name) = token {
+                Some(name.clone())
+            } else {
+                None
+            }
+        }) {
+            types.push(type_name);
+        }
+    }
+    types.sort();
+    types.dedup();
+    types
+}
+
+fn extract_enum_keys(allowlist: &Allowlist) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut labels_by_enum: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
+    for path in &allowlist.enum_definition_files {
+        for file in rust_files(Path::new(path))? {
+            let source = fs::read_to_string(&file)
+                .with_context(|| format!("failed to read enum source {}", file.display()))?;
+            let tokens = tokenize_rust(&source)
+                .with_context(|| format!("failed to scan enum source {}", file.display()))?;
+            let display = file.display().to_string().replace('\\', "/");
+            for (name, labels) in enum_labels_from_tokens(&tokens)
+                .with_context(|| format!("failed to parse enums in {}", file.display()))?
+            {
+                labels_by_enum.insert(name, (display.clone(), labels));
+            }
+            for (name, labels) in manual_variant_names_from_tokens(&tokens)
+                .with_context(|| format!("failed to parse VariantNames impls in {}", file.display()))?
+            {
+                labels_by_enum.insert(name, (display.clone(), labels));
+            }
+        }
+    }
+
+    for path in &allowlist.enum_registration_files {
+        for file in rust_files(Path::new(path))? {
+            let source = fs::read_to_string(&file)
+                .with_context(|| format!("failed to read enum registration {}", file.display()))?;
+            let tokens = tokenize_rust(&source)
+                .with_context(|| format!("failed to scan enum registration {}", file.display()))?;
+            let types = registered_dropdown_types(&tokens);
+            if types.is_empty() {
+                bail!(
+                    "no render_dropdown registrations found in {}",
+                    file.display()
+                );
+            }
+            for type_name in types {
+                if !labels_by_enum.contains_key(&type_name) {
+                    bail!(
+                        "no enum definition with VariantNames found for dropdown type `{type_name}`"
+                    );
+                }
+            }
+        }
+    }
+
+    let mut keys: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (_name, (definition_file, labels)) in &labels_by_enum {
+        for label in labels {
+            if label.trim().is_empty() {
+                bail!("settings enum has an empty VariantNames label");
+            }
+            let entry = keys
+                .entry(format!("settings_enum{KEY_SEPARATOR}{label}"))
+                .or_default();
+            if !entry.contains(definition_file) {
+                entry.push(definition_file.clone());
+            }
+        }
+    }
+    Ok(keys)
+}
+
+/// Keys that reach a namespace through data structures or runtime lookup instead
+/// of a literal argument at the call site.
 ///
 /// Settings pages keep their English titles and descriptions in `page_data.rs`
-/// and pass them to `tr_dyn_in("settings", ...)`. The strict unused-key check
-/// must count those strings as used, otherwise every settings translation would
-/// be reported as dead weight.
+/// and pass them to `translate_runtime_in("settings", ...)`. Settings dropdown
+/// labels come from `strum::VariantNames` and are looked up in `settings_enum`.
+/// The strict unused-key check must count both sets as used, otherwise page
+/// translations and enum labels would be reported as dead weight.
 fn extract_dynamic_keys(allowlist: &Allowlist) -> Result<BTreeMap<String, Vec<String>>> {
     let mut keys: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let title_pattern = regex::Regex::new(
@@ -286,17 +1128,30 @@ fn extract_dynamic_keys(allowlist: &Allowlist) -> Result<BTreeMap<String, Vec<St
         let source = fs::read_to_string(path)
             .with_context(|| format!("failed to read dynamic source {path}"))?;
         for captures in title_pattern.captures_iter(&source) {
-            insert_dynamic_key(&mut keys, path, &captures[1]);
+            insert_settings_dynamic_key(&mut keys, path, &captures[1]);
         }
         for captures in section_pattern.captures_iter(&source) {
-            insert_dynamic_key(&mut keys, path, &captures[1]);
+            insert_settings_dynamic_key(&mut keys, path, &captures[1]);
+        }
+    }
+
+    for (key, paths) in extract_enum_keys(allowlist)? {
+        let entry = keys.entry(key).or_default();
+        for path in paths {
+            if !entry.contains(&path) {
+                entry.push(path);
+            }
         }
     }
 
     Ok(keys)
 }
 
-fn insert_dynamic_key(keys: &mut BTreeMap<String, Vec<String>>, path: &str, escaped: &str) {
+fn insert_settings_dynamic_key(
+    keys: &mut BTreeMap<String, Vec<String>>,
+    path: &str,
+    escaped: &str,
+) {
     let source = unescape_rust_literal(escaped);
     if source.trim().is_empty() {
         return;
@@ -647,4 +1502,179 @@ fn unescape_rust_literal(value: &str) -> String {
 
 fn unescape_json_string(value: &str) -> String {
     unescape_rust_literal(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Token, enum_labels_from_tokens, extract_keys_from_source,
+        manual_variant_names_from_tokens, registered_dropdown_types, tokenize_rust,
+    };
+
+    fn sorted(mut keys: Vec<String>) -> Vec<String> {
+        keys.sort();
+        keys
+    }
+
+    #[test]
+    fn extracts_literals_across_continuations_raw_strings_and_nested_macros() {
+        let source = r####"
+fn sample() {
+    let _ = i18n::tr!(
+        "Paste a GitHub .md URL. \
+         For private files."
+    );
+    let _ = tr!(
+        r#"Raw "quoted" key"#
+    );
+    let _ = tr!("Hello {name}", name = tr!("Zed"));
+    let _ = trc!("menu", "Open");
+    let _ = tr!(ctxt = "settings", "Raw \"escape\"\nline");
+    let _ = tr!(r##"Raw # hash "key""##);
+    let _ = "tr!(\"inside a plain string\")";
+    let _ = b"tr!(\"inside a byte string\")";
+    // tr!("inside a line comment")
+    /* nested /* tr!("inside a block comment") */ still a comment */
+    let _ = ('!', "x");
+}
+"####;
+
+        let keys = sorted(extract_keys_from_source(source).expect("fixture should tokenize"));
+        let expected = sorted(vec![
+            "Paste a GitHub .md URL. For private files.".to_owned(),
+            "Raw \"quoted\" key".to_owned(),
+            "Hello {name}".to_owned(),
+            "Zed".to_owned(),
+            format!("menu{}Open", super::KEY_SEPARATOR),
+            format!(
+                "settings{}Raw \"escape\"\nline",
+                super::KEY_SEPARATOR
+            ),
+            "Raw # hash \"key\"".to_owned(),
+        ]);
+        assert_eq!(keys, expected);
+    }
+
+    #[test]
+    fn extracts_literal_runtime_function_keys_outside_tests() {
+        let source = r#"
+fn runtime() {
+    let _ = translate_runtime("Common Runtime Key");
+    let _ = i18n::tr_dyn("Dynamic Runtime Key");
+    let _ = translate_runtime_in("settings", "Settings Runtime Key");
+    let _ = tr_dyn_in("menu", "Menu Runtime Key");
+    let _ = translate_action_label("editor: backspace");
+    let _ = translate_runtime_in("settings", runtime_value);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn fallback() {
+        assert_eq!(translate_runtime("Definitely Missing For Test"), None);
+        assert_eq!(
+            translate_action_label("unknown: missing").as_ref(),
+            "unknown: missing"
+        );
+    }
+}
+"#;
+
+        let keys = sorted(extract_keys_from_source(source).expect("fixture should tokenize"));
+        let expected = sorted(vec![
+            "Common Runtime Key".to_owned(),
+            "Dynamic Runtime Key".to_owned(),
+            format!("settings{}Settings Runtime Key", super::KEY_SEPARATOR),
+            format!("menu{}Menu Runtime Key", super::KEY_SEPARATOR),
+            format!("action{}editor: backspace", super::KEY_SEPARATOR),
+        ]);
+        assert_eq!(keys, expected);
+    }
+
+    #[test]
+    fn tokenizes_nested_comments_and_character_literals() {
+        let tokens = tokenize_rust(
+            r###"/* outer /* inner */ tr!("hidden") */ 'a' '\'' '\u{1F600}' r#"raw "text""# b"bytes" r#type"###,
+        )
+        .expect("fixture should tokenize");
+        assert!(matches!(
+            tokens.as_slice(),
+            [
+                Token::OtherLiteral,
+                Token::OtherLiteral,
+                Token::OtherLiteral,
+                Token::StringLiteral(raw),
+                Token::OtherLiteral,
+                Token::Ident(raw_ident),
+            ] if raw == "raw \"text\"" && raw_ident == "type"
+        ));
+    }
+
+    #[test]
+    fn extracts_dropdown_enum_labels_and_discriminants() {
+        let source = r#"
+#[derive(strum::VariantArray, strum::VariantNames)]
+pub enum Sample {
+    #[strum(serialize = "Prefer LF")]
+    PreferLf,
+    #[default]
+    Auto,
+}
+
+#[derive(strum::EnumDiscriminants)]
+#[strum_discriminants(derive(strum::VariantArray, strum::VariantNames))]
+pub enum Theme {
+    Static(String),
+    Dynamic { mode: u8 },
+}
+
+pub enum Manual {
+    A,
+    B,
+}
+
+impl strum::VariantNames for Manual {
+    const VARIANTS: &'static [&'static str] = &["First", "Second"];
+}
+
+pub enum Unrelated {
+    Ignored,
+}
+
+fn register(builder: Builder) {
+    builder
+        .add_basic_renderer::<settings::Sample>(render_dropdown)
+        .add_basic_renderer::<settings::ThemeDiscriminants>(render_dropdown)
+        .add_basic_renderer::<bool>(render_toggle);
+}
+"#;
+        let tokens = tokenize_rust(source).expect("fixture should tokenize");
+        let mut labels = std::collections::BTreeMap::new();
+        for (name, variants) in enum_labels_from_tokens(&tokens).expect("enums should parse") {
+            labels.insert(name, variants);
+        }
+        for (name, variants) in
+            manual_variant_names_from_tokens(&tokens).expect("manual impl should parse")
+        {
+            labels.insert(name, variants);
+        }
+
+        assert_eq!(
+            labels.get("Sample").map(Vec::as_slice),
+            Some(&["Prefer LF".to_owned(), "Auto".to_owned()][..])
+        );
+        assert_eq!(
+            labels.get("ThemeDiscriminants").map(Vec::as_slice),
+            Some(&["Static".to_owned(), "Dynamic".to_owned()][..])
+        );
+        assert_eq!(
+            labels.get("Manual").map(Vec::as_slice),
+            Some(&["First".to_owned(), "Second".to_owned()][..])
+        );
+        assert!(!labels.contains_key("Unrelated"));
+        assert_eq!(
+            registered_dropdown_types(&tokens),
+            vec!["Sample".to_owned(), "ThemeDiscriminants".to_owned()]
+        );
+    }
 }

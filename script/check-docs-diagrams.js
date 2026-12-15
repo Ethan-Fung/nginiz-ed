@@ -2,7 +2,13 @@
 // Checks the diagram side of the e-stack docs tree:
 //   1. every .puml has a rendered .svg next to it, and vice versa;
 //   2. every .svg is referenced from a Markdown file in the same directory;
-//   3. every subsystem / feature document references at least one diagram.
+//   3. every subsystem / feature document references at least one diagram,
+//      unless it opts out with this standalone HTML comment (outside code fences):
+//        <!-- check-docs-diagrams: exempt-no-diagram; reason=<non-empty reason> -->
+//      The exemption is only for approved no-diagram documents (for example a
+//      fixed linear mapping). It must carry a reason, is reported in the output,
+//      only waives rule 3 (pair/reference checks still run), and conflicts with
+//      a document that also references a diagram.
 //
 // Usage:
 //   node script/check-docs-diagrams.js            # verify only (no Java needed)
@@ -94,13 +100,75 @@ for (const svg of svgFiles) {
 
 const documentPattern = /-(分系统设计说明书|功能设计说明书)\.md$/;
 const documents = markdownFiles.filter((file) => documentPattern.test(file));
-const withoutDiagram = documents.filter((document) => {
+
+const EXEMPTION_PATTERN =
+  /^<!--\s*check-docs-diagrams:\s*exempt-no-diagram\s*;\s*reason=(.+?)\s*-->$/;
+
+function linesOutsideFences(content) {
+  const lines = [];
+  let fence = null;
+  for (const line of content.split(/\r?\n/)) {
+    const marker = line.match(/^\s{0,3}(`{3,}|~{3,})/)?.[1];
+    if (marker !== undefined) {
+      if (fence === null) {
+        fence = marker;
+        continue;
+      }
+      if (marker[0] === fence[0] && marker.length >= fence.length) {
+        fence = null;
+        continue;
+      }
+    }
+    if (fence === null) lines.push(line);
+  }
+  return lines;
+}
+
+function noDiagramExemption(content) {
+  let reason = null;
+  let malformed = false;
+  for (const line of linesOutsideFences(content)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("<!--")) continue;
+    if (!/check-docs-diagrams:\s*exempt-no-diagram\b/.test(trimmed)) continue;
+    const match = trimmed.match(EXEMPTION_PATTERN);
+    const parsedReason = match?.[1].trim();
+    if (!parsedReason) {
+      malformed = true;
+      continue;
+    }
+    reason = parsedReason;
+  }
+  return { reason, malformed };
+}
+
+const withoutDiagram = [];
+const exemptDocuments = [];
+for (const document of documents) {
   const content = fs.readFileSync(document, "utf8");
-  return !/!\[[^\]]*\]\([^)]+\.svg\)/.test(content);
-});
+  const hasDiagram = /!\[[^\]]*\]\([^)]+\.svg\)/.test(content);
+  const { reason, malformed } = noDiagramExemption(content);
+  if (malformed) {
+    problems.push(
+      `无需配图豁免格式无效（需为独立 HTML 注释并带非空 reason）：${path.relative(repoRoot, document)}`,
+    );
+  }
+  if (!hasDiagram) {
+    if (reason === null) withoutDiagram.push(document);
+    else exemptDocuments.push({ document, reason });
+  } else if (reason !== null) {
+    problems.push(`声明无需配图豁免但仍引用图：${path.relative(repoRoot, document)}`);
+  }
+}
 
 console.log(`文档树：${docsRoot}`);
 console.log(`图源：${pumlFiles.length} 份 .puml，成品：${svgFiles.length} 份 .svg，文档：${documents.length} 份`);
+if (exemptDocuments.length > 0) {
+  console.log(`显式豁免配图的文档（${exemptDocuments.length} 份）：`);
+  for (const { document, reason } of exemptDocuments) {
+    console.log(`  - ${path.relative(repoRoot, document)}：${reason}`);
+  }
+}
 
 if (withoutDiagram.length > 0) {
   console.error(`\n以下文档没有任何图（${withoutDiagram.length} 份）：`);
@@ -116,4 +184,8 @@ if (problems.length > 0 || withoutDiagram.length > 0) {
   process.exit(1);
 }
 
-console.log("\n结论：每张图都有源与成品、都被正文引用，每份文档至少一张图");
+const conclusion =
+  exemptDocuments.length > 0
+    ? "每张图都有源与成品、都被正文引用；除显式豁免外每份文档至少一张图"
+    : "每张图都有源与成品、都被正文引用，每份文档至少一张图";
+console.log(`\n结论：${conclusion}`);

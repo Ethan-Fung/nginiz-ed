@@ -3,6 +3,7 @@ use std::{sync::Arc, time::Duration};
 use gpui::{Modifiers, SharedString, TestAppContext, point, px};
 use project::{FakeFs, Project, task_store::TaskStore};
 use serde_json::json;
+use task::{TaskContext, TaskVariables, VariableName};
 use util::path;
 use workspace::{AppState, MultiWorkspace};
 
@@ -10,7 +11,7 @@ use crate::config_modal::{
     RunConfigForm, grouped_entry_indices, next_selection_after_delete, strip_copy_suffix,
     unique_copy_label,
 };
-use crate::model::{RunType, parse_run_configurations};
+use crate::model::{InstanceStatus, RunType, parse_run_configurations};
 
 fn parse_one(value: serde_json::Value) -> crate::model::RunConfiguration {
     let content = serde_json::to_string(&vec![value]).expect("json should serialize");
@@ -147,7 +148,8 @@ fn npm_configuration_supports_other_package_managers_and_before_commands() {
         "type": "npm",
         "package_manager": "pnpm",
         "script": "dev",
-        "before": "pnpm install"
+        "before": "pnpm install",
+        "shell": { "program": "sh" }
     }));
 
     assert_eq!(configuration.command_line(), "pnpm install && pnpm run dev");
@@ -177,7 +179,8 @@ fn spring_boot_maven_without_a_module_builds_and_runs_the_root_project() {
         "label": "backend",
         "type": "spring_boot",
         "profiles": "dev",
-        "build_before_run": true
+        "build_before_run": true,
+        "shell": { "program": "sh" }
     }));
 
     assert_eq!(
@@ -196,7 +199,8 @@ fn spring_boot_maven_configuration_assembles_maven_command() {
         "profiles": "dev",
         "jvm_options": "-Xmx1g -Dfoo=bar",
         "args": ["--file.encoding=UTF-8"],
-        "build_before_run": true
+        "build_before_run": true,
+        "shell": { "program": "sh" }
     }));
 
     assert_eq!(configuration.run_type(), RunType::SpringBoot);
@@ -219,12 +223,306 @@ fn spring_boot_jar_configuration_builds_then_runs() {
         "module": "jonter-admin",
         "jar_path": "ext-platform-server/jonter-admin/target/ext-platform.jar",
         "profiles": "dev",
-        "build_before_run": true
+        "build_before_run": true,
+        "shell": { "program": "sh" }
     }));
 
     assert_eq!(
         configuration.command_line(),
-        "mvn -pl jonter-admin -am -DskipTests package && java -jar ext-platform-server/jonter-admin/target/ext-platform.jar --spring.profiles.active=dev"
+        "mvn -pl jonter-admin -am -DskipTests package && java -jar \"$ZED_WORKTREE_ROOT/ext-platform-server/jonter-admin/target/ext-platform.jar\" --spring.profiles.active=dev"
+    );
+}
+
+#[test]
+fn spring_boot_jar_path_is_relative_to_worktree_root_when_maven_root_is_set() {
+    let configuration = parse_one(json!({
+        "label": "backend",
+        "type": "spring_boot",
+        "launch_mode": "jar",
+        "maven_root": "ext-platform-server",
+        "module": "jonter-admin",
+        "jar_path": "ext-platform-server/jonter-admin/target/app.jar",
+        "build_before_run": true,
+        "shell": { "program": "sh" }
+    }));
+
+    assert_eq!(
+        configuration.template().cwd.as_deref(),
+        Some("$ZED_WORKTREE_ROOT/ext-platform-server")
+    );
+    assert_eq!(
+        configuration.command_line(),
+        "mvn -pl jonter-admin -am -DskipTests package && java -jar \"$ZED_WORKTREE_ROOT/ext-platform-server/jonter-admin/target/app.jar\""
+    );
+}
+
+#[test]
+fn spring_boot_jar_path_keeps_absolute_paths_unchanged() {
+    let configuration = parse_one(json!({
+        "label": "backend",
+        "type": "spring_boot",
+        "launch_mode": "jar",
+        "maven_root": "ext-platform-server",
+        "jar_path": "/opt/apps/ext-platform.jar"
+    }));
+
+    assert_eq!(
+        configuration.command_line(),
+        "java -jar /opt/apps/ext-platform.jar"
+    );
+}
+
+#[test]
+fn before_commands_use_sequential_checks_for_windows_powershell() {
+    let configuration = parse_one(json!({
+        "label": "web",
+        "type": "npm",
+        "package_manager": "pnpm",
+        "script": "dev",
+        "before": "pnpm install",
+        "shell": { "program": "powershell" }
+    }));
+
+    assert_eq!(
+        configuration.command_line(),
+        "pnpm install; if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm run dev"
+    );
+}
+
+#[test]
+fn sequential_commands_follow_each_shell_syntax() {
+    let parse_with_shell = |program: &str| {
+        parse_one(json!({
+            "label": "web",
+            "type": "npm",
+            "package_manager": "pnpm",
+            "script": "dev",
+            "before": "pnpm install",
+            "shell": { "program": program }
+        }))
+        .command_line()
+    };
+
+    assert_eq!(parse_with_shell("pwsh"), "pnpm install && pnpm run dev");
+    assert_eq!(parse_with_shell("cmd"), "pnpm install && pnpm run dev");
+    assert_eq!(parse_with_shell("sh"), "pnpm install && pnpm run dev");
+    assert_eq!(parse_with_shell("nu"), "pnpm install ; pnpm run dev");
+}
+
+#[test]
+fn resolved_commands_keep_shell_checks_and_worktree_jar_root() {
+    let mut task_variables = TaskVariables::default();
+    task_variables.insert(
+        VariableName::WorktreeRoot,
+        "/worktrees/sample".to_string(),
+    );
+    let context = TaskContext {
+        cwd: Some(std::path::PathBuf::from("/worktrees/sample")),
+        task_variables,
+        project_env: Default::default(),
+    };
+    let configuration = parse_one(json!({
+        "label": "backend",
+        "type": "spring_boot",
+        "launch_mode": "jar",
+        "maven_root": "ext-platform-server",
+        "module": "jonter-admin",
+        "jar_path": "ext-platform-server/jonter-admin/target/app.jar",
+        "build_before_run": true,
+        "shell": { "program": "powershell" }
+    }));
+    let resolved = configuration
+        .template()
+        .resolve_task("run", &context)
+        .expect("the run configuration should resolve");
+    assert_eq!(
+        resolved.resolved.command.as_deref(),
+        Some(
+            "mvn -pl jonter-admin -am -DskipTests package; if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; java -jar \"/worktrees/sample/ext-platform-server/jonter-admin/target/app.jar\""
+        )
+    );
+    assert_eq!(
+        resolved.resolved.cwd.as_deref(),
+        Some(std::path::Path::new("/worktrees/sample/ext-platform-server"))
+    );
+}
+
+fn command_with_prerequisite(shell_program: &str, before: &str, command: &str) -> String {
+    parse_one(json!({
+        "label": "probe",
+        "before": before,
+        "command": command,
+        "shell": { "program": shell_program }
+    }))
+    .command_line()
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_powershell_prerequisites_run_in_order_and_short_circuit() {
+    use std::process::Command;
+
+    let success = command_with_prerequisite(
+        "powershell",
+        "cmd /c echo before",
+        "cmd /c echo main",
+    );
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &success])
+        .output()
+        .expect("Windows PowerShell should start");
+    assert!(
+        output.status.success(),
+        "successful command exited with {:?}: {}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let before_index = stdout
+        .find("before")
+        .unwrap_or_else(|| panic!("before step should run, got: {stdout:?}"));
+    let main_index = stdout
+        .find("main")
+        .unwrap_or_else(|| panic!("main command should run, got: {stdout:?}"));
+    assert!(before_index < main_index, "stdout was: {stdout:?}");
+
+    let failure = command_with_prerequisite("powershell", "cmd /c exit 7", "cmd /c echo skipped");
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &failure])
+        .output()
+        .expect("Windows PowerShell should start");
+    assert_eq!(output.status.code(), Some(7));
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("skipped"),
+        "a failed prerequisite should stop the chain"
+    );
+
+    // Cmdlets do not set `$LASTEXITCODE`; they must still allow the launch.
+    let cmdlet = command_with_prerequisite("powershell", "Write-Output before", "Write-Output main");
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &cmdlet])
+        .output()
+        .expect("Windows PowerShell should start");
+    assert!(
+        output.status.success(),
+        "cmdlet steps exited with {:?}: {}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("before"), "stdout was: {stdout:?}");
+    assert!(stdout.contains("main"), "stdout was: {stdout:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_cmd_and_pwsh_prerequisites_run_in_order_and_short_circuit() {
+    use std::process::Command;
+
+    let success = command_with_prerequisite("cmd", "echo before", "echo main");
+    let output = Command::new("cmd.exe")
+        .args(["/S", "/C", &success])
+        .output()
+        .expect("cmd should start");
+    assert!(
+        output.status.success(),
+        "cmd exited with {:?}: {}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let before_index = stdout
+        .find("before")
+        .unwrap_or_else(|| panic!("before step should run, got: {stdout:?}"));
+    let main_index = stdout
+        .find("main")
+        .unwrap_or_else(|| panic!("main command should run, got: {stdout:?}"));
+    assert!(before_index < main_index, "stdout was: {stdout:?}");
+
+    let failure = command_with_prerequisite("cmd", "cmd /c exit 7", "echo skipped");
+    let output = Command::new("cmd.exe")
+        .args(["/S", "/C", &failure])
+        .output()
+        .expect("cmd should start");
+    assert_eq!(output.status.code(), Some(7));
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("skipped"),
+        "a failed cmd prerequisite should stop the chain"
+    );
+
+    let pwsh_available = Command::new("pwsh")
+        .args(["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.Major"])
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !pwsh_available {
+        return;
+    }
+    let success = command_with_prerequisite("pwsh", "cmd /c echo before", "cmd /c echo main");
+    let output = Command::new("pwsh")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &success])
+        .output()
+        .expect("pwsh should start");
+    assert!(
+        output.status.success(),
+        "pwsh exited with {:?}: {}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let before_index = stdout
+        .find("before")
+        .unwrap_or_else(|| panic!("before step should run, got: {stdout:?}"));
+    let main_index = stdout
+        .find("main")
+        .unwrap_or_else(|| panic!("main command should run, got: {stdout:?}"));
+    assert!(before_index < main_index, "stdout was: {stdout:?}");
+
+    let failure = command_with_prerequisite("pwsh", "cmd /c exit 7", "cmd /c echo skipped");
+    let output = Command::new("pwsh")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &failure])
+        .output()
+        .expect("pwsh should start");
+    assert!(!output.status.success());
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("skipped"),
+        "a failed pwsh prerequisite should stop the chain"
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn posix_shell_prerequisites_run_in_order_and_short_circuit() {
+    use std::process::Command;
+
+    let success = command_with_prerequisite("sh", "echo before", "echo main");
+    let output = Command::new("sh")
+        .args(["-c", &success])
+        .output()
+        .expect("sh should start");
+    assert!(
+        output.status.success(),
+        "sh exited with {:?}: {}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let before_index = stdout
+        .find("before")
+        .unwrap_or_else(|| panic!("before step should run, got: {stdout:?}"));
+    let main_index = stdout
+        .find("main")
+        .unwrap_or_else(|| panic!("main command should run, got: {stdout:?}"));
+    assert!(before_index < main_index, "stdout was: {stdout:?}");
+
+    let failure = command_with_prerequisite("sh", "exit 7", "echo skipped");
+    let output = Command::new("sh")
+        .args(["-c", &failure])
+        .output()
+        .expect("sh should start");
+    assert_eq!(output.status.code(), Some(7));
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("skipped"),
+        "a failed sh prerequisite should stop the chain"
     );
 }
 
@@ -648,4 +946,248 @@ async fn run_config_form_cancel_discards_changes(cx: &mut TestAppContext) {
         0,
         "cancel should not write the run config file"
     );
+}
+
+#[gpui::test]
+async fn closing_tab_button_keeps_selection_on_a_live_tab(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let run_json = serde_json::to_string(&json!([{
+        "label": "probe",
+        "command": "zed-run-config-probe",
+        "args": ["--version"],
+        "cwd": std::env::temp_dir().to_string_lossy(),
+        "allow_concurrent_runs": true
+    }]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({
+            ".zed": {
+                "run.json": run_json,
+            },
+        }),
+    )
+    .await;
+
+    let project = Project::test(fs, [worktree_root.as_ref()], cx).await;
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
+    let workspace = multi_workspace.read_with(cx, |multi_workspace, _| {
+        multi_workspace.workspace().clone()
+    });
+    let service = workspace
+        .read_with(cx, |workspace, cx| crate::service_for(workspace, cx))
+        .expect("run service is registered");
+
+    for _ in 0..250 {
+        cx.run_until_parked();
+        if service.read_with(cx, |service, _| service.configurations().len()) == 1 {
+            break;
+        }
+        cx.background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    assert_eq!(
+        service.read_with(cx, |service, _| service.configurations().len()),
+        1
+    );
+
+    workspace.update_in(cx, |workspace, window, cx| {
+        let service = crate::service_for(workspace, cx).expect("run service is registered");
+        let panel = crate::RunPanel::new(workspace, service, window, cx);
+        workspace.add_panel(panel, window, cx);
+        workspace.open_panel::<crate::RunPanel>(window, cx);
+    });
+    cx.run_until_parked();
+
+    for _ in 0..2 {
+        let expected = service.read_with(cx, |service, _| service.instances().len()) + 1;
+        service.update_in(cx, |service, window, cx| {
+            service.run_configuration(SharedString::from("probe"), window, cx)
+        });
+        for _ in 0..250 {
+            cx.run_until_parked();
+            if service.read_with(cx, |service, _| service.instances().len()) == expected {
+                break;
+            }
+            cx.background_executor
+                .timer(Duration::from_millis(20))
+                .await;
+        }
+        assert_eq!(
+            service.read_with(cx, |service, _| service.instances().len()),
+            expected
+        );
+    }
+
+    let instance_ids = service.read_with(cx, |service, _| {
+        service
+            .instances()
+            .iter()
+            .map(|instance| instance.id)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(instance_ids.len(), 2);
+    service.update(cx, |service, cx| {
+        for id in &instance_ids {
+            service.stop_instance(*id, cx);
+        }
+        service.select_instance(Some(instance_ids[1]), cx);
+    });
+    cx.run_until_parked();
+
+    let close_first = cx
+        .debug_bounds("run-tab-close-0")
+        .expect("the first tab close control should be laid out");
+    cx.simulate_click(close_first.center(), Modifiers::none());
+    cx.run_until_parked();
+
+    service.read_with(cx, |service, _| {
+        let remaining = service
+            .instances()
+            .iter()
+            .map(|instance| instance.id)
+            .collect::<Vec<_>>();
+        assert_eq!(remaining, vec![instance_ids[1]]);
+        assert_eq!(service.selected_instance_id(), Some(instance_ids[1]));
+        assert!(service.selected_instance().is_some());
+    });
+
+    let close_last = cx
+        .debug_bounds("run-tab-close-0")
+        .expect("the remaining tab close control should be laid out");
+    cx.simulate_click(close_last.center(), Modifiers::none());
+    cx.run_until_parked();
+
+    service.read_with(cx, |service, _| {
+        assert!(service.instances().is_empty());
+        assert_eq!(service.selected_instance_id(), None);
+        assert!(service.selected_instance().is_none());
+    });
+}
+
+#[gpui::test]
+async fn debug_attach_restarts_a_finished_configuration(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let run_json = serde_json::to_string(&json!([{
+        "label": "probe",
+        "command": "zed-run-config-probe",
+        "args": ["--version"],
+        "cwd": std::env::temp_dir().to_string_lossy(),
+        "debug": "probe attach"
+    }]))
+    .expect("run.json should serialize");
+    let debug_json = serde_json::to_string(&json!([{
+        "adapter": "Java",
+        "label": "probe attach",
+        "request": "attach"
+    }]))
+    .expect("debug.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({
+            ".zed": {
+                "run.json": run_json,
+                "debug.json": debug_json,
+            },
+        }),
+    )
+    .await;
+
+    let project = Project::test(fs, [worktree_root.as_ref()], cx).await;
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
+    let workspace = multi_workspace.read_with(cx, |multi_workspace, _| {
+        multi_workspace.workspace().clone()
+    });
+    let service = workspace
+        .read_with(cx, |workspace, cx| crate::service_for(workspace, cx))
+        .expect("run service is registered");
+
+    for _ in 0..250 {
+        cx.run_until_parked();
+        if service.read_with(cx, |service, _| service.configurations().len()) == 1 {
+            break;
+        }
+        cx.background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    assert_eq!(
+        service.read_with(cx, |service, _| service.configurations().len()),
+        1
+    );
+
+    service.update_in(cx, |service, window, cx| {
+        service.run_configuration(SharedString::from("probe"), window, cx)
+    });
+    for _ in 0..250 {
+        cx.run_until_parked();
+        if service.read_with(cx, |service, _| service.instances().len()) == 1 {
+            break;
+        }
+        cx.background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    let (instance_id, old_terminal_id) = service.read_with(cx, |service, _| {
+        let instance = service.instances().first().expect("instance should exist");
+        (instance.id, instance.terminal.entity_id())
+    });
+    service.update(cx, |service, cx| {
+        service.stop_instance(instance_id, cx);
+    });
+    assert_eq!(
+        service.read_with(cx, |service, _| service
+            .instances()
+            .first()
+            .map(|instance| instance.status)),
+        Some(InstanceStatus::Stopped)
+    );
+
+    service.update_in(cx, |service, window, cx| {
+        service.debug_configuration(SharedString::from("probe"), window, cx)
+    });
+    for _ in 0..250 {
+        cx.run_until_parked();
+        let restarted = service.read_with(cx, |service, _| {
+            service.instances().iter().any(|instance| {
+                instance.id == instance_id
+                    && (instance.status != InstanceStatus::Stopped
+                        || instance.terminal.entity_id() != old_terminal_id)
+            })
+        });
+        if restarted {
+            break;
+        }
+        cx.background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    service.read_with(cx, |service, _| {
+        let instance = service
+            .instances()
+            .iter()
+            .find(|instance| instance.id == instance_id)
+            .expect("configuration instance should still exist");
+        assert_ne!(
+            instance.status,
+            InstanceStatus::Stopped,
+            "debug attach should restart a stopped configuration"
+        );
+        assert_ne!(
+            instance.terminal.entity_id(),
+            old_terminal_id,
+            "debug attach should spawn a fresh terminal"
+        );
+    });
 }

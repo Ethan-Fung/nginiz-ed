@@ -66,12 +66,15 @@
 | 59  | 面板 | Filled                                                                                                                            | 实心                                                                   |       |          |
 | 60  | 面板 | Right Rounded                                                                                                                     | 右侧圆角                                                               |       |          |
 
-## 自动校验已通过
+## 自动校验结果
 
-- key 完整性：代码使用的 key 全部存在（`cargo xtask i18n check --strict` 退出 0）。
-- 占位符一致性：`{name}` 占位符集合逐条一致。
-- 重复 key：0；未使用 key：0；硬编码用户可见字符串：0。
+- 2026-12-15 实测：全仓执行 xtask `i18n check --strict` 退出码 0，输出 `i18n check passed: 2743 keys scanned (0 missing, 0 untranslated, 0 placeholder mismatches, 0 duplicate, 0 unused, 0 hardcoded)`。
+- key 扫描口径：源码中字面量参数的 `tr!` / `trc!` 调用、带字面量参数的运行时翻译函数（`translate_runtime*` / `translate_dynamic*` / `tr_dyn*` / `translate_action*`）、`page_data.rs` 的动态 `settings` 文案，以及 `settings_content` 中全部 `strum::VariantNames` 设置枚举（含手写实现与 `EnumDiscriminants` 生成的 `*Discriminants` 类型；覆盖 `settings_ui` 注册的 106 个 `render_dropdown` 类型及其它 `VariantNames` 枚举，如 `FindAllReferencesLocation`）的 207 个 `settings_enum` 标签。
+- key 完整性：上述 2743 个扫描 key 在 `locales/zh-CN.json` 中全部存在；`{name}` 占位符集合逐条一致。
+- 重复 key：0；未使用 key：0；硬编码用户可见字符串：0。`action` 命名空间仍由运行时按 action 名查找，不参与未使用 key 判定。
+- 资源规模：`$common` 1514 条、`menu` 1 条、`settings` 1021 条、`settings_enum` 207 条、`action` 1794 条。
 - 术语表：`GLOSSARY.md` 为单一来源；本清单可对照检查高频术语（Panel、Project、Buffer、Extension、Agent、Thread、Commit、Branch、Hunk 等）。
+- 说明：以上是门禁实测结果；下方抽检表的「通过?」与「抽检结论」仍待使用者按批次人工填写，不代表人工审校已完成。
 
 ## 抽检结论
 
