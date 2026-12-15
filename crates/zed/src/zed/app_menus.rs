@@ -74,6 +74,8 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
             items: vec![
                 MenuItem::action(tr!("About Zed"), zed_actions::About),
                 MenuItem::action(tr!("Check for Updates"), auto_update::Check),
+                MenuItem::action(tr!("Use Development Update Channel"), auto_update::UseDevChannel),
+                MenuItem::action(tr!("Use Stable Update Channel"), auto_update::UseStableChannel),
                 MenuItem::separator(),
                 MenuItem::submenu(Menu::new(tr!("Settings")).items([
                     MenuItem::action(tr!("Open Settings"), zed_actions::OpenSettings),

@@ -94,6 +94,13 @@ impl Global for GlobalAppVersion {}
 /// The version of Zed.
 pub struct AppVersion;
 
+/// Branch-based update channel compiled into this build.
+///
+/// This is intentionally separate from [`ReleaseChannel`]: nginiz-ed uses one
+/// application identity for both feeds and lets users choose the feed at
+/// runtime.
+pub const NGINIZ_DEFAULT_UPDATE_CHANNEL: &str = env!("NGINIZ_COMPILED_CHANNEL");
+
 impl AppVersion {
     /// Load the app version from env.
     pub fn load(
@@ -103,6 +110,8 @@ impl AppVersion {
     ) -> Version {
         let mut version: Version = if let Ok(from_env) = env::var("ZED_APP_VERSION") {
             from_env.parse().expect("invalid ZED_APP_VERSION")
+        } else if let Some(compiled) = option_env!("NGINIZ_COMPILED_VERSION") {
+            compiled.parse().expect("invalid compiled ZED_APP_VERSION")
         } else {
             pkg_version.parse().expect("invalid version in Cargo.toml")
         };

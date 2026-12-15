@@ -96,6 +96,14 @@ apply_patches() {
 build() {
     log "Building Windows x64 binaries (release)"
     cd "$ZED_WIN_REPO_ROOT"
+    export NGINIZ_CHANNEL="${NGINIZ_CHANNEL:-dev}"
+    export NGINIZ_DEFAULT_CHANNEL="$NGINIZ_CHANNEL"
+    export NGINIZ_UPDATE_REPO="${NGINIZ_UPDATE_REPO:-Ethan-Fung/nginiz-ed}"
+    if [[ -z "${VERSION:-}" ]]; then
+        VERSION="$(NGINIZ_CHANNEL="$NGINIZ_CHANNEL" ./script/jenkins/version.sh)"
+    fi
+    export ZED_APP_VERSION="$VERSION"
+    echo "  version=$ZED_APP_VERSION channel=$NGINIZ_CHANNEL update_repo=$NGINIZ_UPDATE_REPO"
     "$CARGO" xwin build \
         --release \
         --target "$ZED_WIN_TARGET" \
@@ -137,6 +145,7 @@ package_artifacts() {
 
     cp "$rel/zed.exe" "$out/Zed.exe"
     cp "$rel/cli.exe" "$out/bin/zed.exe"
+    cp "$ZED_WIN_REPO_ROOT/crates/zed/resources/windows/zed.sh" "$out/bin/zed"
     cp "$rel/auto-update-helper.exe" "$out/tools/auto_update_helper.exe"
     cp "$rel/explorer_command_injector.dll" "$out/extras/zed_explorer_command_injector.dll"
     cp "$ROOT/conpty/runtimes/win-x64/native/conpty.dll" "$out/conpty.dll"

@@ -1,4 +1,4 @@
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, anyhow, bail};
 use client::Client;
 use db::kvp::KeyValueStore;
 use futures_lite::StreamExt;
@@ -6,12 +6,16 @@ use gpui::{
     App, AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, EventEmitter, Global,
     Task, TaskExt, Window, actions,
 };
-use http_client::{HttpClient, HttpClientWithUrl};
+use http_client::{
+    AsyncBody, HttpClient, HttpClientWithUrl, HttpRequestExt, RedirectPolicy, Request,
+};
 use paths::remote_servers_dir;
 use release_channel::{AppCommitSha, ReleaseChannel};
+use ring::signature::{ED25519, UnparsedPublicKey};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use settings::{RegisterSetting, Settings, SettingsStore};
+use sha2::{Digest as _, Sha256};
 use smol::fs::File;
 use smol::{
     fs,
@@ -48,6 +52,89 @@ impl std::error::Error for MissingDependencyError {}
 const POLL_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const NIGHTLY_POLL_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const REMOTE_SERVER_CACHE_LIMIT: usize = 5;
+const NGINIZ_UPDATE_REPO: Option<&str> = option_env!("NGINIZ_UPDATE_REPO");
+const NGINIZ_UPDATE_CHANNEL_KEY: &str = "nginiz-update-channel";
+const NGINIZ_UPDATE_MANIFEST_ASSET: &str = "nginiz-update.json";
+const NGINIZ_UPDATE_SIGNATURE_ASSET: &str = "nginiz-update.json.sig";
+const NGINIZ_UPDATE_PUBLIC_KEY_HEX: &str =
+    "3c7318a70b2d5cf52275a6db0fab939d8ab40bee7a3b4bbccd0fe95718519160";
+const GITHUB_API_URL: &str = "https://api.github.com";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateChannel {
+    Dev,
+    Stable,
+}
+
+impl UpdateChannel {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Dev => "dev",
+            Self::Stable => "stable",
+        }
+    }
+
+    fn from_str(value: &str) -> Option<Self> {
+        match value {
+            "dev" => Some(Self::Dev),
+            "stable" => Some(Self::Stable),
+            _ => None,
+        }
+    }
+
+    fn default_for_build() -> Self {
+        if release_channel::NGINIZ_DEFAULT_UPDATE_CHANNEL == "stable" {
+            Self::Stable
+        } else {
+            Self::Dev
+        }
+    }
+
+    fn is_prerelease(self) -> bool {
+        self == Self::Dev
+    }
+
+    fn tag_prefix(self) -> &'static str {
+        match self {
+            Self::Dev => "nginiz-dev-v",
+            Self::Stable => "nginiz-stable-v",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct UpdateAsset {
+    name: String,
+    size: u64,
+    sha256: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct UpdateManifest {
+    schema: u32,
+    channel: String,
+    version: String,
+    build_number: u64,
+    tag: String,
+    commit: String,
+    asset: UpdateAsset,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubRelease {
+    tag_name: String,
+    prerelease: bool,
+    #[serde(default)]
+    draft: bool,
+    assets: Vec<GithubReleaseAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubReleaseAsset {
+    name: String,
+    size: u64,
+    browser_download_url: String,
+}
 
 #[cfg(target_os = "linux")]
 fn linux_rsync_install_hint() -> &'static str {
@@ -105,6 +192,10 @@ actions!(
         DismissMessage,
         /// Opens the release notes for the current version in a browser.
         ViewReleaseNotes,
+        /// Checks for updates from the development channel.
+        UseDevChannel,
+        /// Checks for updates from the stable channel.
+        UseStableChannel,
     ]
 );
 
@@ -180,6 +271,7 @@ pub enum AutoUpdateEvent {
 pub struct AutoUpdater {
     status: AutoUpdateStatus,
     current_version: Version,
+    channel: UpdateChannel,
     client: Arc<Client>,
     pending_poll: Option<Task<Option<()>>>,
     quit_subscription: Option<gpui::Subscription>,
@@ -266,6 +358,12 @@ impl Global for GlobalAutoUpdate {}
 pub fn init(client: Arc<Client>, cx: &mut App) {
     cx.observe_new(|workspace: &mut Workspace, _window, _cx| {
         workspace.register_action(|_, action, window, cx| check(action, window, cx));
+        workspace.register_action(|_, _: &UseDevChannel, window, cx| {
+            switch_channel(UpdateChannel::Dev, window, cx);
+        });
+        workspace.register_action(|_, _: &UseStableChannel, window, cx| {
+            switch_channel(UpdateChannel::Stable, window, cx);
+        });
 
         workspace.register_action(|_, action, _, cx| {
             view_release_notes(action, cx);
@@ -283,7 +381,7 @@ pub fn init(client: Arc<Client>, cx: &mut App) {
 
         if option_env!("ZED_UPDATE_EXPLANATION").is_none()
             && env::var("ZED_UPDATE_EXPLANATION").is_err()
-            && poll_for_updates
+            && (NGINIZ_UPDATE_REPO.is_some() || poll_for_updates)
         {
             let mut update_subscription = AutoUpdateSetting::get_global(cx)
                 .0
@@ -321,9 +419,10 @@ pub fn check(_: &Check, window: &mut Window, cx: &mut App) {
         return;
     }
 
-    if !ReleaseChannel::try_global(cx)
-        .map(|channel| channel.poll_for_updates())
-        .unwrap_or(false)
+    if NGINIZ_UPDATE_REPO.is_none()
+        && !ReleaseChannel::try_global(cx)
+            .map(|channel| channel.poll_for_updates())
+            .unwrap_or(false)
     {
         return;
     }
@@ -338,6 +437,38 @@ pub fn check(_: &Check, window: &mut Window, cx: &mut App) {
             &["OK"],
             cx,
         ));
+    }
+}
+
+fn switch_channel(channel: UpdateChannel, window: &mut Window, cx: &mut App) {
+    let Some(updater) = AutoUpdater::get(cx) else {
+        return;
+    };
+    if updater.read(cx).channel == channel {
+        updater.update(cx, |updater, cx| updater.poll(UpdateCheckType::Manual, cx));
+        return;
+    }
+
+    if channel == UpdateChannel::Stable {
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            "Switch to the stable update channel?",
+            Some(
+                "The latest stable build may be older than your current development build. Installing it can affect data compatibility if newer versions have changed your data. Continue only if you accept that risk.",
+            ),
+            &["Switch to Stable", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |cx| {
+            if answer.await? != 0 {
+                return Ok(());
+            }
+            updater.update(cx, |updater, cx| updater.set_channel(channel, cx));
+            anyhow::Ok(())
+        })
+        .detach_and_log_err(cx);
+    } else {
+        updater.update(cx, |updater, cx| updater.set_channel(channel, cx));
     }
 }
 
@@ -431,6 +562,16 @@ impl AutoUpdater {
     }
 
     fn new(current_version: Version, client: Arc<Client>, cx: &mut Context<Self>) -> Self {
+        let stored_channel = if NGINIZ_UPDATE_REPO.is_some() {
+            KeyValueStore::global(cx)
+                .read_kvp(NGINIZ_UPDATE_CHANNEL_KEY)
+                .ok()
+                .flatten()
+                .and_then(|value| UpdateChannel::from_str(&value))
+        } else {
+            None
+        };
+        let channel = stored_channel.unwrap_or_else(UpdateChannel::default_for_build);
         // On windows, executable files cannot be overwritten while they are
         // running, so we must wait to overwrite the application until quitting
         // or restarting. When quitting the app, we spawn the auto update helper
@@ -461,6 +602,7 @@ impl AutoUpdater {
         Self {
             status: AutoUpdateStatus::Idle,
             current_version,
+            channel,
             client,
             pending_poll: None,
             quit_subscription,
@@ -568,6 +710,27 @@ impl AutoUpdater {
 
     pub fn current_version(&self) -> Version {
         self.current_version.clone()
+    }
+
+    pub fn channel(&self) -> UpdateChannel {
+        self.channel
+    }
+
+    fn set_channel(&mut self, channel: UpdateChannel, cx: &mut Context<Self>) {
+        if self.channel == channel {
+            return;
+        }
+        self.channel = channel;
+        cx.notify();
+        let kvp = KeyValueStore::global(cx);
+        let value = channel.as_str().to_string();
+        cx.background_spawn(async move {
+            kvp.write_kvp(NGINIZ_UPDATE_CHANNEL_KEY.to_string(), value)
+                .await?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .detach_and_log_err(cx);
+        self.poll(UpdateCheckType::Manual, cx);
     }
 
     pub fn status(&self) -> AutoUpdateStatus {
@@ -737,6 +900,9 @@ impl AutoUpdater {
     }
 
     async fn update(this: Entity<Self>, cx: &mut AsyncApp) -> Result<()> {
+        if NGINIZ_UPDATE_REPO.is_some() {
+            return Self::update_fork(this, cx).await;
+        }
         let (client, installed_version, previous_status, release_channel) =
             this.read_with(cx, |this, cx| {
                 (
@@ -858,6 +1024,120 @@ impl AutoUpdater {
                 .detach_and_log_err(cx);
             this.status = AutoUpdateStatus::Updated {
                 version: newer_version,
+            };
+            cx.notify();
+        });
+        Ok(())
+    }
+
+    async fn update_fork(this: Entity<Self>, cx: &mut AsyncApp) -> Result<()> {
+        anyhow::ensure!(
+            cfg!(target_os = "windows"),
+            "GitHub updates are currently supported only on Windows"
+        );
+        let repo = NGINIZ_UPDATE_REPO.context("nginiz update repository is not configured")?;
+        let (client, current_version, previous_status, channel) = this.read_with(cx, |this, _| {
+            (
+                this.client.http_client(),
+                this.current_version.clone(),
+                this.status.clone(),
+                this.channel,
+            )
+        });
+
+        this.update(cx, |this, cx| {
+            this.status = AutoUpdateStatus::Checking;
+            log::info!(
+                "Auto Update: checking GitHub {} channel for updates",
+                channel.as_str()
+            );
+            cx.notify();
+        });
+
+        let (manifest, download_url) =
+            fetch_latest_verified_manifest(&client, repo, channel).await?;
+        let candidate_version = Version::parse(&manifest.version)
+            .with_context(|| format!("invalid update version {}", manifest.version))?;
+
+        if let AutoUpdateStatus::Updated { version } = &previous_status
+            && version == &candidate_version
+        {
+            return Ok(());
+        }
+
+        let installed_channel = installed_channel_from_version(&current_version);
+        let current_build = channel_build_number(&current_version).unwrap_or(0);
+        let switching_channel = channel != installed_channel;
+        let is_newer = switching_channel || manifest.build_number > current_build;
+        if !is_newer {
+            this.update(cx, |this, cx| {
+                this.status = AutoUpdateStatus::Idle;
+                if this.update_check_type.is_manual() {
+                    cx.emit(AutoUpdateEvent::UpToDate);
+                }
+                cx.notify();
+            });
+            return Ok(());
+        }
+
+        this.update(cx, |this, cx| {
+            this.status = AutoUpdateStatus::Downloading {
+                version: candidate_version.clone(),
+                progress: None,
+            };
+            cx.notify();
+        });
+
+        let installer_dir = InstallerDir::new()
+            .await
+            .context("Failed to create installer dir")?;
+        let target_path = Self::target_path(&installer_dir).await?;
+        let progress_entity = this.clone();
+        let mut progress_cx = cx.clone();
+        download_release(
+            &target_path,
+            ReleaseAsset {
+                version: manifest.version.clone(),
+                url: download_url,
+            },
+            client,
+            move |progress| {
+                progress_entity.update(&mut progress_cx, |this, cx| {
+                    if let AutoUpdateStatus::Downloading {
+                        progress: current_progress,
+                        ..
+                    } = &mut this.status
+                    {
+                        *current_progress = progress;
+                        cx.notify();
+                    }
+                });
+            },
+        )
+        .await
+        .with_context(|| format!("Failed to download update to {}", target_path.display()))?;
+
+        verify_downloaded_installer(&target_path, &manifest.asset)
+            .await
+            .context("Downloaded update failed integrity verification")?;
+
+        this.update(cx, |this, cx| {
+            this.status = AutoUpdateStatus::Installing {
+                version: candidate_version.clone(),
+            };
+            cx.notify();
+        });
+
+        let new_binary_path = install_release_windows(&target_path)
+            .await?
+            .context("Windows installer did not provide an update helper path")?;
+        cx.update(|cx| cx.set_restart_path(new_binary_path));
+
+        this.update(cx, |this, cx| {
+            this.set_should_show_update_notification(true, cx)
+                .detach_and_log_err(cx);
+            this.status = AutoUpdateStatus::Updated {
+                version: candidate_version,
             };
             cx.notify();
         });
@@ -993,6 +1273,176 @@ impl AutoUpdater {
             Ok(kvp.read_kvp(SHOULD_SHOW_UPDATE_NOTIFICATION_KEY)?.is_some())
         })
     }
+}
+
+fn installed_channel_from_version(version: &Version) -> UpdateChannel {
+    if version.pre.as_str().starts_with("stable.") {
+        UpdateChannel::Stable
+    } else {
+        UpdateChannel::Dev
+    }
+}
+
+fn channel_build_number(version: &Version) -> Option<u64> {
+    version.pre.as_str().rsplit('.').next()?.parse().ok()
+}
+
+fn verify_update_manifest(manifest_bytes: &[u8], signature: &[u8]) -> Result<()> {
+    anyhow::ensure!(
+        signature.len() == 64,
+        "update manifest signature has invalid length"
+    );
+    let public_key = hex::decode(NGINIZ_UPDATE_PUBLIC_KEY_HEX)?;
+    UnparsedPublicKey::new(&ED25519, public_key)
+        .verify(manifest_bytes, signature)
+        .map_err(|_| anyhow!("update manifest signature verification failed"))
+}
+
+fn github_request(url: &str) -> Result<Request<AsyncBody>> {
+    Request::get(url)
+        .follow_redirects(RedirectPolicy::FollowAll)
+        .timeout(Duration::from_secs(30))
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "nginiz-ed-updater")
+        .body(Default::default())
+        .map_err(Into::into)
+}
+
+async fn get_github_bytes(client: &Arc<HttpClientWithUrl>, url: &str) -> Result<Vec<u8>> {
+    let mut response = client.send(github_request(url)?).await?;
+    let status = response.status();
+    let mut body = Vec::new();
+    response.body_mut().read_to_end(&mut body).await?;
+    anyhow::ensure!(
+        status.is_success(),
+        "GitHub request failed with status {status}: {}",
+        String::from_utf8_lossy(&body[..body.len().min(300)])
+    );
+    Ok(body)
+}
+
+async fn fetch_latest_verified_manifest(
+    client: &Arc<HttpClientWithUrl>,
+    repo: &str,
+    channel: UpdateChannel,
+) -> Result<(UpdateManifest, String)> {
+    let url = format!("{GITHUB_API_URL}/repos/{repo}/releases?per_page=30");
+    let releases: Vec<GithubRelease> =
+        serde_json::from_slice(&get_github_bytes(client, &url).await?)
+            .context("failed to parse GitHub releases response")?;
+
+    for release in releases {
+        if release.draft
+            || release.prerelease != channel.is_prerelease()
+            || !release.tag_name.starts_with(channel.tag_prefix())
+        {
+            continue;
+        }
+        let manifest_asset = release
+            .assets
+            .iter()
+            .find(|asset| asset.name == NGINIZ_UPDATE_MANIFEST_ASSET)
+            .context("release is missing signed update manifest")?;
+        let signature_asset = release
+            .assets
+            .iter()
+            .find(|asset| asset.name == NGINIZ_UPDATE_SIGNATURE_ASSET)
+            .context("release is missing update manifest signature")?;
+        let manifest_bytes = get_github_bytes(client, &manifest_asset.browser_download_url).await?;
+        let signature = get_github_bytes(client, &signature_asset.browser_download_url).await?;
+        verify_update_manifest(&manifest_bytes, &signature)?;
+        let manifest: UpdateManifest = serde_json::from_slice(&manifest_bytes)
+            .context("failed to parse signed update manifest")?;
+        validate_manifest(&manifest, channel, &release)?;
+        let installer = release
+            .assets
+            .iter()
+            .find(|asset| asset.name == manifest.asset.name)
+            .context("release is missing the installer listed in the update manifest")?;
+        anyhow::ensure!(
+            installer.size == manifest.asset.size,
+            "installer size does not match signed update manifest"
+        );
+        return Ok((manifest, installer.browser_download_url.clone()));
+    }
+    bail!(
+        "no published release found for the {} channel",
+        channel.as_str()
+    )
+}
+
+fn validate_manifest(
+    manifest: &UpdateManifest,
+    channel: UpdateChannel,
+    release: &GithubRelease,
+) -> Result<()> {
+    anyhow::ensure!(manifest.schema == 1, "unsupported update manifest schema");
+    anyhow::ensure!(
+        manifest.channel == channel.as_str(),
+        "update manifest channel mismatch"
+    );
+    anyhow::ensure!(
+        manifest.tag == release.tag_name,
+        "update manifest tag does not match GitHub release"
+    );
+    anyhow::ensure!(
+        manifest.build_number > 0,
+        "update manifest must include a positive build number"
+    );
+    anyhow::ensure!(
+        Version::parse(&manifest.version).is_ok(),
+        "update manifest contains an invalid version"
+    );
+    anyhow::ensure!(
+        manifest.asset.size > 0
+            && manifest.asset.sha256.len() == 64
+            && manifest
+                .asset
+                .sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit()),
+        "update manifest contains invalid installer metadata"
+    );
+    anyhow::ensure!(
+        !manifest.asset.name.is_empty()
+            && !manifest.asset.name.contains('/')
+            && !manifest.asset.name.contains('\\')
+            && manifest.asset.name != "."
+            && manifest.asset.name != "..",
+        "update manifest installer name must be a plain filename"
+    );
+    Ok(())
+}
+
+async fn sha256_file(path: &Path) -> Result<String> {
+    let mut file = File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let bytes_read = file.read(&mut buffer).await?;
+        if bytes_read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..bytes_read]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+async fn verify_downloaded_installer(path: &Path, expected: &UpdateAsset) -> Result<()> {
+    let metadata = smol::fs::metadata(path).await?;
+    anyhow::ensure!(
+        metadata.len() == expected.size,
+        "installer size mismatch: expected {}, got {}",
+        expected.size,
+        metadata.len()
+    );
+    let actual = sha256_file(path).await?;
+    anyhow::ensure!(
+        actual.eq_ignore_ascii_case(&expected.sha256),
+        "installer SHA-256 mismatch: expected {}, got {actual}",
+        expected.sha256
+    );
+    Ok(())
 }
 
 async fn download_remote_server_binary(
@@ -1378,6 +1828,34 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn fork_version_identifies_channel_and_build() {
+        let dev: Version = "1.32.1-dev.42+dev.abc".parse().unwrap();
+        let stable: Version = "1.32.1-stable.7".parse().unwrap();
+        let legacy: Version = "1.32.0+dev.abc".parse().unwrap();
+        assert_eq!(installed_channel_from_version(&dev), UpdateChannel::Dev);
+        assert_eq!(
+            installed_channel_from_version(&stable),
+            UpdateChannel::Stable
+        );
+        assert_eq!(installed_channel_from_version(&legacy), UpdateChannel::Dev);
+        assert_eq!(channel_build_number(&dev), Some(42));
+        assert_eq!(channel_build_number(&stable), Some(7));
+        assert_eq!(channel_build_number(&legacy), None);
+    }
+
+    #[test]
+    fn fork_manifest_signature_verifies_and_rejects_tampering() {
+        let message = b"nginiz-ed-release-test-vector";
+        let signature =
+            hex::decode("68ef2176c336baa36121aa0073696c1e70fc02280670b0e5cae86a8601fbcf18e104c678cc6a0a55801b3368b1f8fe9fc8d1e27af3752fe497477c975d506a07")
+                .unwrap();
+        verify_update_manifest(message, &signature).unwrap();
+        let mut tampered = message.to_vec();
+        tampered[0] ^= 1;
+        assert!(verify_update_manifest(&tampered, &signature).is_err());
+    }
 
     pub(super) struct InstallOverride(pub Rc<dyn Fn(&Path, &AsyncApp) -> Result<Option<PathBuf>>>);
     impl Global for InstallOverride {}
