@@ -5,6 +5,7 @@ use gpui::{Rgba, SharedString, rgb};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use task::TaskTemplate;
+use util::shell::{Shell, ShellKind};
 
 /// Run configurations live next to the other project config files so they can be
 /// reviewed and versioned with the code.
@@ -144,7 +145,11 @@ impl RunConfiguration {
         let debug = string_field(&raw, "debug")?
             .filter(|value| !value.trim().is_empty())
             .map(SharedString::from);
-        let (command, cwd) = assemble(run_type, &raw, &args)?;
+        let shell: Shell = match raw.get("shell") {
+            None | Some(Value::Null) => Shell::System,
+            Some(value) => serde_json::from_value(value.clone())?,
+        };
+        let (command, cwd) = assemble(run_type, &raw, &args, shell.shell_kind(cfg!(windows)))?;
 
         // Round-trip through the task template so fields the form does not know
         // about (reveal target, hooks, tags) keep their task semantics.
@@ -209,6 +214,7 @@ fn assemble(
     run_type: RunType,
     raw: &Map<String, Value>,
     args: &[String],
+    shell_kind: ShellKind,
 ) -> anyhow::Result<(String, Option<String>)> {
     let before = string_field(raw, "before")?.filter(|value| !value.trim().is_empty());
     let (segments, cwd) = match run_type {
@@ -221,7 +227,20 @@ fn assemble(
         joined.push(before.trim().to_string());
     }
     joined.extend(segments);
-    Ok((joined.join(" && "), cwd))
+    Ok((join_command_segments(&joined, shell_kind), cwd))
+}
+
+fn join_command_segments(segments: &[String], shell_kind: ShellKind) -> String {
+    match shell_kind {
+        // PowerShell 5.1 does not support `&&`; keep the fail-fast contract by
+        // checking the native exit code after each prerequisite step. Cmdlets
+        // leave `$LASTEXITCODE` unset, so only a non-null, non-zero code stops
+        // the chain; otherwise a cmdlet `before` step would skip the launch.
+        ShellKind::PowerShell => segments.join(
+            "; if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; ",
+        ),
+        _ => segments.join(&format!(" {} ", shell_kind.sequential_and_commands_separator())),
+    }
 }
 
 fn command_segments(
@@ -392,7 +411,19 @@ fn spring_boot_segments(
                 run.push(jvm_options.trim().to_string());
             }
             run.push("-jar".to_string());
-            run.push(quote_argument(jar_path.trim()));
+            let jar_path = jar_path.trim();
+            let jar_argument = if is_absolute_path(jar_path)
+                || jar_path.starts_with("$ZED_WORKTREE_ROOT")
+                || jar_path.starts_with("${ZED_WORKTREE_ROOT}")
+            {
+                jar_path.to_string()
+            } else {
+                format!(
+                    "$ZED_WORKTREE_ROOT/{}",
+                    jar_path.trim_start_matches("./").replace('\\', "/")
+                )
+            };
+            run.push(quote_argument(&jar_argument));
             if !profiles.trim().is_empty() {
                 run.push(quote_argument(&format!(
                     "--spring.profiles.active={}",
@@ -404,6 +435,17 @@ fn spring_boot_segments(
         }
     }
     Ok((segments, Some(cwd)))
+}
+
+fn is_absolute_path(path: &str) -> bool {
+    if PathBuf::from(path).is_absolute() || path.starts_with('/') || path.starts_with("\\\\") {
+        return true;
+    }
+    let bytes = path.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
 }
 
 fn maven_project_args(module: &str) -> Vec<String> {

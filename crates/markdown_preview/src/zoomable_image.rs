@@ -161,7 +161,7 @@ impl RenderOnce for ZoomableImage {
 
         viewport
             .cursor(cursor)
-            .when(can_pan, |this| this.occlude())
+            .when(can_pan, |this| this.block_mouse_except_scroll())
             .on_scroll(move |event: &ScrollEvent, _window, cx| {
                 if !(event.modifiers.control || event.modifiers.platform) {
                     return;
@@ -322,8 +322,9 @@ mod interaction_tests {
 
     use gpui::{
         App, Context, Entity, ImageSource, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-        MouseUpEvent, ParentElement, Render, RenderImage, ScrollDelta, ScrollEvent, ScrollSource,
-        Styled, TestAppContext, TouchPhase, VisualTestContext, Window, div, img, point, px, size,
+        MouseUpEvent, ParentElement, Render, RenderImage, ScrollDelta, ScrollEvent, ScrollHandle,
+        ScrollSource, StatefulInteractiveElement, Styled, TestAppContext, TouchPhase,
+        VisualTestContext, Window, div, img, point, px, size,
     };
     use markdown::{Markdown, MarkdownElement, MarkdownStyle};
     use util::ResultExt;
@@ -396,6 +397,80 @@ mod interaction_tests {
 
         let state = states.borrow().get(&7).copied().expect("image state");
         assert!(state.zoom > 1.0, "control+wheel should zoom in");
+    }
+
+    struct ScrollableZoomView {
+        states: ImageZoomStates,
+        scroll_handle: ScrollHandle,
+    }
+
+    impl Render for ScrollableZoomView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let states = self.states.clone();
+            let state = states.borrow().get(&7).copied().unwrap_or_default();
+            div()
+                .id("scrollable-zoom-test-container")
+                .size(px(300.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll_handle)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(div().h(px(800.)).child(ZoomableImage {
+                            key: 7,
+                            state,
+                            background: None,
+                            child: div().size(px(200.)).into_any_element(),
+                            states,
+                            on_notify: Rc::new(|_cx: &mut App| {}),
+                            link_url: None,
+                            on_link_click: None,
+                        }))
+                        .child(div().h(px(800.))),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn plain_wheel_over_zoomed_image_scrolls_the_outer_container(cx: &mut TestAppContext) {
+        let states: ImageZoomStates = Rc::new(RefCell::new(HashMap::default()));
+        states.borrow_mut().insert(
+            7,
+            ImageZoomState {
+                zoom: 2.0,
+                pan: Point::default(),
+                base_size: Some(size(px(200.), px(200.))),
+                ..Default::default()
+            },
+        );
+        let scroll_handle = ScrollHandle::new();
+        let (_, cx) = cx.add_window_view(|_, _| ScrollableZoomView {
+            states: states.clone(),
+            scroll_handle: scroll_handle.clone(),
+        });
+        cx.run_until_parked();
+
+        let before = scroll_handle.offset();
+        cx.simulate_event(ScrollEvent {
+            position: point(px(50.), px(50.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        });
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+
+        let state = states.borrow().get(&7).copied().expect("image state");
+        assert_eq!(state.zoom, 2.0, "plain wheel must not zoom the image");
+        let after = scroll_handle.offset();
+        assert!(
+            after.y < before.y,
+            "plain wheel over a zoomed image should scroll the outer preview: before {before:?}, after {after:?}"
+        );
     }
 
     #[gpui::test]

@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use gpui::{App, ElementId, IntoElement, RenderOnce, SharedString};
-use heck::ToTitleCase as _;
 use ui::{
     ButtonSize, ContextMenu, Disableable as _, DropdownMenu, DropdownStyle, FluentBuilder as _,
     IconPosition, px,
@@ -12,7 +11,6 @@ pub struct EnumVariantDropdown {
     id: ElementId,
     selected_index: usize,
     labels: Vec<SharedString>,
-    should_do_title_case: bool,
     tab_index: Option<isize>,
     disabled: bool,
     aria_label: Option<SharedString>,
@@ -50,18 +48,12 @@ impl EnumVariantDropdown {
             id: id.into(),
             selected_index,
             labels,
-            should_do_title_case: true,
             tab_index: None,
             disabled: false,
             aria_label: None,
             aria_description: None,
             on_change: Rc::new(on_change),
         }
-    }
-
-    pub fn title_case(mut self, title_case: bool) -> Self {
-        self.should_do_title_case = title_case;
-        self
     }
 
     pub fn tab_index(mut self, tab_index: isize) -> Self {
@@ -98,11 +90,7 @@ impl RenderOnce for EnumVariantDropdown {
                 for (index, label) in self.labels.iter().enumerate() {
                     let on_change = self.on_change.clone();
                     menu = menu.toggleable_entry(
-                        if self.should_do_title_case {
-                            label.as_ref().to_title_case()
-                        } else {
-                            label.to_string()
-                        },
+                        label.to_string(),
                         index == self.selected_index,
                         IconPosition::End,
                         None,
@@ -117,11 +105,7 @@ impl RenderOnce for EnumVariantDropdown {
 
         DropdownMenu::new(
             self.id,
-            if self.should_do_title_case {
-                current_value_label.as_ref().to_title_case()
-            } else {
-                current_value_label.to_string()
-            },
+            current_value_label.to_string(),
             context_menu,
         )
         .when_some(self.aria_label, |this, label| this.aria_label(label))
