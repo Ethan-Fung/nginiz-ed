@@ -6,9 +6,12 @@ only then made public. A published release is never modified in place.
 """
 
 import argparse
+import http.client
 import json
 import os
+import ssl
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -137,8 +140,23 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as error:
-        print(f"ERROR: {error}", file=sys.stderr)
-        raise
+    for attempt in range(4):
+        try:
+            main()
+            break
+        except (
+            urllib.error.URLError,
+            http.client.HTTPException,
+            ConnectionError,
+            TimeoutError,
+            ssl.SSLError,
+        ) as error:
+            if attempt == 3:
+                print(f"ERROR: {error}", file=sys.stderr)
+                raise
+            delay = 5 * (attempt + 1)
+            print(f"Transient GitHub error: {error}; retrying in {delay}s", flush=True)
+            time.sleep(delay)
+        except Exception as error:
+            print(f"ERROR: {error}", file=sys.stderr)
+            raise
