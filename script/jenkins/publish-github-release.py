@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish immutable, signed nginiz-ed assets to GitHub Releases.
+"""Publish immutable, signed Nginized assets to GitHub Releases.
 
 The release is created as a draft, all assets are uploaded and verified, and
 only then made public. A published release is never modified in place.
@@ -87,9 +87,9 @@ def main() -> None:
         release = existing
     else:
         notes = (
-            f"Automated {channel} build of `nginiz-ed-dev` at `{commit}`."
+            f"Automated {channel} build of Nginized from `nginiz-ed-dev` at `{commit}`."
             if channel == "dev"
-            else f"Automated stable build from `main` at `{commit}`."
+            else f"Automated stable build of Nginized from `main` at `{commit}`."
         )
         if os.environ.get("BUILD_URL"):
             notes += f"\n\nJenkins: {os.environ['BUILD_URL']}"
@@ -99,7 +99,7 @@ def main() -> None:
             {
                 "tag_name": tag,
                 "target_commitish": commit,
-                "name": f"nginiz-ed {args.version} ({'dev' if channel == 'dev' else 'stable'})",
+                "name": f"Nginized {args.version} ({'dev' if channel == 'dev' else 'stable'})",
                 "body": notes,
                 "draft": True,
                 "prerelease": prerelease,

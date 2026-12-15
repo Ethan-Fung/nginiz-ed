@@ -156,14 +156,14 @@ package_artifacts() {
     commit="$(git -C "$ZED_WIN_REPO_ROOT" rev-parse --short HEAD)"
     branch="$(git -C "$ZED_WIN_REPO_ROOT" rev-parse --abbrev-ref HEAD)"
     cat >"$out/BUILD_INFO.txt" <<EOF
-nginiz-ed (Zed) Windows 11 x64 portable build
+Nginized Windows 11 x64 portable build
 Branch: $branch
 Commit: $commit
 Built:  $(date -u '+%Y-%m-%d %H:%M:%S UTC')
 Toolchain: Rust $RUSTUP_TOOLCHAIN, $ZED_WIN_TARGET, LLVM 19.1.7, cargo-xwin
 EOF
     cat >"$out/README.txt" <<'EOF'
-Zed for Windows x64 (portable build)
+Nginized for Windows x64 (portable build)
 
 Run Zed.exe to start the editor.
 

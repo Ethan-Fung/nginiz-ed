@@ -44,7 +44,7 @@ cp -f "$installer" "$out_dir/$installer_name"
 cp -f "$remote_src" "$out_dir/$remote_name"
 
 {
-    echo "nginiz-ed Windows x64 release artifacts"
+    echo "Nginized Windows x64 release artifacts"
     echo "Channel: $channel"
     echo "Version: $version"
     echo "Tag:     $tag"

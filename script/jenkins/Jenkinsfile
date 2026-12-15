@@ -114,13 +114,13 @@ pipeline {
 
     post {
         success {
-            echo "构建成功：nginiz-ed ${env.VERSION}（${env.NGINIZ_CHANNEL}，Windows x64）"
+            echo "构建成功：Nginized ${env.VERSION}（${env.NGINIZ_CHANNEL}，Windows x64）"
         }
         unstable {
-            echo "构建结果为 unstable：nginiz-ed ${env.VERSION}"
+            echo "构建结果为 unstable：Nginized ${env.VERSION}"
         }
         failure {
-            echo "构建失败：nginiz-ed ${env.VERSION}，请查看上方日志"
+            echo "构建失败：Nginized ${env.VERSION}，请查看上方日志"
         }
         always {
             sh 'ls -lh dist 2>/dev/null || true'

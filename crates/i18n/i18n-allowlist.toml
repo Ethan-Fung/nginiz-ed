@@ -4,6 +4,7 @@
 # 这些是「保留英文」清单，不是漏翻的豁免；新增条目需要说明理由。
 
 untranslated = [
+    "Nginized",
     "Zed",
     "Zed Twitter",
     "GitHub",

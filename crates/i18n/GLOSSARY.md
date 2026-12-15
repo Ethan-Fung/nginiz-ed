@@ -36,7 +36,7 @@
 
 ## 保留英文
 
-- 产品名与组织名：Zed、GitHub、GitLab、OpenAI、Anthropic、Microsoft 等。
+- 产品名与组织名：Nginized（本软件显示名）、Zed（上游服务与组织名）、GitHub、GitLab、OpenAI、Anthropic、Microsoft 等。
 - 技术缩写：LSP、JSON、API、URL、HTTP、HTML、CSS、AI、GPU、CPU、RPC、DAP、ACP、WASM。
 - 文件路径、代码、命令、键位组合、设置 JSON path、action id、扩展名、语言名（Rust、TypeScript 等）。
 - 用户内容与外部来源文本（见 L2 业务规则 R10）。

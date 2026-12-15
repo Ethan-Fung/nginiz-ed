@@ -353,7 +353,7 @@ impl Render for Onboarding {
                                     .child(
                                         v_flex()
                                             .child(
-                                                Headline::new(tr!("Welcome to Zed"))
+                                                Headline::new(tr!("Welcome to Nginized"))
                                                     .size(HeadlineSize::Small),
                                             )
                                             .child(
