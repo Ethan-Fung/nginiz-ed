@@ -40,6 +40,9 @@ pub static RELEASE_CHANNEL: LazyLock<ReleaseChannel> =
         _ => panic!("invalid release channel {}", *RELEASE_CHANNEL_NAME),
     });
 
+/// The product name shown to users, independent of the release channel.
+pub const PRODUCT_NAME: &str = "Nginized";
+
 /// The app identifier for the current release channel, Windows only.
 #[cfg(target_os = "windows")]
 pub fn app_identifier() -> &'static str {
@@ -291,7 +294,12 @@ impl FromStr for ReleaseChannel {
 
 #[cfg(test)]
 mod tests {
-    use super::ReleaseChannel;
+    use super::{PRODUCT_NAME, ReleaseChannel};
+
+    #[test]
+    fn test_product_name_is_nginized() {
+        assert_eq!(PRODUCT_NAME, "Nginized");
+    }
 
     #[test]
     fn test_docs_url_for_release_channel() {

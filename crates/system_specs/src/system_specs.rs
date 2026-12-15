@@ -1,7 +1,7 @@
 pub use gpui::GpuSpecs;
 use gpui::{App, AppContext as _, Task, Window, actions};
 use human_bytes::human_bytes;
-use release_channel::{AppCommitSha, AppVersion, ReleaseChannel};
+use release_channel::{AppCommitSha, AppVersion, PRODUCT_NAME, ReleaseChannel};
 use semver::Version;
 use serde::Serialize;
 use std::{env, fmt::Display};
@@ -60,7 +60,7 @@ impl SystemSpecs {
         cx.background_spawn(async move {
             SystemSpecs {
                 app_version,
-                release_channel: release_channel.display_name(),
+                release_channel: release_channel.dev_name(),
                 bundle_type,
                 os_name,
                 os_version,
@@ -92,7 +92,7 @@ impl SystemSpecs {
 
         Self {
             app_version: app_version.to_string(),
-            release_channel: release_channel.display_name(),
+            release_channel: release_channel.dev_name(),
             os_name,
             os_version,
             memory,
@@ -108,7 +108,8 @@ impl Display for SystemSpecs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let os_information = format!("OS: {} {}", self.os_name, self.os_version);
         let app_version_information = format!(
-            "Zed: v{} ({}) {}{}",
+            "{}: v{} ({}) {}{}",
+            PRODUCT_NAME,
             self.app_version,
             match &self.commit_sha {
                 Some(commit_sha) => format!("{} {}", self.release_channel, commit_sha),

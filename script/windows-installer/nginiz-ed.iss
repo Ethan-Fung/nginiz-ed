@@ -1,22 +1,24 @@
-; nginiz-ed per-user Windows installer.
+; Nginized per-user Windows installer.
 ;
 ; Fresh installs write the application directly to {app}. Silent updates run
 ; with /VERYSILENT /update=true: new binaries are staged under {app}\install
 ; and a marker is written to {app}\updates\versions.txt so that
 ; auto_update_helper.exe can swap them after the running editor exits.
+; Keep the AppId, install directory, and executable names stable so existing
+; installations can update in place.
 
 [Setup]
 AppId={{9D7B3C2A-5E61-4F0B-A8D2-6E67696E697A}
-AppName=nginiz-ed
-AppVerName=nginiz-ed {#AppVersion}
-AppPublisher=nginiz-ed
+AppName=Nginized
+AppVerName=Nginized {#AppVersion}
+AppPublisher=Nginized
 AppVersion={#AppVersion}
 VersionInfoVersion={#VersionInfoVersion}
 VersionInfoProductVersion={#VersionInfoVersion}
-VersionInfoProductName=nginiz-ed
-VersionInfoDescription=nginiz-ed installer
+VersionInfoProductName=Nginized
+VersionInfoDescription=Nginized installer
 DefaultDirName={localappdata}\Programs\nginiz-ed
-DefaultGroupName=nginiz-ed
+DefaultGroupName=Nginized
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
 AllowNoIcons=yes
@@ -46,6 +48,11 @@ Type: filesandordirs; Name: "{app}\old"
 Type: filesandordirs; Name: "{app}\x64"
 Type: filesandordirs; Name: "{app}\arm64"
 
+[InstallDelete]
+; Remove only the shortcuts created by releases that used the lowercase name.
+Type: files; Name: "{userprograms}\nginiz-ed\nginiz-ed.lnk"
+Type: files; Name: "{userdesktop}\nginiz-ed.lnk"
+
 [Files]
 Source: "{#ResourcesDir}\Zed.exe"; DestDir: "{code:GetInstallDir}"; Flags: ignoreversion
 Source: "{#ResourcesDir}\bin\*"; DestDir: "{code:GetInstallDir}\bin"; Flags: ignoreversion
@@ -55,11 +62,11 @@ Source: "{#ResourcesDir}\arm64\OpenConsole.exe"; DestDir: "{code:GetInstallDir}\
 Source: "{#ResourcesDir}\tools\auto_update_helper.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\nginiz-ed"; Filename: "{app}\Zed.exe"
-Name: "{autodesktop}\nginiz-ed"; Filename: "{app}\Zed.exe"; Tasks: desktopicon
+Name: "{group}\Nginized"; Filename: "{app}\Zed.exe"
+Name: "{autodesktop}\Nginized"; Filename: "{app}\Zed.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Zed.exe"; Description: "{cm:LaunchProgram,nginiz-ed}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Zed.exe"; Description: "{cm:LaunchProgram,Nginized}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function SwitchHasValue(const Name, Value: String): Boolean;
@@ -89,5 +96,7 @@ begin
   begin
     if IsUpdating() then
       SaveStringToFile(ExpandConstant('{app}\updates\versions.txt'), '{#AppVersion}' + #13#10, True);
+    { Only removes the old Start Menu group when it is already empty. }
+    RemoveDir(ExpandConstant('{userprograms}\nginiz-ed'));
   end;
 end;

@@ -69,10 +69,10 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
 
     vec![
         Menu {
-            name: tr!("Zed"),
+            name: tr!("Nginized"),
             disabled: false,
             items: vec![
-                MenuItem::action(tr!("About Zed"), zed_actions::About),
+                MenuItem::action(tr!("About Nginized"), zed_actions::About),
                 MenuItem::action(tr!("Check for Updates"), auto_update::Check),
                 MenuItem::action(tr!("Use Development Update Channel"), auto_update::UseDevChannel),
                 MenuItem::action(tr!("Use Stable Update Channel"), auto_update::UseStableChannel),
@@ -106,13 +106,13 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
                 MenuItem::action(tr!("Install CLI"), install_cli::InstallCliBinary),
                 MenuItem::separator(),
                 #[cfg(target_os = "macos")]
-                MenuItem::action(tr!("Hide Zed"), super::Hide),
+                MenuItem::action(tr!("Hide Nginized"), super::Hide),
                 #[cfg(target_os = "macos")]
                 MenuItem::action(tr!("Hide Others"), super::HideOthers),
                 #[cfg(target_os = "macos")]
                 MenuItem::action(tr!("Show All"), super::ShowAll),
                 MenuItem::separator(),
-                MenuItem::action(tr!("Quit Zed"), Quit),
+                MenuItem::action(tr!("Quit Nginized"), Quit),
             ],
         },
         Menu {

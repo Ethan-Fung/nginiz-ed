@@ -39,14 +39,19 @@ fn product_version() -> String {
 const ICON_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../zed/resources/windows");
 const MANIFEST_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/resources/manifest.xml");
 
+fn display_product_name(_channel: &str) -> &'static str {
+    "Nginized"
+}
+
 pub fn compile(manifest: bool) -> Result<(), Box<dyn std::error::Error>> {
     let channel = option_env!("RELEASE_CHANNEL").unwrap_or("dev");
-    let (icon_filename, product_name) = match channel {
-        "stable" => ("app-icon.ico", "Zed"),
-        "preview" => ("app-icon-preview.ico", "Zed Preview"),
-        "nightly" => ("app-icon-nightly.ico", "Zed Nightly"),
-        _ => ("app-icon-dev.ico", "Zed Dev"),
+    let icon_filename = match channel {
+        "stable" => "app-icon.ico",
+        "preview" => "app-icon-preview.ico",
+        "nightly" => "app-icon-nightly.ico",
+        _ => "app-icon-dev.ico",
     };
+    let product_name = display_product_name(channel);
     let icon = std::path::PathBuf::from(ICON_DIR).join(icon_filename);
     let icon_escaped = icon.to_string_lossy().replace('\\', "\\\\");
 
@@ -126,4 +131,20 @@ END
         .unwrap();
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_product_name;
+
+    #[test]
+    fn product_name_is_nginized_for_every_channel() {
+        for channel in ["stable", "preview", "nightly", "dev", "unknown", ""] {
+            assert_eq!(
+                display_product_name(channel),
+                "Nginized",
+                "unexpected product name for channel {channel:?}"
+            );
+        }
+    }
 }
