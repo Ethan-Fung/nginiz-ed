@@ -56,8 +56,11 @@ preflight() {
 }
 
 apply_patches() {
-    log "Applying cross-compilation patches"
+    log "Checking cross-compilation patches"
     local patch
+    # Patch files are only for changes not yet in the tree. Once a change is
+    # committed, delete its patch: reverse --check stops matching as soon as
+    # a later commit edits nearby context, which would abort every build.
     for patch in "$SCRIPT_DIR"/patches/*.patch; do
         [[ -f "$patch" ]] || continue
         if git -C "$ZED_WIN_REPO_ROOT" apply --check "$patch" 2>/dev/null; then
