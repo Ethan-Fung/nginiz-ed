@@ -17,12 +17,10 @@ The first-party interface defaults to Simplified Chinese. Prebuilt packages curr
 
 Nginized keeps the upstream editing, language-server, agent, collaboration, and remote-development foundation, and adds workflow-focused changes:
 
-- **Review in place** — Markdown preview with text zoom, local images, in-place image zoom and pan, and draggable content-width handles; SVG preview with a configurable backdrop and a quick switch back to source.
-- **Read references without leaving the editor** — Find All References opens a file-list popup with a read-only preview of each result.
-- **Configure the project panel for your habits** — Single-click selects and double-click opens by default, with an option to restore single-click open.
-- **Run and debug locally** — Typed run configurations for generic commands, npm, and Spring Boot projects, including optional pre-launch builds; a run window with one tab per instance; run and debug controls bound to scenarios in `.zed/debug.json`.
+- **Human-computer interaction built for daily review and verification** — In the Project Panel, single-click selects and double-click opens by default, with an option to restore single-click open; Ctrl/Cmd-click multi-select, Shift range selection, drag, context menus, and keyboard navigation keep their familiar behavior. Find All References opens a file list beside a read-only preview: click a file to preview it, double-click or press `Enter` to open it at the use, use `↑`/`↓` to switch files, and press `Esc` to dismiss. Top-bar run controls reflect live state, and each running instance has its own tab in the Run window, whose toolbar provides stop, rerun, clear, scroll-to-end, timestamp, and close-others/all actions.
+- **Interface optimization** — Markdown preview supports overall text zoom (`Ctrl+=` / `Ctrl+-` / `Ctrl+0`), local images, in-place image zoom and left-drag panning, plus draggable reading-width handles that stay hidden until the pointer approaches. SVG files open in preview by default with a configurable backdrop and a switch back to source. The IDEA-style run configuration dialog groups entries by type with theme-foreground type icons and normal foreground labels for readability; unsaved edits are tracked, Apply is enabled only when something changed, and clicking outside the dialog does not discard your work.
+- **Run and debug locally** — Typed run configurations for generic commands, npm, and Spring Boot projects, including optional pre-launch builds; run and debug controls bound to scenarios in `.zed/debug.json`.
 - **Chinese-first by default** — First-party user-facing copy is localized to Simplified Chinese and the UI starts in Chinese.
-- **Signed updates** — Windows releases use Ed25519-signed update manifests delivered through GitHub Releases.
 
 ## Installation
 
