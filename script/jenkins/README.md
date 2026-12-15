@@ -52,3 +52,5 @@ GitHub webhook 触发为主，`pollSCM` 每两分钟兜底；Gitee 触发器不�
 - 客户端日志关键字：`Auto Update: checking GitHub`、`update manifest signature verification failed`、
   `installer SHA-256 mismatch`。
 - 更新助手日志：安装目录 `tools/auto_update_helper.log`。
+- 更新助手启动时必须能加载自身图标资源；交叉编译时由 `crates/auto_update_helper/build.rs`
+  按目标平台嵌入 Windows 资源。若日志出现 `unable to load icon file`，先检查该构建脚本是否生效。
