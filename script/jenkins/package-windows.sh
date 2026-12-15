@@ -51,9 +51,6 @@ cp -f "$remote_src" "$out_dir/$remote_name"
     echo "Branch:  ${GIT_BRANCH_NAME:-$(git rev-parse --abbrev-ref HEAD)}"
     echo "Commit:  $commit"
     echo "Built:   $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-    if [[ -n "${BUILD_URL:-}" ]]; then
-        echo "CI job:  $BUILD_URL"
-    fi
     echo
     echo "Contents:"
     echo "  $installer_name  per-user installer / automatic update payload"

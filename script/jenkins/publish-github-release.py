@@ -91,8 +91,6 @@ def main() -> None:
             if channel == "dev"
             else f"Automated stable build from `main` at `{commit}`."
         )
-        if os.environ.get("BUILD_URL"):
-            notes += f"\n\nJenkins: {os.environ['BUILD_URL']}"
         release = request(
             "POST",
             f"{api}/releases",
