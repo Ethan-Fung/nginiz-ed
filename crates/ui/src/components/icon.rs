@@ -135,6 +135,11 @@ pub fn git_hosting_provider_icon(provider_name: &str) -> IconName {
 enum IconSource {
     /// An SVG embedded in the Zed binary.
     Embedded(SharedString),
+    /// A polychrome SVG embedded in the Zed binary.
+    ///
+    /// Unlike [`IconSource::Embedded`], this is rasterized as an image so its
+    /// original colors are preserved instead of being replaced by `text_color`.
+    EmbeddedImage(SharedString),
     /// An image file located at the specified path.
     ///
     /// Currently our SVG renderer is missing support for rendering polychrome SVGs.
@@ -151,6 +156,7 @@ pub struct Icon {
     color: Color,
     group_hover_color: Option<Color>,
     size: Rems,
+    opacity: f32,
     transformation: Transformation,
     rotation_period: Option<Duration>,
 }
@@ -162,17 +168,21 @@ impl Icon {
             color: Color::default(),
             group_hover_color: None,
             size: IconSize::default().rems(),
+            opacity: 1.,
             transformation: Transformation::default(),
             rotation_period: None,
         }
     }
 
     /// Create an icon from a path. Uses a heuristic to determine if it's embedded or external:
+    /// - Paths starting with "icons/color/" are treated as embedded polychrome images
     /// - Paths starting with "icons/" are treated as embedded SVGs
     /// - Other paths are treated as external raster images (from icon themes)
     pub fn from_path(path: impl Into<SharedString>) -> Self {
         let path = path.into();
-        let source = if path.starts_with("icons/") {
+        let source = if path.starts_with("icons/color/") {
+            IconSource::EmbeddedImage(path)
+        } else if path.starts_with("icons/") {
             IconSource::Embedded(path)
         } else {
             IconSource::External(Arc::from(PathBuf::from(path.as_ref())))
@@ -182,6 +192,7 @@ impl Icon {
             color: Color::default(),
             group_hover_color: None,
             size: IconSize::default().rems(),
+            opacity: 1.,
             transformation: Transformation::default(),
             rotation_period: None,
         }
@@ -193,6 +204,7 @@ impl Icon {
             color: Color::default(),
             group_hover_color: None,
             size: IconSize::default().rems(),
+            opacity: 1.,
             transformation: Transformation::default(),
             rotation_period: None,
         }
@@ -230,6 +242,13 @@ impl Icon {
         self.size = size;
         self
     }
+
+    /// Controls the opacity of polychrome embedded images. Monochrome SVGs keep
+    /// using their tint color so existing theme-based disabled styling is unchanged.
+    pub(crate) fn opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
+        self
+    }
 }
 
 impl Transformable for Icon {
@@ -250,6 +269,13 @@ impl RenderOnce for Icon {
         let color = self.color.color(cx);
         let svg = match self.source {
             IconSource::Embedded(path) => svg().path(path),
+            IconSource::EmbeddedImage(path) => {
+                return img(path)
+                    .size(self.size)
+                    .flex_none()
+                    .opacity(self.opacity)
+                    .into_any_element();
+            }
             IconSource::ExternalSvg(path) => svg().external_path(path),
             IconSource::External(path) => {
                 return img(path)

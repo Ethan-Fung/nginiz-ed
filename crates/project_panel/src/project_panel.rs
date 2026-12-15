@@ -92,6 +92,11 @@ use crate::{
 
 const PROJECT_PANEL_KEY: &str = "ProjectPanel";
 const NEW_ENTRY_ID: ProjectEntryId = ProjectEntryId::MAX;
+const PROJECT_PANEL_ICON_SIDE: f32 = 20.;
+
+fn project_panel_icon_size() -> IconSize {
+    IconSize::Custom(rems_from_px(PROJECT_PANEL_ICON_SIDE))
+}
 
 struct VisibleEntriesForWorktree {
     worktree_id: WorktreeId,
@@ -6765,14 +6770,18 @@ impl ProjectPanel {
                         },
                     )
                     .map(|this| {
+                        let icon_size = project_panel_icon_size();
                         let decoration_color =
                             entry_diagnostic_aware_icon_decoration_and_color(diagnostic_severity)
                                 .map(|(_, color)| color);
                         let decorated = |glyph: SharedString,
                                          decoration_kind: IconDecorationKind,
-                                         color: Color| {
+                                         color: Color,
+                                         glyph_size: IconSize| {
                             DecoratedIcon::new(
-                                Icon::from_path(glyph).color(Color::Muted),
+                                Icon::from_path(glyph)
+                                    .size(glyph_size)
+                                    .color(Color::Muted),
                                 Some(
                                     IconDecoration::new(decoration_kind, bg_color, cx)
                                         .group_name(Some(GROUP_NAME.into()))
@@ -6790,10 +6799,19 @@ impl ProjectPanel {
                         let icon_slot = if let Some(icon) = &icon {
                             Some(match diagnostic_mark.zip(decoration_color) {
                                 Some((DiagnosticMark::OnIcon(decoration_kind), color)) => {
-                                    div().child(decorated(icon.clone(), decoration_kind, color))
+                                    div().child(decorated(
+                                        icon.clone(),
+                                        decoration_kind,
+                                        color,
+                                        icon_size,
+                                    ))
                                 }
                                 _ => h_flex()
-                                    .child(Icon::from_path(icon.to_string()).color(Color::Muted)),
+                                    .child(
+                                        Icon::from_path(icon.to_string())
+                                            .size(icon_size)
+                                            .color(Color::Muted),
+                                    ),
                             })
                         } else if let Some(DiagnosticMark::Standalone(icon_name)) = diagnostic_mark
                         {
@@ -6802,7 +6820,7 @@ impl ProjectPanel {
                                     .map_or(Color::Error, |(_, color)| color);
                             Some(
                                 h_flex()
-                                    .size(IconSize::default().rems())
+                                    .size(icon_size.rems())
                                     .child(Icon::new(icon_name).color(color).size(IconSize::Small)),
                             )
                         } else if chevron.is_some() {
@@ -6811,7 +6829,7 @@ impl ProjectPanel {
                         } else {
                             Some(
                                 h_flex()
-                                    .size(IconSize::default().rems())
+                                    .size(icon_size.rems())
                                     .invisible()
                                     .flex_none(),
                             )
@@ -6820,9 +6838,15 @@ impl ProjectPanel {
                         let chevron =
                             chevron.map(|chevron| match diagnostic_mark.zip(decoration_color) {
                                 Some((DiagnosticMark::OnChevron(decoration_kind), color)) => {
-                                    decorated(chevron, decoration_kind, color)
+                                    decorated(
+                                        chevron,
+                                        decoration_kind,
+                                        color,
+                                        IconSize::Medium,
+                                    )
                                 }
                                 _ => Icon::from_path(chevron)
+                                    .size(IconSize::Medium)
                                     .color(Color::Muted)
                                     .into_any_element(),
                             });
@@ -6837,7 +6861,7 @@ impl ProjectPanel {
                                     .gap_0p5()
                                     .child(
                                         h_flex()
-                                            .size(IconSize::default().rems())
+                                            .size(IconSize::Medium.rems())
                                             .invisible()
                                             .flex_none(),
                                     )
@@ -8285,6 +8309,7 @@ impl Render for ProjectPanel {
 impl Render for DraggedProjectEntryView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui_font = ThemeSettings::get_global(cx).ui_font.clone();
+        let icon_size = project_panel_icon_size();
         h_flex()
             .font(ui_font)
             .pl(self.click_offset.x + px(12.))
@@ -8306,10 +8331,12 @@ impl Render for DraggedProjectEntryView {
                                 h_flex()
                                     .gap_0p5()
                                     .when_some(self.chevron.clone(), |this, chevron| {
-                                        this.child(Icon::from_path(chevron))
+                                        this.child(
+                                            Icon::from_path(chevron).size(IconSize::Medium),
+                                        )
                                     })
                                     .when_some(self.icon.clone(), |this, icon| {
-                                        this.child(Icon::from_path(icon))
+                                        this.child(Icon::from_path(icon).size(icon_size))
                                     }),
                             )
                             .child(Label::new(self.filename.clone()))
