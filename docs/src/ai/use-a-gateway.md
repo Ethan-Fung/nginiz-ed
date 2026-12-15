@@ -1,6 +1,6 @@
 ---
-title: Use a Gateway - Zed
-description: Configure OpenRouter, Vercel AI Gateway, Amazon Bedrock, and other gateway or cloud model platforms in Zed.
+title: Use a Gateway - Nginized
+description: Configure OpenRouter, Vercel AI Gateway, Amazon Bedrock, and other gateway or cloud model platforms in Nginized.
 ---
 
 # Use a Gateway
@@ -23,7 +23,7 @@ Use OpenRouter when you want to route Zed AI features through OpenRouter.
 3. Open **Settings → AI → LLM Providers** with {#action agent::OpenSettings} and find the OpenRouter row.
 4. Enter your OpenRouter API key.
 
-Zed also reads `OPENROUTER_API_KEY` from the local Zed process environment.
+Nginized also reads `OPENROUTER_API_KEY` from the local Nginized process environment.
 
 When using OpenRouter as your assistant provider, explicitly select a model in your settings:
 
@@ -109,7 +109,7 @@ Use Vercel AI Gateway when you want to route Zed AI features through Vercel.
 2. Open **Settings → AI → LLM Providers** with {#action agent::OpenSettings} and find the Vercel AI Gateway row.
 3. Enter your Vercel AI Gateway API key.
 
-Zed also reads `VERCEL_AI_GATEWAY_API_KEY` from the local Zed process environment.
+Nginized also reads `VERCEL_AI_GATEWAY_API_KEY` from the local Nginized process environment.
 
 You can set a custom endpoint for Vercel AI Gateway in settings:
 
@@ -125,7 +125,7 @@ You can set a custom endpoint for Vercel AI Gateway in settings:
 
 ## Amazon Bedrock {#amazon-bedrock}
 
-Use Amazon Bedrock when you want model access through AWS. Zed lists the models that have an [inference profile](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles.html) in your Region.
+Use Amazon Bedrock when you want model access through AWS. Nginized lists the models that have an [inference profile](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles.html) in your Region.
 
 Bedrock supports models that support streaming tool use. See [Amazon Bedrock's Tool Use documentation](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference-supported-models-features.html).
 
@@ -136,9 +136,9 @@ Your AWS credentials need these permissions:
 - `bedrock:ListInferenceProfiles`
 - `bedrock:ListFoundationModels`
 
-Without the two `List` permissions, Zed offers the models that [models.dev](https://models.dev) lists for your Region.
+Without the two `List` permissions, Nginized offers the models that [models.dev](https://models.dev) lists for your Region.
 
-Bedrock supports Zed-prefixed AWS environment variables so Zed does not override or consume your normal AWS credentials:
+Bedrock supports Zed-prefixed AWS environment variables (retained as `ZED_*` compatibility identifiers) so Nginized does not override or consume your normal AWS credentials:
 
 - `ZED_ACCESS_KEY_ID`
 - `ZED_SECRET_ACCESS_KEY`
@@ -183,9 +183,9 @@ The API key itself is stored in the system keychain, not in `settings.json`.
 
 ### Bedrock Cross-Region Inference {#bedrock-cross-region-inference}
 
-Zed uses [Cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/cross-region-inference.html) for Bedrock on a best-effort basis.
+Nginized uses [Cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/cross-region-inference.html) for Bedrock on a best-effort basis.
 
-By default, Zed uses regional inference profiles. To opt into global profiles, add `allow_global`:
+By default, Nginized uses regional inference profiles. To opt into global profiles, add `allow_global`:
 
 ```json [settings]
 {
@@ -219,7 +219,7 @@ Some AWS environments require a guardrail on every Bedrock API call. Add `guardr
 
 ### Custom Bedrock Models {#bedrock-custom-models}
 
-Add models that Zed does not list with `available_models`. Use the Bedrock model ID as `name`, including a region prefix when you want a specific inference profile:
+Add models that Nginized does not list with `available_models`. Use the Bedrock model ID as `name`, including a region prefix when you want a specific inference profile:
 
 ```json [settings]
 {
@@ -274,7 +274,7 @@ To send Bedrock Converse requests to a proxy or gateway instead of AWS, set `end
 
 [Mantle models](#bedrock-mantle-models) are called through a different service with a different request shape, so they ignore `endpoint_url` and go to AWS.
 
-If your gateway serves one of those models over the Converse API, add it as a [custom Bedrock model](#bedrock-custom-models) so Zed calls it through `endpoint_url`. Use the model ID your gateway expects as `name`:
+If your gateway serves one of those models over the Converse API, add it as a [custom Bedrock model](#bedrock-custom-models) so Nginized calls it through `endpoint_url`. Use the model ID your gateway expects as `name`:
 
 ```json [settings]
 {
@@ -300,9 +300,9 @@ Don't use an ID that a model in `mantle_available_models` already uses as `name`
 
 ### Bedrock Mantle Models {#bedrock-mantle-models}
 
-`bedrock-mantle` is AWS's OpenAI-compatible inference endpoint. Zed has no built-in Mantle models.
+`bedrock-mantle` is AWS's OpenAI-compatible inference endpoint. Nginized has no built-in Mantle models.
 
-Mantle models require IAM permissions for the `bedrock-mantle` endpoint (for example via the `AmazonBedrockMantleInferenceAccess` managed policy) in addition to whatever permissions your existing Bedrock credentials already have, and `bedrock-mantle` is only available in [some AWS Regions](https://docs.aws.amazon.com/bedrock/latest/userguide/bedrock-mantle.html#regions). Zed surfaces an error naming the current Region and the supported ones if you try to use a Mantle model outside of them.
+Mantle models require IAM permissions for the `bedrock-mantle` endpoint (for example via the `AmazonBedrockMantleInferenceAccess` managed policy) in addition to whatever permissions your existing Bedrock credentials already have, and `bedrock-mantle` is only available in [some AWS Regions](https://docs.aws.amazon.com/bedrock/latest/userguide/bedrock-mantle.html#regions). Nginized surfaces an error naming the current Region and the supported ones if you try to use a Mantle model outside of them.
 
 #### Custom Bedrock Mantle Models {#bedrock-mantle-custom-models}
 
@@ -328,7 +328,7 @@ You can add custom models served through `bedrock-mantle` with `mantle_available
 }
 ```
 
-`protocol` selects which OpenAI-compatible API the model is called through, and must be either `chat_completions` or `responses`. Set `supports_thinking` to `true` for custom Mantle models that accept OpenAI reasoning effort parameters; Zed will then expose `low`, `medium`, `high`, and `xhigh` in the thinking effort picker, while disabling thinking sends `none`.
+`protocol` selects which OpenAI-compatible API the model is called through, and must be either `chat_completions` or `responses`. Set `supports_thinking` to `true` for custom Mantle models that accept OpenAI reasoning effort parameters; Nginized will then expose `low`, `medium`, `high`, and `xhigh` in the thinking effort picker, while disabling thinking sends `none`.
 
 ## OpenAI-Compatible Gateways {#openai-compatible}
 

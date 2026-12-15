@@ -1,12 +1,12 @@
 ---
-title: LLM Providers - Zed
-description: Choose how Zed gets language models: Zed-hosted models, API access, subscriptions, gateways, or local models.
+title: LLM Providers - Nginized
+description: Choose how Nginized gets language models: Zed-hosted models, API access, subscriptions, gateways, or local models.
 ---
 
 # LLM Providers
 
 Use this page to choose which models power [the Zed Agent](./zed-agent.md) and
-other Zed-owned AI features, including [Inline Assistant](./inline-assistant.md),
+other Nginized-owned AI features, including [Inline Assistant](./inline-assistant.md),
 Git commit generation, thread summaries, and similar model-backed features.
 
 Model access paths do not configure [External Agents](./external-agents.md) or
@@ -17,7 +17,7 @@ usually own their own model access, auth, and configuration.
 
 | Model access path                                                 | Best when                                                             | Source of truth                       |
 | ----------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------- |
-| [Use Zed-Hosted Models](../account/zed-hosted-models.md)          | You want models billed through Zed                                    | Account & Billing > Zed-Hosted Models |
+| [Use Zed-Hosted Models](../account/zed-hosted-models.md)          | You want models billed through upstream Zed Industries                | Account & Billing > Zed-Hosted Models |
 | [Use API Access](./use-api-access.md)                             | You have provider API access, credits, or usage billing               | Use API Access                        |
 | [Use an Existing Subscription](./use-an-existing-subscription.md) | You already pay for ChatGPT, Claude, Copilot, or another subscription | Use an Existing Subscription          |
 | [Use a Gateway](./use-a-gateway.md)                               | You route through OpenRouter, Bedrock, Vercel, or a similar platform  | Use a Gateway                         |

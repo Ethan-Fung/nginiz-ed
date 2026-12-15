@@ -1,13 +1,15 @@
 ---
-title: Building Zed for macOS
-description: "Guide to building zed for macos for Zed development."
+title: Building Nginized for macOS
+description: "Guide to building Nginized from source on macOS."
 ---
 
-# Building Zed for macOS
+# Building Nginized for macOS
+
+> **Note:** These build instructions are inherited from upstream Zed and adapted for the Nginized fork. Nginized does not currently publish official macOS packages; build from source to get Nginized on macOS.
 
 ## Repository
 
-Clone the [Zed repository](https://github.com/zed-industries/zed).
+Clone the [Nginized repository](https://github.com/Ethan-Fung/nginiz-ed).
 
 ## Dependencies
 
@@ -39,9 +41,9 @@ Clone the [Zed repository](https://github.com/zed-industries/zed).
 Release bundling with `script/bundle-mac` requires the macOS 26 SDK or newer, provided by Xcode 26 or newer.
 The bundled app requires macOS 12.0 (Monterey) or later.
 
-## Building Zed from Source
+## Building Nginized from Source
 
-Once you have the dependencies installed, you can build Zed using [Cargo](https://doc.rust-lang.org/cargo/).
+Once you have the dependencies installed, you can build Nginized using [Cargo](https://doc.rust-lang.org/cargo/).
 
 For a debug build:
 
@@ -63,7 +65,7 @@ cargo test --workspace
 
 ## Visual Regression Tests
 
-Zed includes visual regression tests that capture screenshots of real Zed windows and compare them against baseline images. These tests require macOS with Screen Recording permission.
+Nginized includes visual regression tests that capture screenshots of real Nginized windows and compare them against baseline images. These tests require macOS with Screen Recording permission.
 
 ### Prerequisites
 
@@ -111,25 +113,25 @@ UPDATE_BASELINE=1 cargo run -p zed --bin zed-visual-test-runner --features visua
 
 ## Sampling released builds
 
-How to get a symbolicated CPU profile from a released (non-dev) Zed instance.
-Use this when Zed is using a lot of CPU.
+How to get a symbolicated CPU profile from a released (non-dev) Nginized instance.
+Use this when Nginized is using a lot of CPU.
 
 Released macOS binaries are stripped of local symbols, so `sample` and Instruments show raw addresses for most frames.
-The debug symbols for every release are archived: `script/bundle-mac` uploads `zed.dwarf` to Sentry before stripping.
+The upstream release pipeline archives debug symbols: `script/bundle-mac` uploads `zed.dwarf` to Sentry before stripping. Nginized contributors do not have access to the upstream Sentry project.
 
 ### During the incident
 
-- Run `sample Zed 10 -f zed-sample.txt` (adjust the process name for Preview or Nightly).
+- Run `sample Zed 10 -f zed-sample.txt` (the binary and process name remain `Zed` for compatibility; adjust for a renamed build if needed).
 - Get the exact build: type {#action zed::About} in the command palette and copy the version and commit.
 
-The `zed-sample.txt` file can be sent to Zed together with the exact version.
+The `zed-sample.txt` file can be included with a bug report to the maintainer together with the exact version and commit.
 
 ### Later
 
-This can be done by Zed staff.
+This requires the matching `zed.dwarf`. Upstream staff-only symbol stores are not available to Nginized contributors; use symbols from your own build or a matching upstream release if you have them.
 
 - Find the binary UUID in the `Binary Images` section at the bottom of the sample output.
-- Download the matching `zed.dwarf` from the Sentry project's Debug Files page by searching for that UUID.
+- If you have access to the upstream Sentry project's Debug Files page, download the matching `zed.dwarf` by searching for that UUID; otherwise use symbols from your own build.
 - Resolve the addresses:
   `atos -o zed.dwarf -l <load address> <address...>`
   Each unresolved frame in the sample output prints its `load address` and absolute address.
@@ -212,18 +214,18 @@ This error seems to be caused by OS resource constraints. Installing and running
 
 ### Avoiding continual rebuilds
 
-If Zed continually rebuilds root crates, you may be opening the Zed codebase itself in your development build.
+If Nginized continually rebuilds root crates, you may be opening the Nginized codebase itself in your development build.
 
 This causes problems because `cargo run` exports a bunch of environment
 variables which are picked up by the `rust-analyzer` that runs in the development
-build of Zed. These environment variables are in turn passed to `cargo check`, which
+build of Nginized. These environment variables are in turn passed to `cargo check`, which
 invalidates the build cache of some of the crates we depend on.
 
 To avoid this, run the built binary against a different project, for example `cargo run ~/path/to/other/project`.
 
 ### Speeding up verification
 
-If you build Zed frequently, macOS may keep verifying new builds, which can add a few seconds to each iteration.
+If you build Nginized frequently, macOS may keep verifying new builds, which can add a few seconds to each iteration.
 
 To fix this, you can:
 

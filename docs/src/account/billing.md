@@ -5,6 +5,8 @@ description: Manage billing for your Zed subscription, including payment methods
 
 # Billing
 
+> **Upstream Zed Industries services:** Accounts, hosted models, plans, billing, organizations, and business support described on this page are operated by Zed Industries under its own terms and privacy policy. Nginized is a community-maintained fork and does not operate these services. References to "Zed", "we", or "our" below refer to Zed Industries and its upstream offering.
+
 Zed uses Stripe for payment processing. All plans that require payment do so via credit card or other supported payment methods. Individual Pro subscriptions also use Orb for invoicing and metering.
 
 For details on what's included in each plan and how token usage works, see [Plans & Pricing](./plans-and-pricing.md).

@@ -1,9 +1,11 @@
 ---
 title: Contacts and Private Calls
-description: "Add contacts and start private collaboration sessions in Zed."
+description: "Add contacts and start private collaboration sessions in Nginized."
 ---
 
 # Contacts and Private Calls {#contacts}
+
+> **Upstream service:** Real-time collaboration connects to the upstream Zed collaboration service operated by Zed Industries under its terms and privacy policy. Nginized is a community-maintained fork and does not operate that backend. Account-dependent features require an upstream Zed account.
 
 Private calls provide ad-hoc collaboration sessions outside of channels. Add contacts to your list and start calls with one or more people.
 
@@ -11,7 +13,7 @@ Private calls provide ad-hoc collaboration sessions outside of channels. Add con
 
 1. In the Collaboration Panel, click the `+` button next to the `Contacts` section
 1. Search for the contact using their GitHub handle.\
-   _Note: Your contact must be an existing Zed user who has completed the GitHub authentication sign-in flow._
+   _Note: Your contact must be an existing Nginized user who has completed the GitHub authentication sign-in flow._
 1. Your contact will receive a notification.
    Once they accept, you'll both appear in each other's contact list.
 

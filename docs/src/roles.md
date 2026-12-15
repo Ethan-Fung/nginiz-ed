@@ -1,9 +1,11 @@
 ---
-title: Roles - Zed
+title: Roles - Nginized
 description: Understand Zed's organization roles and what each role can access, manage, and configure.
 ---
 
 # Roles
+
+> **Upstream Zed Industries services:** Accounts, hosted models, plans, billing, organizations, and business support described on this page are operated by Zed Industries under its own terms and privacy policy. Nginized is a community-maintained fork and does not operate these services. References to "Zed", "we", or "our" below refer to Zed Industries and its upstream offering.
 
 Every member of a Zed organization is assigned a role that determines what they
 can access and configure.

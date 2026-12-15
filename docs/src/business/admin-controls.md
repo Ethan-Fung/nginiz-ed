@@ -5,6 +5,8 @@ description: Configure AI, collaboration, and data sharing settings for your ent
 
 # Admin Controls
 
+> **Upstream Zed Industries services:** Accounts, hosted models, plans, billing, organizations, and business support described on this page are operated by Zed Industries under its own terms and privacy policy. Nginized is a community-maintained fork and does not operate these services. References to "Zed", "we", or "our" below refer to Zed Industries and its upstream offering.
+
 Owners and admins can configure settings that apply to every member of the organization.
 
 Most controls apply server-side to anything that routes through Zed's infrastructure. Some, like the Collaboration toggle, are enforced client-side and require members to be on a minimum Zed version. These controls don't cover [bring-your-own-key (BYOK) configurations](../ai/llm-providers.md), [gateways](../ai/use-a-gateway.md), [local or self-hosted models](../ai/use-a-local-model.md), [External Agents](../ai/external-agents.md), [Terminal Threads](../ai/terminal-threads.md), or [third-party extensions](../extensions.md), since those work independently of Zed's servers.

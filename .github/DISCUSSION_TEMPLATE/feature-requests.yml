@@ -6,9 +6,9 @@ body:
 
         Welcome! 👋
 
-        If you are interested in proposing a new feature, improvement, or change to Zed, you are in the right place.
+        If you are interested in proposing a new feature, improvement, or change to Nginized, you are in the right place.
 
-        Use this template to suggest a new feature, improvement, or change.
+        Use this template to suggest a new feature, improvement, or change. Public GitHub Discussions are not enabled yet; this template is kept for when that channel becomes available. Until then, share feedback with the maintainer via GitHub.
 
   - type: textarea
     id: main
@@ -39,5 +39,4 @@ body:
   - type: markdown
     attributes:
       value: |
-        Learn more about how feature requests work in our
-        [Feature Request Guidelines](https://github.com/zed-industries/zed/discussions/51422).
+        Read the [Roadmap](https://github.com/Ethan-Fung/nginiz-ed/blob/nginiz-ed-dev/RoadMap.md) to see current direction before proposing a large change. Direction decisions remain with the project maintainer.

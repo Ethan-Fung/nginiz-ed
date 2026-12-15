@@ -1,106 +1,88 @@
-# Zed Docs
+# Nginized Docs
 
-Welcome to Zed's documentation.
+This directory contains the user-facing documentation for [Nginized](https://github.com/Ethan-Fung/nginiz-ed). The manual is built with [mdBook](https://rust-lang.github.io/mdBook/) from `docs/src/`; `docs/AGENTS.md` records the writing and formatting conventions for contributors.
 
-This is built on push to `main` and published automatically to [https://zed.dev/docs](https://zed.dev/docs).
+The manual was inherited from upstream Zed and is maintained for Nginized. Most editing, language, customization, and reference pages describe capabilities Nginized inherits from upstream; installation, update, and troubleshooting pages are being aligned with Nginized's own release channels. Account, billing, collaboration, and hosted-model features connect to services operated by Zed Industries, as their pages explain. Some screenshots and diagrams are still hosted upstream, so they may show the upstream name or interface.
 
-To preview the docs locally you will need to install [mdBook](https://rust-lang.github.io/mdBook/) (`cargo install mdbook@0.4.40`), generate the action metadata, and then serve:
+The upstream deployment workflow publishes to `zed.dev/docs` only for the upstream organization. This fork does not currently publish a public docs site; build and review the manual locally.
+
+## Local Preview
+
+Install [mdBook](https://rust-lang.github.io/mdBook/) 0.4.40, generate the action metadata, then serve the book:
 
 ```sh
+cargo install mdbook --version 0.4.40
 script/generate-action-metadata
 mdbook serve docs
 ```
 
-The first command dumps an action manifest to `crates/docs_preprocessor/actions.json`. Without it, the preprocessor cannot validate keybinding and action references in the docs and will report errors. You only need to re-run it when actions change.
+`script/generate-action-metadata` writes an action manifest to `crates/docs_preprocessor/actions.json`. Without it, the preprocessor cannot validate keybinding and action references and reports errors. Re-run the script when actions change.
 
-If you use Nix, the development shell provides a pinned `mdbook` (0.4.40) and a
-prebuilt docs preprocessor, so you can build the docs without installing anything
-or compiling the preprocessor on every run:
+If you use Nix, the development shell provides a pinned mdBook and a prebuilt docs preprocessor:
 
 ```sh
 nix develop -c mdbook build docs
 ```
 
-(When `actions.json` has not been generated, action/keybinding validation is
-skipped with a warning rather than failing the build.)
+Keep mdBook at 0.4.40 unless the theme and preprocessing pipeline have been retested. Newer versions have caused URL behavior changes in this theme.
 
-It's important to note the version number above. For an unknown reason, as of 2025-04-23, running 0.4.48 will cause odd URL behavior that breaks things.
+## Formatting and Checks
 
-Before committing, verify that the docs are formatted in the way Prettier expects with:
+Prettier config lives in `docs/.prettierrc` (80-column line width). Before committing documentation, format and verify it:
 
+```sh
+cd docs
+npx --yes prettier@3.5.0 . --write
+npx --yes prettier@3.5.0 --check src/
 ```
-cd docs && pnpm dlx prettier@3.5.0 . --write && cd ..
-```
+
+Only Markdown under `docs/src/` is part of the published manual. `docs/requirements/` and the repository-level `e-stack-docs/` tree are engineering records with their own conventions; do not reformat or rebrand them as part of a user-docs change.
 
 ## Preprocessor
 
-We have a custom mdBook preprocessor for interfacing with our crates (`crates/docs_preprocessor`).
+The custom mdBook preprocessor lives in `crates/docs_preprocessor`. It expands action and keybinding references, validates them against the generated action manifest, and post-processes HTML titles and descriptions.
 
-If for some reason you need to bypass the docs preprocessor, you can comment out `[preprocessor.zed-docs-preprocessor]` from the `book.toml`.
+The `zed-docs-preprocessor` and `zed-html` names in `docs/book.toml` are internal compatibility identifiers inherited from upstream. They are referenced by the preprocessor crate and CI configuration, so do not rename them as part of product branding.
 
-## Images and videos
+To bypass the preprocessor while debugging, comment out `[preprocessor.zed-docs-preprocessor]` in `docs/book.toml`; remember to restore it before committing.
 
-To add images or videos to the docs, upload them to another location (e.g., zed.dev, GitHub's asset storage) and then link out to them from the docs.
+## Keybindings and Actions
 
-Putting binary assets such as images in the Git repository will bloat the repository size over time.
-
-## Internal notes:
-
-- We have a Cloudflare router called `docs-proxy` that intercepts requests to `zed.dev/docs` and forwards them to the "docs" Cloudflare Pages project.
-- The CI uploads a new version to the Cloudflare Pages project from `.github/workflows/deploy_docs.yml` on every push to `main`.
-
-### Table of Contents
-
-The table of contents files (`theme/page-toc.js` and `theme/page-doc.css`) were initially generated by [`mdbook-pagetoc`](https://crates.io/crates/mdbook-pagetoc).
-
-Since all this preprocessor does is generate the static assets, we don't need to keep it around once they have been generated.
-
-## Referencing Keybindings and Actions
-
-When referencing keybindings or actions, use the following formats:
+Use preprocessor directives instead of hardcoding shortcuts or action descriptions.
 
 ### Keybindings
 
-{#kb scope::Action} - e.g., {#kb zed::OpenSettings}.
+```md
+{#kb scope::Action}
+```
 
-This will output a code element like: `<code>Cmd + , | Ctrl + ,</code>`. We then use a client-side plugin to show the actual keybinding based on the user's platform.
+For example, `{#kb zed::OpenSettings}` renders a platform-aware keybinding element. The `zed::` namespace is a real action namespace and remains unchanged.
 
-By using the action name, we can ensure that the keybinding is always up-to-date rather than hardcoding the keybinding.
+Keymap overlays resolve an action's binding from a named overlay before falling back to the default keymap:
 
-#### Keymap Overlays
-
-`{#kb:keymap_name scope::Action}` - e.g., `{#kb:jetbrains editor::GoToDefinition}`.
-
-This resolves the keybinding from a keymap overlay (e.g., JetBrains) first, falling back to the default keymap if the overlay doesn't define a binding for that action. This is useful for sections where the documentation expects a special base keymap to be configured.
+```md
+{#kb:jetbrains editor::GoToDefinition}
+```
 
 Supported overlays: `jetbrains`.
 
 ### Actions
 
-{#action scope::Action} - e.g., {#action zed::OpenSettings}.
+```md
+{#action scope::Action}
+```
 
-This will render a human-readable version of the action name, e.g., "zed: open settings", and will allow us to implement things like additional context on hover, etc.
+For example, `{#action zed::OpenSettings}` renders the human-readable action label. Action namespace names remain `zed::` for compatibility with the editor and extension API.
 
-### Creating New Templates
+Templates that implement these directives live in `crates/docs_preprocessor/src/templates/`. See `crates/docs_preprocessor/src/main.rs` for the template trait and examples.
 
-Templates are functions that modify the source of the docs pages (usually with a regex match and replace).
-You can see how the actions and keybindings are templated in `crates/docs_preprocessor/src/main.rs` for reference on how to create new templates.
+## Images and Videos
 
-## Consent Banner
+Images and videos in `docs/src/` are referenced from external hosts rather than committed as binary assets. Prefer adding new Nginized-specific captures in a repository or release asset location you control, and avoid hotlinking new binary assets into Git. Existing inherited pages may still reference upstream `zed.dev` / `images.zed.dev` assets; update them when a Nginized capture is available, and keep alt text descriptive.
 
-The consent banner is the markup in `theme/index.hbs`, driven by `theme/analytics.js`. That script loads `c15t.js` from our Inth backend (`DOCS_CONSENT_IO_INSTANCE`) with c15t's stock UI turned off. Inth serves the c15t version our hosted backend runs, so there is no bundle to update in this repo. The banner only appears when `DOCS_CONSENT_IO_INSTANCE` is set.
+## Postprocessor and Front Matter
 
-### References
-
-- Template Trait: `crates/docs_preprocessor/src/templates.rs`
-- Example template: `crates/docs_preprocessor/src/templates/keybinding.rs`
-- Client-side plugins: `docs/theme/plugins.js`
-
-## Postprocessor
-
-A postprocessor is implemented as a sub-command of `docs-preprocessor` that wraps the built-in HTML renderer and applies post-processing to the HTML files, to add support for page-specific title and `meta` tag description values.
-
-An example of the syntax can be found in `git.md`, as well as below:
+The HTML postprocessor is a `docs_preprocessor` subcommand that wraps mdBook's built-in HTML renderer. It fills the page `<title>` and `<meta name="description">` from per-page front matter:
 
 ```md
 ---
@@ -108,51 +90,26 @@ title: Some more detailed title for this page
 description: A page-specific description
 ---
 
-# Editor
+# Page heading
 ```
 
-The above code will be transformed into (with non-relevant tags removed):
+Without front matter, values come from `default-title` and `default-description` in `docs/book.toml`. Front matter parsing is intentionally simple:
 
-```html
-<head>
-  <title>Editor | Some more detailed title for this page</title>
-  <meta name="description" contents="A page-specific description" />
-</head>
-<body>
-  <h1>Editor</h1>
-</body>
-```
+- Keys and values must be on one line; double-quoted and multi-line values are not supported by the parser.
+- The block must start at the top of the file (leading whitespace only).
+- `title` and `description` are not HTML-escaped; keep them simple ASCII text.
 
-If no front matter is provided, or if one or both keys aren't provided, the `title` and `description` will be set based on the `default-title` and `default-description` keys in `book.toml` respectively.
+Book-wide metadata, redirects, and the `[output.zed-html]` renderer configuration remain in `docs/book.toml`. Redirect destinations that point at `zed.dev` are inherited upstream redirects and are not used when the book is built locally for Nginized.
 
-### Implementation details
+## Theme Notes
 
-Unfortunately, mdBook does not support post-processing like it does pre-processing, and only supports defining one description to put in the `meta` tag per book rather than per file.
-So in order to apply post-processing (necessary to modify the HTML `head` tags) the global book description is set to a marker value `#description#` and the HTML renderer is replaced with a sub-command of `docs-preprocessor` that wraps the built-in HTML renderer and applies post-processing to the HTML files, replacing the marker value and the `<title>(.*)</title>` with the contents of the front matter if there is one.
+- The page table of contents styles (`theme/page-toc.js`, `theme/page-toc.css`) were originally generated with `mdbook-pagetoc`; they are checked in as static assets.
+- The theme's optional consent banner and analytics hooks are inherited from upstream and only activate when upstream-specific `DOCS_CONSENT_IO_INSTANCE` / analytics values are configured. This fork does not configure those services in the repository.
+- Upstream deployment notes and Cloudflare worker configuration remain in `.github/workflows/deploy_docs.yml` and `.cloudflare/` for historical reference. They are guarded for the upstream organization and do not deploy Nginized documentation.
 
-### Known limitations
+## References
 
-The front matter parsing is extremely simple, which avoids needing to take on an additional dependency, or implement full YAML parsing.
-
-- Double quotes and multi-line values are not supported, i.e. Keys and values must be entirely on the same line, with no double quotes around the value.
-
-The following will not work:
-
-```md
----
-title: Some
-  Multi-line
-  Title
----
-```
-
-neither this:
-
-```md
----
-title: "Some title"
----
-```
-
-- The front matter must be at the top of the file, with only white-space preceding it.
-- The contents of the `title` and `description` will not be HTML escaped. They should be simple ASCII text with no unicode or emoji characters.
+- Template trait and implementations: `crates/docs_preprocessor/src/templates.rs`, `crates/docs_preprocessor/src/templates/`
+- Client-side plugins: `docs/theme/plugins.js`
+- Writing conventions: `docs/AGENTS.md`
+- Upstream attribution and naming policy: `README.md`

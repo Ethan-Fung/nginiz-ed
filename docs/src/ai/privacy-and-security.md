@@ -1,9 +1,11 @@
 ---
-title: AI Privacy - Zed
+title: AI Privacy - Nginized
 description: Understand how Zed handles AI prompts, code context, hosted model requests, provider data boundaries, feedback, training data, and privacy controls.
 ---
 
 # AI Privacy
+
+> **Upstream hosted services:** Hosted models, request routing, feedback storage, and training-data programs described here are operated by Zed Industries. Nginized is a community-maintained fork and does not operate those services or receive that data. References to "Zed", "we", or "our" below refer to the upstream service. Requests using your own API keys, gateways, or local models go directly to the provider or server you configure.
 
 This page explains the privacy and trust boundaries for AI features in Zed,
 including [Zed Agent](./zed-agent.md), [Edit Prediction](./edit-prediction.md),

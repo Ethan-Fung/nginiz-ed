@@ -1,11 +1,11 @@
 ---
 title: Release Notes
-description: "Guide to release notes for Zed development."
+description: "How to write release notes for Nginized pull requests and releases."
 ---
 
 # Release Notes
 
-Whenever you open a pull request, the body is automatically populated based on this [pull request template](https://github.com/zed-industries/zed/blob/main/.github/pull_request_template.md).
+When you open a pull request against Nginized, use the repository's [pull request template](https://github.com/Ethan-Fung/nginiz-ed/blob/main/.github/pull_request_template.md). Include a `Release Notes:` section at the end of the description:
 
 ```md
 ...
@@ -15,20 +15,32 @@ Release Notes:
 - N/A _or_ Added/Fixed/Improved ...
 ```
 
-On Wednesdays, we collect the `Release Notes` lines from pull requests landing in preview to compile the release notes.
+Maintainers use these entries when preparing [GitHub Releases](https://github.com/Ethan-Fung/nginiz-ed/releases). Nginized does not follow upstream Zed's preview-release schedule or weekly release-note compilation. A release does not include every merged pull request, and an entry may be edited for clarity.
 
-Everything below the `Release Notes` line is included, along with metadata such as the pull request author (if they are not a Zed team member) and a link to the pull request.
-If you use `N/A`, your pull request is skipped entirely.
+If you write `N/A`, the change is treated as not user-facing and is normally omitted from release notes.
 
-## Guidelines for crafting your `Release Notes` line(s)
+## Guidelines
 
-- A `Release Notes` line should only be written if the user can see or feel the difference in Zed.
-- A `Release Notes` line should be written such that a Zed user can understand what the change is.
-  Don't assume a user knows technical editor developer lingo; phrase your change in language they understand as a user of a text editor.
-- If you want to include technical details about your pull request for other team members to see, do so above the `Release Notes` line.
-- Changes to docs should be labeled as `N/A`.
-- If your pull request adds/changes a setting or a keybinding, always mention that setting or keybinding.
-  Don't make the user dig into docs or the pull request to find this information (although it should be included in docs as well).
-- For pull requests that are reverts:
-  - If the item being reverted **has already been shipped**, include a `Release Notes` line explaining why we reverted, as this is a breaking change.
-- If the item being reverted **hasn't been shipped**, edit the original PR's `Release Notes` line to `N/A`; otherwise, it will still be included and the release notes compiler may not know to skip it.
+- Write a release note only if a Nginized user can see or feel the difference. Documentation-only, CI, refactoring, and test changes should normally use `N/A`.
+- Phrase the change in language an editor user understands. Do not assume familiarity with crate names or internal editor jargon.
+- Put technical details for reviewers above the `Release Notes:` section, not in the user-facing bullet.
+- Use the forms `- Added ...`, `- Fixed ...`, or `- Improved ...` for user-facing changes and `- N/A` for non-user-facing work. Keep the formatting exact: a blank line after the heading.
+- If the change adds or changes a setting, keybinding, or command, mention it in the note and update the documentation.
+- For a revert: if the reverted change already shipped, include a release note explaining the revert or regression fix. If it never shipped, mark the reverted change `N/A` instead so it is not announced.
+- Upstream Zed release notes are separate. Do not copy upstream notes as if they describe Nginized releases; link to upstream notes only as attribution when useful.
+
+## Example
+
+```text
+Release Notes:
+
+- Improved Markdown preview width dragging so the handle stays visible near narrow panes.
+```
+
+For a documentation-only pull request:
+
+```text
+Release Notes:
+
+- N/A
+```

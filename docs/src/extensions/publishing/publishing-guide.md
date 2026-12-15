@@ -1,9 +1,11 @@
 ---
 title: Publishing Guide
-description: "Submit and update extensions in the Zed Extension Registry."
+description: "Submit and update extensions in the upstream Zed Extension Registry."
 ---
 
 # Publishing Guide {#publishing-your-extension}
+
+> **Upstream registry process:** Extension publishing, review, and the `zed-extensions` / `zed-industries/extensions` repositories are operated by upstream Zed Industries. Nginized is a community fork and does not operate this registry or its review process. The steps and policies on this page are inherited from upstream and apply to submissions to the upstream registry; contact upstream maintainers for registry decisions.
 
 > Before initiating the publishing process, read and ensure that your extension meets all [publishing prerequisites](./prerequisites.md) and [license requirements](./license-requirements.md). Only proceed with the steps below after satisfying these requirements. The publishing may be delayed or outright rejected otherwise.
 
@@ -23,7 +25,7 @@ PRs that do not adhere to these rules will be closed without further feedback. R
 
 1. Fork the `zed-industries/extensions` repository.
 
-> **Note:** It is very helpful if you fork the `zed-industries/extensions` repo to a personal GitHub account instead of a GitHub organization, as this allows Zed staff to push any needed changes to your PR to expedite the publishing process.
+> **Note:** It is very helpful if you fork the `zed-industries/extensions` repo to a personal GitHub account instead of a GitHub organization, as this allows upstream Zed staff to push any needed changes to your PR to expedite the publishing process.
 
 2. Clone the repo to your local machine.
 
@@ -71,7 +73,7 @@ version = "0.0.1"
 
 3. Run `pnpm sort-extensions` to ensure `extensions.toml` and `.gitmodules` are sorted.
 
-That's it! Once your PR is accepted and merged, the extension will be packaged and published to the Zed extension registry.
+That's it! Once your PR is accepted and merged, the extension will be packaged and published to the upstream Zed extension registry.
 
 ## Review process {#review-process}
 

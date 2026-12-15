@@ -1,6 +1,6 @@
 # GPUI Examples
 
-Examples can be run from the Zed repository root:
+Examples can be run from the Nginized repository root:
 
 ```sh
 cargo run -p gpui --example hello_world
@@ -17,15 +17,15 @@ trunk serve
 
 Open <http://localhost:8080/> to choose an example:
 
-| Path | Example |
-| --- | --- |
-| `/hello-world` | Hello world |
-| `/text` | Styled text |
-| `/text-layout` | Alignment and decorations |
-| `/text-wrapper` | Wrapping and truncation |
-| `/input` | Text input and selection |
+| Path             | Example                                        |
+| ---------------- | ---------------------------------------------- |
+| `/hello-world`   | Hello world                                    |
+| `/text`          | Styled text                                    |
+| `/text-layout`   | Alignment and decorations                      |
+| `/text-wrapper`  | Wrapping and truncation                        |
+| `/input`         | Text input and selection                       |
 | `/dynamic-fonts` | Download a font on missing-glyph notifications |
-| `/prime-sieve` | Background task demo |
+| `/prime-sieve`   | Background task demo                           |
 
 The server supports direct links and reloads at each path. Only the selected
 example's WASM module is loaded. Follow **All examples** to return to the gallery;

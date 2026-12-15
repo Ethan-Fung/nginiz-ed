@@ -1,380 +1,125 @@
-# Zed Documentation Conventions
+# Nginized Documentation Conventions
 
-This document covers structural conventions for Zed documentation: what to document, how to organize it, and when to create new pages.
+This document records structural conventions for Nginized documentation: what to document, how to organize it, and how it relates to `docs/AGENTS.md`. Nginized is a community-maintained fork of Zed; see the repository `README.md` for the naming policy and upstream attribution.
 
-For voice, tone, and writing style, see the [brand-writer/](./brand-writer/) directory, which contains:
+## Product Naming and Attribution
 
-- `SKILL.md` — Core voice principles and workflow
-- `rubric.md` — 8-point scoring criteria for quality
-- `taboo-phrases.md` — Patterns and phrases to avoid
-- `voice-examples.md` — Before/after transformation examples
+- The product is **Nginized**. Use Nginized for self-references in titles, front matter, body copy, and community instructions.
+- Keep real technical identifiers unchanged: `zed` command, `Zed.exe`, `Zed.log`, `.zed/` project config folders, `zed::` action namespaces, `ZED_*` environment variables, crate names such as `zed_extension_api`, and internal docs identifiers such as `zed-docs-preprocessor` / `zed-html`.
+- Keep upstream proper names for services and organizations operated by Zed Industries: Zed Industries, Zed AI, Zed Pro, Zed Business, Zed Student, Zed VIP, Zed Agent, Zed Predictions, Zed-hosted models. When a page is mainly about an upstream service, state that clearly and keep the upstream wording accurate.
+- Prefer relative links within `docs/src/` and links to the Nginized repository for project docs, releases, roadmap, and contribution guidance. Link to `zed.dev` only for upstream services, upstream documentation/attribution, or historical context; label those links as upstream where ambiguity is possible.
+- Do not describe Nginized as operating upstream accounts, hosted models, the collaboration backend, payment systems, the extension registry, or upstream compliance programs. Nginized is not affiliated with or endorsed by Zed Industries.
 
+## What to Document
+
+Document user-visible changes and contributor workflows that need persistent guidance. Do not add speculative documentation for unreleased features or internal implementation details that belong in `e-stack-docs/` or `docs/requirements/`.
+
+User-facing documentation includes:
+
+- Getting started, installation, update, and uninstall behavior using the project's actual distribution status.
+- Editing, review, preview, running, debugging, language, extension, customization, and reference features.
+- Migration guides and platform-specific notes, clearly distinguishing inherited upstream behavior from Nginized-specific changes.
+- Contributor guides for building the docs and submitting changes.
+
+Internal engineering records in `e-stack-docs/` and `docs/requirements/` follow their own e-stack conventions and are not part of the public manual. Do not rewrite them during brand or user-docs changes.
+
+## Page Organization
+
+1. **Start with the goal** — open with what the reader will accomplish.
+2. **Default first** — document the default user experience before configuration options.
+3. **Action first** — put the most common task and its steps before edge cases.
+4. **Scannable headings** — use descriptive headings and keep anchors stable.
+5. **Honest limitations** — state when a feature depends on an upstream Zed service, when a platform lacks official packages, or when inherited behavior has not been independently verified.
+6. **What's next** — end with related docs or next steps where useful.
+
+## Front Matter and Titles
+
+Pages in `docs/src/` use YAML-style front matter with single-line values:
+
+```md
 ---
-
-## What Needs Documentation
-
-### Document
-
-- **New user-facing features** — Anything users interact with directly
-- **New settings or configuration options** — Include the setting key, type, default value, and example
-- **New keybindings or commands** — Use `{#action ...}` and `{#kb ...}` syntax
-- **All actions** — Completeness matters; document every action, not just non-obvious ones
-- **New AI capabilities** — Agent tools, providers, workflows
-- **New providers or integrations** — LLM providers, MCP servers, external agents
-- **New tools** — Agent tools, MCP tools, built-in tools
-- **New UI panels or views** — Any new panel, sidebar, or view users interact with
-- **Public extension APIs** — For extension developers
-- **Breaking changes** — Even if the fix is simple, document what changed
-- **Version-specific behavior changes** — Include version callouts (e.g., "In Zed v0.224.0 and above...")
-
-### Skip
-
-- **Internal refactors** — No user-visible change, no docs
-- **Bug fixes** — Unless the fix reveals that existing docs were wrong
-- **Performance improvements** — Unless user-visible (e.g., startup time)
-- **Test changes** — Never document tests
-- **CI/tooling changes** — Internal infrastructure
-
----
-
-## Page vs. Section Decisions
-
-### Create a new page when:
-
-- Introducing a **major feature** with multiple sub-features (e.g., Git integration, Vim mode)
-- The topic requires **extensive configuration examples**
-- Users would search for it **by name** (e.g., "Zed terminal", "Zed snippets")
-- It's a **new category** (e.g., a new AI provider type)
-
-### Add to an existing page when:
-
-- Adding a **setting** to a feature that already has a page
-- Adding a **keybinding** to an existing feature
-- The change is a **minor enhancement** to existing functionality
-- It's a **configuration option** for an existing feature
-
-### Examples
-
-| Change                               | Action                                 |
-| ------------------------------------ | -------------------------------------- |
-| New "Stash" feature for Git          | Add section to `git.md`                |
-| New "Remote Development" capability  | Create `remote-development.md`         |
-| New setting `git.inline_blame.delay` | Add to existing Git config section     |
-| New AI provider (e.g., "Ollama")     | Add section to `llm-providers.md`      |
-| New agent tool category              | Potentially new page, depends on scope |
-
----
-
-## Document Structure
-
-### Frontmatter
-
-Every doc page needs YAML frontmatter:
-
-```yaml
----
-title: Feature Name - Zed
-description: One sentence describing what this page covers. Used in search results.
+title: Feature Name - Nginized
+description: One concise sentence describing the page.
 ---
 ```
 
-- `title`: Feature name, optionally with "- Zed" suffix for SEO
-- `description`: Concise summary for search engines and link previews
-- Keep frontmatter values as simple single-line `key: value` entries (no
-  multiline values, no quotes) for compatibility with the docs postprocessor
+- Use the `- Nginized` suffix on SEO-style titles where other pages follow that pattern. Do not rename upstream service names inside titles such as Zed-Hosted Models or Zed Business.
+- Keep the block at the top of the file. Double-quoted and multi-line values are not supported by the docs preprocessor's simple parser.
+- Do not include Markdown formatting in `title` or `description`.
+- Keep the H1 aligned with the page title without duplicating the site suffix.
 
-#### Frontmatter SEO Guidelines
+## Section Anchors
 
-- Choose one primary keyword/intent phrase for each page
-- Write unique `title` values that clearly state the page topic and target user
-  intent; aim for ~50-60 characters
-- Write `description` values that summarize what the reader can do on the page;
-  aim for ~140-160 characters
-- Use the primary keyword naturally in the `title` and page body at least once
-  (usually in the opening paragraph); avoid keyword stuffing
+Use `{#anchor-id}` syntax for explicitly linkable headers where existing pages follow that pattern:
 
-### Section Ordering
-
-1. **Title** (`# Feature Name`) — Clear, scannable
-2. **Opening paragraph** — What this is and why you'd use it (1-2 sentences)
-3. **Getting Started / Usage** — How to access or enable it
-4. **Core functionality** — Main features and workflows
-5. **Configuration** — Settings, with JSON examples
-6. **Keybindings / Actions** — Reference tables
-7. **See Also** — Links to related docs
-
-### Section Depth
-
-- Use `##` for main sections
-- Use `###` for subsections
-- Avoid `####` unless absolutely necessary — if you need it, consider restructuring
-
-### Anchor IDs
-
-Add explicit anchor IDs to sections users might link to directly:
-
-```markdown
+```md
 ## Getting Started {#getting-started}
 
-### Configuring Models {#configuring-models}
+### Custom Models {#anthropic-custom-models}
 ```
 
-Use anchor IDs when:
+Anchor IDs use lowercase letters and hyphens, are unique within the page, and remain stable when content changes. Do not rename an anchor without updating inbound links. Existing compatibility anchors such as `#birds-eye-view-of-zed` stay unchanged even where the visible heading now says Nginized.
 
-- The section is a common reference target
-- You need a stable link that won't break if the heading text changes
-- The heading contains special characters that would create ugly auto-generated anchors
+## Writing Style
 
----
+- Address the reader as "you"; prefer present tense and short, direct sentences.
+- Focus on practical actions and facts; avoid hype, superlatives, filler, and disparaging comparisons.
+- State limitations and attribution directly without apologetic or defensive tone.
+- Use backticks for key combinations (`Cmd+Shift+P`) and show both macOS and Linux/Windows variants when they differ.
+- Use `sh` code blocks for terminal commands. Use complete JSON examples with `json [settings]` or `json [keymap]` annotations where existing pages do.
+- Use tables for option summaries, keybinding comparisons, and mappings.
+- Use blockquote callouts with bold labels: `> **Note:** ...`, `> **Tip:** ...`, `> **Warn:** ...`.
 
-## Formatting Conventions
+## Settings and File Paths
 
-### Code Formatting
+- Show the Settings Editor or UI route first, then JSON as an alternative.
+- Use the actual compatibility paths, even where they retain upstream names:
+  - macOS/Linux: `~/.config/zed/settings.json`, `~/.config/zed/keymap.json`
+  - Windows: `%APPDATA%\Zed\settings.json`, `%APPDATA%\Zed\keymap.json`
+  - Project config: `.zed/settings.json`, `.zed/debug.json`, `.zed/tasks.json`
+- Do not rewrite these paths as `Nginized`; they are real storage locations and changing them would break copied commands.
+- For settings, show the full surrounding JSON structure rather than a fragment where practical.
 
-Use inline `code` for:
+## mdBook Preprocessor Syntax
 
-- Setting names: `vim_mode`, `buffer_font_size`
-- Keybindings: `cmd-shift-p`, `ctrl-w h`
-- Commands: `:w`, `:q`
-- File paths: `~/.config/zed/settings.json`
-- Action names: `git::Commit`
-- Values: `true`, `false`, `"eager"`
+Use the preprocessor instead of hardcoding shortcuts or action labels:
 
-### Action and Keybinding References
+- Keybindings: `{#kb scope::Action}` such as `{#kb zed::OpenSettings}`; overlay form `{#kb:jetbrains editor::GoToDefinition}`.
+- Actions: `{#action scope::Action}` such as `{#action zed::OpenSettings}`. The rendered label uses the real action namespace (`zed::` remains for compatibility).
+- Action names use `snake_case` namespaces and `PascalCase` action names.
+- Keep `docs/src/SUMMARY.md` in sync with pages: links for chapters, two-space indentation per level, draft pages as `[Title]()` only when intentionally stubbed.
 
-Use Zed's special syntax for dynamic rendering:
+## Documentation by Type
 
-- {#action git::Commit} — Renders the action name
-- {#kb git::Commit} — Renders the keybinding for that action
+### Feature Pages
 
-This ensures keybindings stay accurate if defaults change.
+Start with the default experience, then cover configuration options grouped by task. Cross-link related features, settings reference entries, and relevant guides. Mention when data leaves the machine or reaches an upstream service.
 
-### JSON Examples
+### How-to and Migration Pages
 
-Always use the `[settings]` or `[keymap]` annotation:
+Frame content around reader tasks. Acknowledge the source editor's muscle memory, include keybinding/mapping tables, and state trade-offs explicitly. Distinguish features inherited from upstream from Nginized-specific changes where that affects behavior.
 
-```json [settings]
-{
-  "vim_mode": true
-}
-```
+### Reference Pages
 
-```json [keymap]
-{
-  "context": "Editor",
-  "bindings": {
-    "ctrl-s": "workspace::Save"
-  }
-}
-```
+Define what the item is, how to access or configure it, list options in tables, and include complete examples. Generated references (for example all settings or all actions) must reflect the actual code; do not hand-invent option names.
 
-### Tables
+## Links, Images, and Assets
 
-Use tables for:
+- Prefer relative links for pages within `docs/src/`. Use links to the Nginized GitHub repository for root files (README, CONTRIBUTING, RoadMap, SECURITY) so they remain reachable from a built book.
+- Do not link readers to disabled channels as if they were active: the fork currently has GitHub Issues and Discussions disabled. Point to the repository/maintainer contact and Releases page instead, and describe tracker status honestly.
+- Upstream `zed.dev` / `github.com/zed-industries` links are acceptable for upstream services, historical issue references, or attribution. Do not present them as Nginized support or deployment endpoints.
+- Images and videos are referenced from external hosts rather than committed as binary assets. Inherited upstream screenshots may show upstream branding or UI; keep alt text descriptive and replace them with Nginized captures when available.
+- Do not add new binary assets to `docs/src/` without a maintainer decision.
 
-- Action/keybinding reference lists
-- Setting options with descriptions
-- Feature comparisons
+## Safety and Change Hygiene
 
-Keep tables scannable — avoid long prose in table cells.
-
-### Paragraphs
-
-- Keep paragraphs short (2-3 sentences max)
-- One idea per paragraph
-- Use bullet lists for multiple related items
-
-### Pronouns
-
-Minimize vague pronouns like "it", "this", and "that". Repeat the noun so readers know exactly what you're referring to.
-
-**Bad:**
-
-> The API creates a token after authentication. It should be stored securely.
-
-**Good:**
-
-> The API creates a token after authentication. The token should be stored securely.
-
-This improves clarity for both human readers and AI systems parsing the documentation.
-
-### Callouts
-
-Use blockquote callouts for tips, notes, and warnings:
-
-```markdown
-> **Note:** This feature requires signing in.
-
-> **Tip:** Hold `cmd` when submitting to automatically follow the agent.
-
-> **Warning:** This action cannot be undone.
-```
-
-### Version-Specific Notes
-
-When behavior differs by version, be explicit:
-
-```markdown
-> **Note:** In Zed v0.224.0 and above, tool approval is controlled by `agent.tool_permissions.default`.
-```
-
-Include the version number and what changed. This helps users on older versions understand why their behavior differs.
-
----
-
-## Cross-Linking
-
-### Internal Links
-
-Link to other docs using relative paths:
-
-- `[Vim mode](./vim.md)`
-- `[AI Quick Start](./ai/quick-start.md)`
-
-### External Links
-
-- Link to `zed.dev` pages when appropriate
-- Link to upstream documentation (e.g., Tree-sitter, language servers) when explaining integrations
-
-### "See Also" Sections
-
-End pages with related links when helpful:
-
-```markdown
-## See also
-
-- [Agent Panel](./agent-panel.md): Agentic editing with file read/write
-- [Inline Assistant](./inline-assistant.md): Prompt-driven code transformations
-```
-
-### SEO Linking Guidelines
-
-- Ensure each page is reachable from at least one other docs page (no orphan
-  pages)
-- For non-reference pages, include at least 3 internal links to related docs
-  when possible
-- Reference pages (for example, `docs/src/reference/*`) can use fewer links when
-  extra links would add noise
-- Add links to closely related docs where they help users complete the next task
-- Use descriptive link text that tells users what they will get on the linked
-  page
-- For main feature pages with a matching marketing page, include a relevant
-  `zed.dev` marketing link in addition to docs links
-
----
-
-## Language-Specific Documentation
-
-Language docs in `src/languages/` follow a consistent structure:
-
-1. Language name and brief description
-2. Installation/setup (if needed)
-3. Language server configuration
-4. Formatting configuration
-5. Language-specific settings
-6. Known limitations (if any)
-
-Keep language docs focused on Zed-specific configuration, not general language tutorials.
-
----
-
-## Settings Documentation
-
-When documenting settings:
-
-1. **Show the Settings Editor (UI) approach first** — Most settings have UI support
-2. **Then show JSON** as "or add to your settings file:"
-3. **State the setting key** in code formatting
-4. **Describe what it does** in one sentence
-5. **Show the type and default** if not obvious
-6. **Provide a complete JSON example**
-
-Example:
-
-> Configure inline blame in Settings ({#kb zed::OpenSettings}) by searching for "inline blame", or add to your settings file:
->
-> ```json [settings]
-> {
->   "git": {
->     "inline_blame": {
->       "enabled": false
->     }
->   }
-> }
-> ```
-
-For JSON-only settings (complex types without UI support), note this and link to instructions:
-
-> Add the following to your settings file ([how to edit](./configuring-zed.md#settings-files)):
-
-### Settings File Locations
-
-- **macOS/Linux:** `~/.config/zed/settings.json`
-- **Windows:** `%AppData%\Zed\settings.json`
-
-### Keymap File Locations
-
-- **macOS/Linux:** `~/.config/zed/keymap.json`
-- **Windows:** `%AppData%\Zed\keymap.json`
-
----
-
-## Terminology
-
-Use consistent terminology throughout:
-
-| Use             | Instead of                             |
-| --------------- | -------------------------------------- |
-| folder          | directory                              |
-| project         | workspace                              |
-| Settings Editor | settings UI                            |
-| command palette | command bar                            |
-| panel           | sidebar (be specific: "Project Panel") |
-
----
-
-## Formatting Requirements
-
-All documentation must pass **Prettier** formatting (80 character line width):
-
-```sh
-cd docs && npx prettier --check src/
-```
-
-Before any documentation change is considered complete:
-
-1. Run Prettier to format: `cd docs && npx prettier --write src/`
-2. Verify it passes: `cd docs && npx prettier --check src/`
-
----
-
-## Quality Checklist
-
-Before finalizing documentation:
-
-- [ ] Frontmatter includes `title` and `description`
-- [ ] Page has a clear primary keyword/intent phrase
-- [ ] Primary keyword appears naturally in the page body (no keyword stuffing)
-- [ ] Opening paragraph explains what and why
-- [ ] Settings show UI first, then JSON examples
-- [ ] Actions use `{#action ...}` and `{#kb ...}` syntax
-- [ ] All actions are documented (completeness matters)
-- [ ] Anchor IDs on sections likely to be linked
-- [ ] Version callouts where behavior differs by release
-- [ ] No orphan pages (linked from somewhere)
-- [ ] Non-reference pages include at least 3 useful internal docs links
-- [ ] Main feature pages include a relevant `zed.dev` marketing link
-- [ ] Passes Prettier formatting check
-- [ ] Passes brand voice rubric (see `brand-writer/rubric.md`)
-
----
-
-## Gold Standard Examples
-
-See `../.doc-examples/` for curated examples of well-documented features. Use these as templates when writing new documentation.
-
----
+- Do not delete existing pages or remove sections documenting working functionality without a maintainer decision.
+- Do not change URLs, slugs, or anchors without checking inbound references.
+- Keep compatibility identifiers and upstream license/attribution notices.
+- Focus updates to inherited pages on brand, support links, and statements that are false for Nginized; avoid unnecessary rewrites of technical content.
+- Treat `docs/requirements/` and `e-stack-docs/` as read-only for user documentation tasks.
+- Before finishing, format Markdown with Prettier as described in `docs/README.md`, check relative links, and report any checks you could not run.
 
 ## Reference
 
-For automation-specific rules (safety constraints, change classification, output formats), see `docs/AGENTS.md`.
+For contributor-facing rules, voice, and examples, see `docs/AGENTS.md`. For local build, preprocessor, theme, and formatting commands, see `docs/README.md`.

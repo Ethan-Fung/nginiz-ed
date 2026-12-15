@@ -1,5 +1,5 @@
 ---
-title: Agent Settings - Zed
+title: Agent Settings - Nginized
 description: Map the AI settings pages to Zed AI setup for LLM providers, External Agents, MCP servers, and related settings.
 ---
 
@@ -16,7 +16,7 @@ Within the AI page, LLM Providers, External Agents, and MCP Servers each open as
 | Settings Editor | {#action agent::OpenSettings}   | AI settings: LLM providers, External Agents, MCP servers, and related pages |
 | Settings file   | {#action zed::OpenSettingsFile} | Direct JSON edits and settings not exposed in UI                            |
 
-For general settings mechanics, see [Configuring Zed](../configuring-zed.md).
+For general settings mechanics, see [Configuring Nginized](../configuring-zed.md).
 
 ## LLM Providers {#llm-providers}
 
@@ -80,7 +80,7 @@ The `threshold` value can be one of:
 | Positive integer, like `100000` | Compact after that many tokens have been used.                                 |
 | Negative integer, like `-20000` | Compact once fewer than that many tokens remain in the model's context window. |
 
-`0` is not a valid threshold. If the threshold is invalid, Zed falls back to `90%`.
+`0` is not a valid threshold. If the threshold is invalid, Nginized falls back to `90%`.
 
 You can compact a Zed Agent thread manually at any time by typing `/compact` in the Agent Panel message editor. For more on thread token usage and compaction behavior, see [Token Usage and Compaction](./agent-panel.md#token-usage).
 
@@ -120,7 +120,7 @@ For setup details and support boundaries, see [External Agents](./external-agent
 
 ## MCP Servers {#mcp-servers}
 
-The `MCP Servers` page configures Model Context Protocol servers connected to Zed.
+The `MCP Servers` page configures Model Context Protocol servers connected to Nginized.
 
 Use `Add Server` (in the page header) to:
 
@@ -148,11 +148,11 @@ Some AI settings are not configured on the AI settings pages:
 | Configure always-on personal or project instructions         | [Instructions](./instructions.md)              |
 | Configure edit prediction providers                          | [Edit Prediction](./edit-prediction.md)        |
 | Turn AI off                                                  | [AI Quick Start](./quick-start.md#turn-ai-off) |
-| Edit raw settings JSON                                       | [Configuring Zed](../configuring-zed.md)       |
+| Edit raw settings JSON                                       | [Configuring Nginized](../configuring-zed.md)  |
 
 ## Feature-Specific Models {#feature-specific-models}
 
-Zed supports feature-specific model settings for Inline Assistant, Git commit generation, thread summaries, and subagents. Configure these in settings when you need a different model for a specific workflow.
+Nginized supports feature-specific model settings for Inline Assistant, Git commit generation, thread summaries, and subagents. Configure these in settings when you need a different model for a specific workflow.
 
 See [LLM Providers](./llm-providers.md) for model access, and [All Settings](../reference/all-settings.md) for the complete settings reference.
 
@@ -220,7 +220,7 @@ a model, or a specific provider/model pair.
 }
 ```
 
-Zed checks matching entries from last to first. An entry can omit `provider` or
+Nginized checks matching entries from last to first. An entry can omit `provider` or
 `model` to apply more broadly. For provider-specific model configuration such as
 custom model entries, context windows, or gateway routing, see
 [LLM Providers](./llm-providers.md) and the provider setup pages.

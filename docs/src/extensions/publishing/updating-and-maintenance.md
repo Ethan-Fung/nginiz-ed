@@ -5,6 +5,8 @@ description: "Ship new versions of your published extension."
 
 # Updating an Extension {#updating-an-extension}
 
+> **Upstream registry process:** Extension publishing, review, and the `zed-extensions` / `zed-industries/extensions` repositories are operated by upstream Zed Industries. Nginized is a community fork and does not operate this registry or its review process. The steps and policies on this page are inherited from upstream and apply to submissions to the upstream registry; contact upstream maintainers for registry decisions.
+
 To update an extension, open a PR to [the `zed-industries/extensions` repo](https://github.com/zed-industries/extensions).
 
 > Update PRs are subject to the same [pull request rules](./publishing-guide.md#pull-request-rules) as new submissions.

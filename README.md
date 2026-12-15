@@ -1,51 +1,93 @@
 > [!IMPORTANT]
 > Remove this line to confirm you've reviewed this PR before submitting.
 
-# Zed
+# Nginized
 
-[![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
-[![CI](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml/badge.svg)](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml)
+**English** | [简体中文](./README.zh-CN.md)
 
-Welcome to Zed, a high-performance, multiplayer code editor from the creators of [Atom](https://github.com/atom/atom) and [Tree-sitter](https://github.com/tree-sitter/tree-sitter).
+[![Latest release](https://img.shields.io/github/v/release/Ethan-Fung/nginiz-ed?include_prereleases&label=release&color=orange)](https://github.com/Ethan-Fung/nginiz-ed/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%28prebuilt%29-0078D4)](https://github.com/Ethan-Fung/nginiz-ed/releases)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later%20%7C%20Apache--2.0-blue)](./LICENSE-GPL)
 
----
+Nginized is a community-maintained, Chinese-first code editor focused on reviewing AI-assisted output and verifying changes locally. It is a fork of [Zed](https://github.com/zed-industries/zed), shaped around a practical desktop workflow for reading documents and diagrams, reviewing code, and running or debugging projects without switching tools.
 
-### Installation
+The first-party interface defaults to Simplified Chinese. Prebuilt packages currently target Windows x64, with source builds available for the platforms supported by the codebase. Nginized is an independent community project and is not affiliated with or endorsed by Zed Industries.
 
-On macOS, Linux, and Windows you can [download Zed directly](https://zed.dev/download) or install Zed via your local package manager ([macOS](https://zed.dev/docs/installation#macos)/[Linux](https://zed.dev/docs/linux#installing-via-a-package-manager)/[Windows](https://zed.dev/docs/windows#package-managers)).
+## Features
 
-Other platforms are not yet available:
+Nginized keeps the upstream editing, language-server, agent, collaboration, and remote-development foundation, and adds workflow-focused changes:
 
-- Web ([tracking discussion](https://github.com/zed-industries/zed/discussions/26195))
+- **Review in place** — Markdown preview with text zoom, local images, in-place image zoom and pan, and draggable content-width handles; SVG preview with a configurable backdrop and a quick switch back to source.
+- **Read references without leaving the editor** — Find All References opens a file-list popup with a read-only preview of each result.
+- **Configure the project panel for your habits** — Single-click selects and double-click opens by default, with an option to restore single-click open.
+- **Run and debug locally** — Typed run configurations for generic commands, npm, and Spring Boot projects, including optional pre-launch builds; a run window with one tab per instance; run and debug controls bound to scenarios in `.zed/debug.json`.
+- **Chinese-first by default** — First-party user-facing copy is localized to Simplified Chinese and the UI starts in Chinese.
+- **Signed updates** — Windows releases use Ed25519-signed update manifests delivered through GitHub Releases.
 
-### Developing Zed
+## Installation
 
-- [Building Zed for macOS](./docs/src/development/macos.md)
-- [Building Zed for Linux](./docs/src/development/linux.md)
-- [Building Zed for Windows](./docs/src/development/windows.md)
+Prebuilt Nginized packages are distributed through [GitHub Releases](https://github.com/Ethan-Fung/nginiz-ed/releases). Available builds are currently prerelease Windows x64 development builds; stable channel packages appear on the same Releases page when published.
 
-### Contributing
+1. Open [GitHub Releases](https://github.com/Ethan-Fung/nginiz-ed/releases) and download the latest `nginiz-ed-<version>-windows-x64-setup.exe` asset.
+2. Run the installer. It installs per user, so administrator rights are not required.
+3. After the first manual installation, Nginized can update itself from the selected update channel (development or stable).
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for ways you can contribute to Zed.
+> **Note:** Windows installers are not yet Authenticode-signed, so Microsoft Defender SmartScreen may warn on first launch. Update manifests are signed separately with Ed25519.
 
-Also... we're hiring! Check out our [jobs](https://zed.dev/jobs) page for open roles.
+Homebrew, winget, `zed.dev/download`, and the install script on `zed.dev` distribute upstream Zed, not Nginized. Nginized does not currently publish official prebuilt packages for macOS or Linux.
 
-### Licensing
+See the [installation guide](./docs/src/installation.md) for details, including system requirements and source-build options, and the [update guide](./docs/src/update.md) for channel behavior.
 
-Zed source code is licensed primarily under GPL-3.0-or-later, with Apache-2.0 components where marked.
+## Build from Source
 
-License information for third party dependencies must be correctly provided for CI to pass.
+Nginized uses Rust, pinned by `rust-toolchain.toml`, and a Cargo workspace. Platform-specific prerequisites are covered in the development guides:
 
-We use [`cargo-about`](https://github.com/EmbarkStudios/cargo-about) to automatically comply with open source licenses. If CI is failing, check the following:
+- [Building for Windows](./docs/src/development/windows.md)
+- [Building for macOS](./docs/src/development/macos.md)
+- [Building for Linux](./docs/src/development/linux.md)
+- [Building for FreeBSD](./docs/src/development/freebsd.md)
 
-- Is it showing a `no license specified` error for a crate you've created? If so, add `publish = false` under `[package]` in your crate's Cargo.toml.
-- Is the error `failed to satisfy license requirements` for a dependency? If so, first determine what license the project has and whether this system is sufficient to comply with this license's requirements. If you're unsure, ask a lawyer. Once you've verified that this system is acceptable add the license's SPDX identifier to the `accepted` array in `script/licenses/zed-licenses.toml`.
-- Is `cargo-about` unable to find the license for a dependency? If so, add a clarification field at the end of `script/licenses/zed-licenses.toml`, as specified in the [cargo-about book](https://embarkstudios.github.io/cargo-about/cli/generate/config.html#crate-configuration).
+A typical local build from the repository root is:
 
-## Sponsorship
+```sh
+git clone https://github.com/Ethan-Fung/nginiz-ed.git
+cd nginiz-ed
+cargo run -p zed
+```
 
-Zed is developed by **Zed Industries, Inc.**, a for-profit company.
+The package and binary names remain `zed` for compatibility with the upstream build system and existing installation paths. Use `cargo test -p <crate>` for a focused test run.
 
-If you’d like to financially support the project, you can do so via GitHub Sponsors.
-Sponsorships go directly to Zed Industries and are used as general company revenue.
-There are no perks or entitlements associated with sponsorship.
+## Documentation
+
+- [User documentation](./docs/src/SUMMARY.md) — the English mdBook manual covering editing, review and preview, running and debugging, languages, extensions, customization, and reference material.
+- [Roadmap](./RoadMap.md) — product direction and open questions (Simplified Chinese).
+- [Documentation contributor guide](./docs/README.md) — how to build and preview the docs locally.
+- [Release notes](https://github.com/Ethan-Fung/nginiz-ed/releases) — published with each release.
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request, and follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
+
+Development work generally happens on the `nginiz-ed-dev` branch, which is merged into `main` for stable releases. Nginized regularly syncs with upstream Zed, so keep changes focused and describe any compatibility trade-offs in your pull request.
+
+> **Project status:** The public issue tracker and GitHub Discussions are not enabled yet, and no dedicated security email is published. To reach the maintainer, mention [@Ethan-Fung](https://github.com/Ethan-Fung) in a draft pull request or an existing GitHub conversation. For security reports, follow [SECURITY.md](./SECURITY.md) and do not include vulnerability details in public messages.
+
+## Security
+
+Please follow [SECURITY.md](./SECURITY.md) and report vulnerabilities privately instead of opening a public pull request or disclosing details in a public thread.
+
+## License
+
+Nginized's source code is licensed primarily under GPL-3.0-or-later, with Apache-2.0 components where marked. See [LICENSE-GPL](./LICENSE-GPL) and [LICENSE-APACHE](./LICENSE-APACHE). Third-party dependencies and upstream code remain under their respective licenses and notices; see [legal](./legal) for the upstream Zed Industries legal documents.
+
+## Naming and Upstream Attribution
+
+Nginized is derived from [Zed](https://github.com/zed-industries/zed), developed by Zed Industries and its contributors. We are grateful to the upstream maintainers and community. Upstream copyright, license notices, and legal texts are retained.
+
+To keep existing installations, configuration files, scripts, and extensions working, the following identifiers intentionally keep their upstream names:
+
+- The `zed` command, `Zed.exe`, `Zed.log`, and other binary or file names
+- The `.zed/` project configuration folder, `zed::` action namespaces, and `ZED_*` environment variables
+- Cargo package and crate names such as `zed` and `zed_extension_api`
+
+Zed Industries services and trademarks mentioned in the documentation — including Zed AI, Zed Pro, Zed Business, Zed Agent, and Zed-hosted models — remain the property of Zed Industries and are governed by their own terms. Nginized is not operated by or sponsored by Zed Industries.

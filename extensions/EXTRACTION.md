@@ -178,4 +178,4 @@ git commit -m "Bump ${LANGNAME} to v${NEW_VERSION}"
 git push
 ```
 
-Create PR and reference the Zed PR with removal from tree.
+Create an upstream PR and reference the upstream Zed PR that removed the extension from the upstream tree. This extraction procedure is an upstream maintenance process kept for reference; it is not a Nginized registry workflow.

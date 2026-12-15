@@ -1,9 +1,11 @@
 ---
 title: Extension Publishing Prerequisites
-description: "Review the requirements for publishing an extension to the Zed Extension Registry."
+description: "Review the upstream requirements for publishing an extension to the Zed Extension Registry."
 ---
 
 # Extension Publishing Prerequisites {#extension-publishing-prerequisites}
+
+> **Upstream registry process:** Extension publishing, review, and the `zed-extensions` / `zed-industries/extensions` repositories are operated by upstream Zed Industries. Nginized is a community fork and does not operate this registry or its review process. The steps and policies on this page are inherited from upstream and apply to submissions to the upstream registry; contact upstream maintainers for registry decisions.
 
 Before submitting your extension for publishing, make sure it meets the following requirements.
 
@@ -11,7 +13,7 @@ Note that maintainers will raise non-compliance during the publishing process. S
 
 ## General Requirements
 
-- Test your extension within Zed manually at the submodule commit you are submitting.
+- Test your extension manually in the editor you support (Nginized and/or upstream Zed) at the submodule commit you are submitting, and note which editor you tested.
 - Publish functionality that is not already available in the extension registry.
   - If you face issues with an existing extension, first try contributing to the existing extension. See the [FAQ](./faq.md#reporting-issues-and-improvements) for more details on this requirement.
 - Do not misuse the extension API to work around its current limitations.
@@ -25,8 +27,8 @@ Note that maintainers will raise non-compliance during the publishing process. S
 - Include only the resources your extension needs to function.
 - License your extension under one of the [allowed licenses](./license-requirements.md).
 - Write all user-facing text in English.
-- Do not read or modify anything outside the environment Zed designates for your extension.
-  - Use the [Zed Rust Extension API](https://docs.rs/zed_extension_api/latest/zed_extension_api/) to read and modify the environment.
+- Do not read or modify anything outside the environment Nginized designates for your extension.
+  - Use the [Nginized Rust Extension API](https://docs.rs/zed_extension_api/latest/zed_extension_api/) to read and modify the environment.
   - Use Rust standard library methods to read and modify the work directory provided to the extension.
   - Ask the user to make any other required changes themselves.
 
@@ -41,12 +43,12 @@ Note that maintainers will raise non-compliance during the publishing process. S
 ## Language Server Extensions
 
 - Should your extension only provide a language server, make sure your extension ID reflects that (e.g., by suffixing it with `-language-server` or `-lsp`).
-- Do not bundle a language server with the extension. Download it or check for it in the user's environment through the [Zed Rust Extension API](https://docs.rs/zed_extension_api/latest/zed_extension_api/).
+- Do not bundle a language server with the extension. Download it or check for it in the user's environment through the [Nginized Rust Extension API](https://docs.rs/zed_extension_api/latest/zed_extension_api/).
 
 ## Debugger Extensions
 
 - Should your extension only provide a debugger, make sure your extension ID reflects that (e.g., by suffixing it with `-debugger`).
-- Do not bundle the debug adapter with the extension. Download it or check for it in the user's environment through the [Zed Rust Extension API](https://docs.rs/zed_extension_api/latest/zed_extension_api/).
+- Do not bundle the debug adapter with the extension. Download it or check for it in the user's environment through the [Nginized Rust Extension API](https://docs.rs/zed_extension_api/latest/zed_extension_api/).
 
 ## Theme Extensions
 
@@ -69,11 +71,11 @@ MCP server extensions are being deprecated in favor of the MCP registry. Progres
 
 As a consequence and to ease migration efforts, new MCP extension submissions will not be accepted at this time.
 
-Authors wishing to publish support for their MCP will have to follow along in the linked issue. Details on making registry-published MCP servers available in Zed will be shared as the migration progresses.
+Authors wishing to publish support for their MCP will have to follow along in the linked issue. Details on making registry-published MCP servers available in Nginized will be shared as the migration progresses.
 
 ## Agent Server and Slash Command Extensions
 
-Agent server and slash command extensions have been deprecated and submissions will no longer be accepted. If you intend on making an agent server available within Zed, publish it to the [ACP Registry](https://agentclientprotocol.com/registry) instead.
+Agent server and slash command extensions have been deprecated and submissions will no longer be accepted. If you intend on making an agent server available within Nginized, publish it to the [ACP Registry](https://agentclientprotocol.com/registry) instead.
 
 ---
 

@@ -1,15 +1,17 @@
 ---
-title: Building Zed for FreeBSD
-description: "Guide to building zed for freebsd for Zed development."
+title: Building Nginized for FreeBSD
+description: "Guide to building Nginized from source on FreeBSD."
 ---
 
-# Building Zed for FreeBSD
+# Building Nginized for FreeBSD
+
+> **Note:** These build instructions are inherited from upstream Zed and adapted for the Nginized fork. Nginized does not currently publish official FreeBSD packages; build from source to get Nginized on FreeBSD.
 
 FreeBSD is not currently a supported platform, so this guide is a work in progress.
 
 ## Repository
 
-Clone the [Zed repository](https://github.com/zed-industries/zed).
+Clone the [Nginized repository](https://github.com/Ethan-Fung/nginiz-ed).
 
 ## Dependencies
 
@@ -19,11 +21,11 @@ Clone the [Zed repository](https://github.com/zed-industries/zed).
   script/freebsd
   ```
 
-  If preferred, you can inspect [`script/freebsd`](https://github.com/zed-industries/zed/blob/main/script/freebsd) and perform the steps manually.
+  If preferred, you can inspect [`script/freebsd`](https://github.com/Ethan-Fung/nginiz-ed/blob/main/script/freebsd) and perform the steps manually.
 
 ## Building from source
 
-Once the dependencies are installed, you can build Zed using [Cargo](https://doc.rust-lang.org/cargo/).
+Once the dependencies are installed, you can build Nginized using [Cargo](https://doc.rust-lang.org/cargo/).
 
 For a debug build of the editor:
 
@@ -47,7 +49,7 @@ cargo run -p cli
 
 Building `webrtc-sys` on FreeBSD currently fails due to missing upstream support and unavailable prebuilt binaries. As a result, collaboration features that depend on WebRTC (audio calls and screen sharing) are temporarily disabled.
 
-See [Issue #15309: FreeBSD Support] and [Discussion #29550: Unofficial FreeBSD port for Zed] for more.
+See upstream [Issue #15309: FreeBSD Support](https://github.com/zed-industries/zed/issues/15309) and upstream [Discussion #29550: Unofficial FreeBSD port](https://github.com/zed-industries/zed/discussions/29550) for more background. Those links belong to the upstream Zed project, not to Nginized issue trackers.
 
 ## Troubleshooting
 

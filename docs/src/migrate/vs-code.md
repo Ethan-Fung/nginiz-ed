@@ -1,31 +1,25 @@
 ---
-title: How to Migrate from VS Code to Zed
-description: "Guide for migrating from VS Code to Zed, including settings and keybindings."
+title: How to Migrate from VS Code to Nginized
+description: "Guide for migrating from VS Code to Nginized, including settings and keybindings."
 ---
 
-# How to Migrate from VS Code to Zed
+# How to Migrate from VS Code to Nginized
 
-This guide explains how to move from VS Code to Zed without rebuilding your workflow.
+This guide explains how to move from VS Code to Nginized without rebuilding your workflow.
 
 It covers which settings import automatically, which shortcuts map cleanly, and which behaviors differ so you can adjust quickly.
 
-## Install Zed
+## Install Nginized
 
-Zed is available on macOS, Windows, and Linux.
+Prebuilt Nginized packages are currently published for Windows x64 through [GitHub Releases](https://github.com/Ethan-Fung/nginiz-ed/releases). Download the latest `nginiz-ed-<version>-windows-x64-setup.exe` and run the installer.
 
-For macOS, you can download it from zed.dev/download, or install via Homebrew:
-`brew install --cask zed`
+On macOS, Linux, and FreeBSD, build Nginized from source using the [installation guide](../installation.md) and the platform development guides. Homebrew casks, winget packages, and scripts on zed.dev distribute upstream Zed, not Nginized.
 
-For most Linux users, the easiest way to install Zed is through our installation script:
-`curl -f https://zed.dev/install.sh | sh`
-
-After installation, you can launch Zed from your Applications folder (macOS) or directly from the terminal (Linux) using:
-`zed .`
-This opens the current directory in Zed.
+After installation, launch Nginized from the Start menu or from a terminal with `zed .` (the command name remains `zed` for compatibility). This opens the current directory in Nginized.
 
 ## Import Settings from VS Code
 
-During setup, you have the option to import key settings from VS Code. Zed imports the following settings:
+During setup, you have the option to import key settings from VS Code. Nginized imports the following settings:
 
 ### Settings Imported from VS Code
 
@@ -33,7 +27,7 @@ The following VS Code settings are automatically imported when you use **Import 
 
 **Editor**
 
-| VS Code Setting                             | Zed Setting                                    |
+| VS Code Setting                             | Nginized Setting                               |
 | ------------------------------------------- | ---------------------------------------------- |
 | `editor.fontFamily`                         | `buffer_font_family`                           |
 | `editor.fontSize`                           | `buffer_font_size`                             |
@@ -82,7 +76,7 @@ The following VS Code settings are automatically imported when you use **Import 
 
 **Files & Workspace**
 
-| VS Code Setting             | Zed Setting                    |
+| VS Code Setting             | Nginized Setting               |
 | --------------------------- | ------------------------------ |
 | `files.associations`        | `file_types`                   |
 | `files.autoSave`            | `autosave`                     |
@@ -96,7 +90,7 @@ The following VS Code settings are automatically imported when you use **Import 
 
 **Terminal**
 
-| VS Code Setting                       | Zed Setting                         |
+| VS Code Setting                       | Nginized Setting                    |
 | ------------------------------------- | ----------------------------------- |
 | `terminal.integrated.fontFamily`      | `terminal.font_family`              |
 | `terminal.integrated.fontSize`        | `terminal.font_size`                |
@@ -111,7 +105,7 @@ The following VS Code settings are automatically imported when you use **Import 
 
 **Tabs & Panels**
 
-| VS Code Setting                                    | Zed Setting                                        |
+| VS Code Setting                                    | Nginized Setting                                   |
 | -------------------------------------------------- | -------------------------------------------------- |
 | `workbench.editor.showTabs`                        | `tab_bar.show`                                     |
 | `workbench.editor.showIcons`                       | `tabs.file_icons`                                  |
@@ -128,7 +122,7 @@ The following VS Code settings are automatically imported when you use **Import 
 
 **Project Panel (File Explorer)**
 
-| VS Code Setting                | Zed Setting                         |
+| VS Code Setting                | Nginized Setting                    |
 | ------------------------------ | ----------------------------------- |
 | `explorer.compactFolders`      | `project_panel.auto_fold_dirs`      |
 | `explorer.autoReveal`          | `project_panel.auto_reveal_entries` |
@@ -138,7 +132,7 @@ The following VS Code settings are automatically imported when you use **Import 
 
 **Git**
 
-| VS Code Setting                      | Zed Setting                                    |
+| VS Code Setting                      | Nginized Setting                               |
 | ------------------------------------ | ---------------------------------------------- |
 | `git.enabled`                        | `git_panel.button`                             |
 | `git.defaultBranchName`              | `git_panel.fallback_branch_name`               |
@@ -147,7 +141,7 @@ The following VS Code settings are automatically imported when you use **Import 
 
 **Window & Behavior**
 
-| VS Code Setting                                  | Zed Setting                              |
+| VS Code Setting                                  | Nginized Setting                         |
 | ------------------------------------------------ | ---------------------------------------- |
 | `window.confirmBeforeClose`                      | `confirm_quit`                           |
 | `window.nativeTabs`                              | `use_system_window_tabs`                 |
@@ -156,7 +150,7 @@ The following VS Code settings are automatically imported when you use **Import 
 
 **Other**
 
-| VS Code Setting            | Zed Setting                                                  |
+| VS Code Setting            | Nginized Setting                                             |
 | -------------------------- | ------------------------------------------------------------ |
 | `http.proxy`               | `proxy`                                                      |
 | `npm.packageManager`       | `node.npm_path`                                              |
@@ -165,7 +159,7 @@ The following VS Code settings are automatically imported when you use **Import 
 | `chat.agent.enabled`       | `agent.enabled`                                              |
 | `mcp`                      | `context_servers`                                            |
 
-Zed doesn’t import extensions or keybindings, but this import gets core editor behavior close to your VS Code setup. If you skip that step during setup, you can still import settings manually later via the command palette:
+Nginized doesn’t import extensions or keybindings, but this import gets core editor behavior close to your VS Code setup. If you skip that step during setup, you can still import settings manually later via the command palette:
 
 `Cmd+Shift+P → {#action zed::ImportVsCodeSettings}`
 
@@ -175,24 +169,24 @@ You can configure most settings in the Settings Editor ({#kb zed::OpenSettings})
 
 Here’s how common VS Code settings translate:
 
-| VS Code             | Zed                | Notes                         |
-| ------------------- | ------------------ | ----------------------------- |
-| editor.fontFamily   | buffer_font_family | Zed uses Zed Mono by default  |
-| editor.fontSize     | buffer_font_size   | Set in pixels                 |
-| editor.tabSize      | tab_size           | Can override per language     |
-| editor.insertSpaces | insert_spaces      | Boolean                       |
-| editor.formatOnSave | format_on_save     | Works with formatter enabled  |
-| editor.wordWrap     | soft_wrap          | Supports optional wrap column |
+| VS Code             | Nginized           | Notes                                                                        |
+| ------------------- | ------------------ | ---------------------------------------------------------------------------- |
+| editor.fontFamily   | buffer_font_family | Nginized uses Zed Mono by default (the bundled font keeps its upstream name) |
+| editor.fontSize     | buffer_font_size   | Set in pixels                                                                |
+| editor.tabSize      | tab_size           | Can override per language                                                    |
+| editor.insertSpaces | insert_spaces      | Boolean                                                                      |
+| editor.formatOnSave | format_on_save     | Works with formatter enabled                                                 |
+| editor.wordWrap     | soft_wrap          | Supports optional wrap column                                                |
 
-Zed also supports per-project settings. You can find these in the Settings Editor as well.
+Nginized also supports per-project settings. You can find these in the Settings Editor as well.
 
 ## Open or Create a Project
 
 After setup, press `Cmd+O` (`Ctrl+O` on Linux) to open a folder. By default, new folders open in the current window's threads sidebar, letting you work on multiple projects without juggling windows. See [Windows & Projects](../windows-and-projects.md) for details on managing multiple projects and opening in new windows.
 
-To start a new project, create a directory using your terminal or file manager, then open it in Zed. The editor will treat that folder as the root of your project.
+To start a new project, create a directory using your terminal or file manager, then open it in Nginized. The editor will treat that folder as the root of your project.
 
-You can also launch Zed from the terminal inside any folder with:
+You can also launch Nginized from the terminal inside any folder with:
 `zed .`
 
 Once inside a project, use `Cmd+P` to jump between files quickly. `Cmd+Shift+P` (`Ctrl+Shift+P` on Linux) opens the command palette for running actions / tasks, toggling settings, or starting a collaboration session.
@@ -204,7 +198,7 @@ Open buffers appear as tabs across the top. The Project Panel shows your file tr
 If you chose the VS Code keymap during onboarding, most shortcuts should already feel familiar.
 Here’s a quick reference for where keybindings match and where they differ.
 
-### Common Shared Keybindings (Zed <> VS Code)
+### Common Shared Keybindings (Nginized <> VS Code)
 
 | Action                      | Shortcut               |
 | --------------------------- | ---------------------- |
@@ -225,16 +219,16 @@ Here’s a quick reference for where keybindings match and where they differ.
 | Navigate open tabs          | `Cmd + Opt + Arrow`    |
 | Syntactic fold / unfold     | `Cmd + Opt + {` or `}` |
 
-### Different Keybindings (Zed <> VS Code)
+### Different Keybindings (Nginized <> VS Code)
 
-| Action              | VS Code               | Zed                    |
+| Action              | VS Code               | Nginized               |
 | ------------------- | --------------------- | ---------------------- |
 | Open recent project | `Ctrl + R`            | `Cmd + Opt + O`        |
 | Move lines up/down  | `Opt + Up/Down`       | `Cmd + Ctrl + Up/Down` |
 | Split panes         | `Cmd + \`             | `Cmd + K, Arrow Keys`  |
 | Expand Selection    | `Shift + Alt + Right` | `Opt + Up`             |
 
-### Unique to Zed
+### Unique to Nginized
 
 | Action              | Shortcut                     | Notes                                            |
 | ------------------- | ---------------------------- | ------------------------------------------------ |
@@ -250,16 +244,16 @@ To edit your keybindings:
 
 This opens a list of all available bindings. You can override individual shortcuts, remove conflicts, or build a layout that works better for your setup.
 
-Zed also supports chords (multi-key sequences) like `Cmd+K Cmd+C`, like VS Code does.
+Nginized also supports chords (multi-key sequences) like `Cmd+K Cmd+C`, like VS Code does.
 
 ## Differences in User Interfaces
 
 ### Projects and Windows
 
 VS Code uses a dedicated Workspace concept, with multi-root folders, `.code-workspace` files, and a clear distinction between “a window” and “a workspace.”
-Zed takes a different approach.
+Nginized takes a different approach.
 
-In Zed:
+In Nginized:
 
 - **Multiple projects in one window**: You can open multiple folders in the same window. Each appears in the threads sidebar on the left, and you can switch between them while preserving your layout and agent threads. See [Windows & Projects](../windows-and-projects.md).
 
@@ -269,18 +263,18 @@ In Zed:
 
 - **Per-project settings are optional**: You can add a `.zed/settings.json` file inside a project to override global settings.
 
-- **You can start from a single file or an empty window**: Zed doesn’t require you to open a folder to begin editing.
+- **You can start from a single file or an empty window**: Nginized doesn’t require you to open a folder to begin editing.
 
 The result is flexibility without complexity: multiple projects per window via the sidebar, or multiple folders per project via Add Folder to Project.
 
 ### Navigating in a Project
 
 In VS Code, the standard entry point is opening a folder. From there, the left-hand panel is central to navigation.
-Zed takes a different approach:
+Nginized takes a different approach:
 
 - You can still open folders, but you don’t need to. Opening a single file or even starting with an empty workspace is valid.
 - The [Command Palette](../command-palette.md) (`Cmd+Shift+P`) and File Finder (`Cmd+P`) are primary navigation tools. The File Finder searches files, symbols, and commands across the workspace.
-- Instead of a persistent panel, Zed encourages you to:
+- Instead of a persistent panel, Nginized encourages you to:
   - Fuzzy-find files by name (`Cmd+P`)
   - Jump directly to symbols (`Cmd+Shift+O`)
   - Use split panes and tabs for context, rather than keeping a large file tree open (though you can do this with the Project Panel if you prefer).
@@ -289,9 +283,9 @@ The UI keeps auxiliary panels out of the way so navigation stays centered on cod
 
 ### Extensions vs. Marketplace
 
-Zed does not offer as many extensions as VS Code. The available extensions are focused on language support, themes, syntax highlighting, and other core editing enhancements.
+Nginized does not offer as many extensions as VS Code. The available extensions are focused on language support, themes, syntax highlighting, and other core editing enhancements.
 
-Several features that typically require extensions in VS Code are built into Zed:
+Several features that typically require extensions in VS Code are built into Nginized:
 
 - Real-time collaboration with voice and cursor sharing (no Live Share required)
 - AI coding assistance (no Copilot extension needed)
@@ -300,23 +294,23 @@ Several features that typically require extensions in VS Code are built into Zed
 - Task runner with JSON config
 - Inline diagnostics and code actions via LSP
 
-You won’t find one-to-one replacements for every VS Code extension, especially if you rely on tools for DevOps, containers, or test runners. Zed's extension catalog is still growing and remains smaller.
+You won’t find one-to-one replacements for every VS Code extension, especially if you rely on tools for DevOps, containers, or test runners. Nginized's extension catalog is still growing and remains smaller.
 
-### Collaboration in Zed vs. VS Code
+### Collaboration in Nginized vs. VS Code
 
-Unlike VS Code, Zed doesn’t require an extension to collaborate. It’s built into the core experience.
+Unlike VS Code, Nginized doesn’t require an extension to collaborate. It’s built into the core experience.
 
 - Open the Collab Panel in the left dock.
-- Create a channel and [invite your collaborators](https://zed.dev/docs/collaboration#inviting-a-collaborator) to join.
-- [Share your screen or your codebase](https://zed.dev/docs/collaboration#share-a-project) directly.
+- Create a channel and [invite your collaborators](../collaboration/overview.md#inviting-a-collaborator) to join.
+- [Share your screen or your codebase](../collaboration/overview.md#share-a-project) directly.
 
 Once connected, you’ll see each other's cursors, selections, and edits in real time. Voice chat is included, so you can talk as you work. There’s no need for separate tools or third-party logins.
 
-Learn how [Zed uses Zed](https://zed.dev/blog/zed-is-our-office) to plan work and collaborate.
+Learn how the [upstream Zed team uses Zed](https://zed.dev/blog/zed-is-our-office) to plan work and collaborate.
 
-### Using AI in Zed
+### Using AI in Nginized
 
-If you’re used to GitHub Copilot in VS Code, you can do the same in Zed. You can also explore other agents through Zed Pro, or bring your own keys and connect without authentication. You can disable AI features entirely if you prefer.
+If you’re used to GitHub Copilot in VS Code, you can do the same in Nginized. You can also explore other agents through Zed Pro, or bring your own keys and connect without authentication. You can disable AI features entirely if you prefer.
 
 #### Configuring GitHub Copilot
 
@@ -325,19 +319,19 @@ If you’re used to GitHub Copilot in VS Code, you can do the same in Zed. You c
 3. Click **Configure** next to "Configure Providers"
 4. Under **GitHub Copilot**, click **Sign in to GitHub**
 
-Once signed in, just start typing. Zed will offer suggestions inline for you to accept.
+Once signed in, just start typing. Nginized will offer suggestions inline for you to accept.
 
 #### Additional AI Options
 
-To use other AI models in Zed, you have several options:
+To use other AI models in Nginized, you have several options:
 
-- Use Zed’s hosted models, with higher rate limits. Requires [authentication](https://zed.dev/docs/authentication) and access through [Zed Pro](https://zed.dev/docs/account/zed-hosted-models.html).
-- Bring your own [API keys](https://zed.dev/docs/ai/use-api-access.html), no authentication needed
-- Use [External Agents like Claude Agent](https://zed.dev/docs/ai/external-agents.html).
+- Use [Zed-hosted models](../account/zed-hosted-models.md), with higher rate limits. Requires [authentication](../authentication.md) and access through [Zed Pro](../account/plans-and-pricing.md#pro). Hosted plans are operated by upstream Zed Industries.
+- Bring your own [API keys](../ai/use-api-access.md), no authentication needed
+- Use [External Agents like Claude Agent](../ai/external-agents.md).
 
 ### Advanced Config and Productivity Tweaks
 
-Zed exposes advanced settings for power users who want to fine-tune their environment.
+Nginized exposes advanced settings for power users who want to fine-tune their environment.
 
 Here are a few useful tweaks:
 
@@ -365,4 +359,4 @@ Here are a few useful tweaks:
 ```
 
 **Bring over custom snippets**
-Copy your VS Code snippet JSON directly into Zed's snippets folder ({#action snippets::ConfigureSnippets}).
+Copy your VS Code snippet JSON directly into Nginized's snippets folder ({#action snippets::ConfigureSnippets}).

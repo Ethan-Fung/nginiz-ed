@@ -1,9 +1,11 @@
 ---
-title: Zed-Hosted Models - Zed
+title: Zed-Hosted Models - Nginized
 description: AI models available via Zed Pro including Claude Fable 5.2, Claude Opus 5.5, GPT-6.2 Astra and Sol, and Gemini 4 Carbon, Neon, and Hydrogen. Pricing, context windows, and tool call support.
 ---
 
 # Zed-Hosted Models
+
+> **Upstream Zed Industries services:** Accounts, hosted models, plans, billing, organizations, and business support described on this page are operated by Zed Industries under its own terms and privacy policy. Nginized is a community-maintained fork and does not operate these services. References to "Zed", "we", or "our" below refer to Zed Industries and its upstream offering.
 
 Zed's plans offer hosted versions of major LLMs with higher rate limits than direct API access. Model availability is updated regularly. To use your own API keys instead, see [LLM Providers](../ai/llm-providers.md). For general setup, see [AI Quick Start](../ai/quick-start.md).
 

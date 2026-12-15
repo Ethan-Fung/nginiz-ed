@@ -1,9 +1,11 @@
 ---
 title: Extension License Requirements
-description: "Understand the license requirements for publishing a Zed extension."
+description: "Understand the upstream license requirements for publishing an extension to the Zed Extension Registry."
 ---
 
 # Extension License Requirements {#extension-license-requirements}
+
+> **Upstream registry process:** Extension publishing, review, and the `zed-extensions` / `zed-industries/extensions` repositories are operated by upstream Zed Industries. Nginized is a community fork and does not operate this registry or its review process. The steps and policies on this page are inherited from upstream and apply to submissions to the upstream registry; contact upstream maintainers for registry decisions.
 
 As of October 1st, 2025, extension repositories must include a license.
 The following licenses are accepted:

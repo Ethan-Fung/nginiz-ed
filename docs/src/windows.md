@@ -1,66 +1,60 @@
 ---
-title: Zed on Windows
-description: "Get the latest stable builds via the download page. If you want to download our preview build, you can find it on its [releases p..."
+title: Nginized on Windows
+description: Install, update, uninstall, and troubleshoot Nginized on Windows x64.
 ---
 
-# Zed on Windows
+# Nginized on Windows
 
-## Installing Zed
+## Installing Nginized
 
-Get the latest stable builds via [the download page](https://zed.dev/download). If you want to download our preview build, you can find it on its [releases page](https://zed.dev/releases/preview). After the first manual installation, Zed will periodically check for install updates.
+Nginized's prebuilt packages are Windows x64 development builds published on [GitHub Releases](https://github.com/Ethan-Fung/nginiz-ed/releases). Download the latest `nginiz-ed-<version>-windows-x64-setup.exe` and run it.
 
-You can also build zed from source, see [these docs](https://zed.dev/docs/development/windows) for instructions.
+The installer is per-user and currently not Authenticode-signed, so SmartScreen may show a warning on first launch. After the first manual installation, Nginized can update itself through its signed GitHub release channel. See [Installing Nginized](./installation.md) and [Update Nginized](./update.md).
 
-### Package managers
+To build Nginized for Windows from source, follow the [Windows development guide](./development/windows.md).
 
-Additionally, you can install Zed using winget:
-
-```sh
-winget install -e --id ZedIndustries.Zed
-```
+> **Other package managers:** `winget`, Chocolatey, or package feeds that distribute `Zed` install upstream Zed, not Nginized. Nginized does not currently publish those packages.
 
 ## Uninstall
 
-- Installed via installer: Use `Settings` → `Apps` → `Installed apps`, search for Zed, and click Uninstall.
-- Built from source: Remove the build output directory you created (e.g., your target/install folder).
+- **Installed from the Nginized installer:** Open **Settings** → **Apps** → **Installed apps**, search for **Nginized**, and click Uninstall. You can also right-click Nginized in the Start menu and choose Uninstall.
+- **Built from source:** Remove the build output or installation directory you created.
 
-Your settings and extensions live in your user profile. When uninstalling, you can choose to keep or remove them.
+Settings and application data remain in legacy `Zed` folders under your user profile. See [Uninstall Nginized](./uninstall.md) for the paths and how to remove them safely.
 
-## Remote Development (SSH)
+## Remote Development (SSH and WSL)
 
-Zed supports remote development on Windows through both SSH and WSL. You can connect to remote servers via SSH or work with files inside WSL distributions directly from Zed.
+Nginized inherits upstream remote development on Windows through both SSH and WSL. You can connect to remote servers over SSH or work with files inside WSL distributions from Nginized.
 
-For detailed instructions on setting up and using remote development features, including SSH configuration, WSL setup, and troubleshooting, see the [Remote Development documentation](./remote-development.md).
+For setup and troubleshooting, see the [Remote Development documentation](./remote-development.md).
 
 ## Troubleshooting
 
-### Zed fails to start or shows a blank window
+### Nginized fails to start or shows a blank window
 
-- Check that your hardware and operating system version are compatible with Zed. See our [installation guide](./installation.md) for more information.
-- Update your GPU drivers from your GPU vendor (Intel/AMD/NVIDIA/Qualcomm).
-- Ensure hardware acceleration is enabled in Windows and not blocked by third‑party software.
-- Try launching Zed with no extensions or custom settings to isolate conflicts.
+- Check that your hardware and Windows version meet the requirements in the [installation guide](./installation.md).
+- Update your GPU driver from Intel, AMD, NVIDIA, or Qualcomm.
+- Make sure hardware acceleration is enabled in Windows and not blocked by third-party software.
+- Try launching with extensions or custom settings disabled to isolate conflicts.
 
 ### Terminal issues
 
-If activation scripts don’t run, update to the latest version and verify your shell profile files are not exiting early. For Git operations, confirm Git Bash or PowerShell is available and on PATH.
+If activation scripts do not run, update to the latest build and verify that your shell profile files are not exiting early. For Git operations, confirm Git Bash or PowerShell is available on `PATH`.
 
 ### SSH remoting problems
 
-When prompted for credentials, use the graphical askpass dialog. If it doesn’t appear, check for credential manager conflicts and that GUI prompts aren’t blocked by your terminal.
+When prompted for credentials, use the graphical askpass dialog. If it does not appear, check for credential-manager conflicts and confirm that GUI prompts are not blocked by your terminal.
 
 ### Graphics issues
 
-#### Zed fails to open / degraded performance
+Nginized requires a DirectX 11 compatible GPU. If Nginized fails to open or renders poorly, check that your adapters and drivers meet the requirements:
 
-Zed requires a DirectX 11 compatible GPU to run. If Zed fails to open, your GPU may not meet the minimum requirements.
+1. Run `dxdiag`.
+2. Open the **System** → **System Information** section and check the DirectX version and enabled display adapters.
+3. Update the GPU vendor driver if the adapter is using a basic Microsoft driver.
 
-To check if your GPU supports DirectX 11, run the following command:
+If you run Nginized in a virtual machine, it uses the VM's emulated adapter. Nginized may work, but performance can be degraded.
 
-```
-dxdiag
-```
+### Logs and reporting
 
-This will open the DirectX Diagnostic Tool, which shows the DirectX version your GPU supports under `System` → `System Information` → `DirectX Version`.
-
-If you're running Zed inside a virtual machine, it will use the emulated adapter provided by your VM. While Zed will work in this environment, performance may be degraded.
+Use the command palette actions in [Troubleshooting](./troubleshooting.md) to open the log or copy system information. Remove secrets and personal data before sharing. The public issue tracker is not enabled yet; contact the maintainer through GitHub ([@Ethan-Fung](https://github.com/Ethan-Fung)) until a public report channel is available.

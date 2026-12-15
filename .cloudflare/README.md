@@ -1,3 +1,7 @@
+# Cloudflare Workers (upstream deployment notes)
+
+> These workers and deployment notes are inherited from upstream Zed and are guarded for upstream deployment. They are not used to publish Nginized documentation; see docs/README.md for the fork's local build and review workflow.
+
 We have two cloudflare workers that let us serve some assets of this repo
 from Cloudflare.
 

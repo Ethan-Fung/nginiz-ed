@@ -1,5 +1,5 @@
 ---
-title: Agent Profiles - Zed
+title: Agent Profiles - Nginized
 description: Configure Zed Agent profiles for model selection, built-in tool availability, and MCP tool availability.
 ---
 
@@ -11,7 +11,7 @@ Profiles do not decide whether a tool call is allowed automatically. Use [Tool P
 
 ## Built-in Profiles {#built-in-profiles}
 
-Zed includes three built-in profiles:
+Nginized includes three built-in profiles:
 
 - `Write`: enables tools for reading, editing, and running commands.
 - `Ask`: focuses on read-only codebase questions.
