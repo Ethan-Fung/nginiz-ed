@@ -50,7 +50,7 @@ target/windows-x64/
 ## 脚本说明
 
 - `setup.sh`：安装并验证交叉工具链。重复执行是安全的。
-- `build.sh`：应用必要的交叉编译补丁、执行 release 构建、收集 ConPTY 和
+- `build.sh`：检查 `patches/` 中尚未合入源码的补丁（如有）、执行 release 构建、收集 ConPTY 和
   Windows 运行时文件、生成 ZIP。
   - `--skip-build`：跳过编译，只用已有产物重新打包。
   - `--no-zip`：只生成目录，不生成 ZIP。
@@ -62,42 +62,31 @@ target/windows-x64/
   cargo xwin build --release --target x86_64-pc-windows-msvc -p zed
   ```
 
-- `patches/`：构建时自动应用的补丁。
-  - `0001-gpui-windows-cross-compile-shaders.patch`：把 Windows release 版本
-    的 HLSL 编译从“仅 Windows 主机”改为按目标平台判断，并通过 Wine 调用
-    `fxc.exe` 预编译着色器。
-  - `0002-zed-cross-compile-link-args.patch`：按目标平台而不是构建主机添加
-    `/stack:8388608` 和延迟加载参数（避免 Windows 栈溢出，并兼容缺少
-    `windowsperformancerecordercontrol.dll` 的系统）。
-  - `0003-zed-cross-compile-windows-resources.patch`：按目标平台（而不是构建
-    主机）编译 Windows 资源，并用 LLVM 的 `llvm-rc` 把图标、版本信息和 DPI
-    清单交叉编译后链接进 `Zed.exe`（见下方“工作原理”第 5 条）。
-  - `build.sh` 还会修正 Cargo 缓存中的 livekit `jsep.h`：把
-    `class PeerContext;` 改为 `struct PeerContext;`。clang-cl 的 MSVC ABI 会区分
-    `class`/`struct` 的符号修饰，若不修改，链接 `Zed.exe` 时会出现
-    `Box<PeerContext>::drop` 等未定义符号。
-
-补丁会保留在工作区中，便于增量编译。需要恢复源码时：
-
-```sh
-git checkout -- crates/gpui_windows/build.rs crates/zed/build.rs
-```
+- `patches/`：只存放**尚未合入源码**的交叉编译补丁，`build.sh` 会逐个正向应用，
+  或经反向检查确认已应用。着色器预编译、链接参数、Windows 资源嵌入的改动
+  （原 `0001`–`0003`）均已合入仓库，不再保留补丁副本；后续改动一旦提交，也要
+  删除对应补丁文件，否则附近的上下文变化会让反向检查失败并阻断构建。
+- `build.sh` 还会修正 Cargo 缓存中的 livekit `jsep.h`：把
+  `class PeerContext;` 改为 `struct PeerContext;`。clang-cl 的 MSVC ABI 会区分
+  `class`/`struct` 的符号修饰，若不修改，链接 `Zed.exe` 时会出现
+  `Box<PeerContext>::drop` 等未定义符号。这项修改只发生在 Cargo 缓存中，不改仓库源码。
 
 ## 工作原理
 
 1. `cargo-xwin` 使用 `clang-cl` 编译 C/C++ 依赖，使用 `lld-link` 链接 MSVC
    目标，并自动下载微软 CRT 和 Windows SDK 的头文件/库。
 2. Windows release 构建的 GPUI 需要预编译的 Direct3D 着色器字节码。
-   Linux 主机没有 `fxc.exe`，因此补丁在构建脚本中通过 Wine 调用从 Windows
-   SDK 提取的原生 `fxc.exe`。脚本通过 `WINEDLLOVERRIDES` 强制使用 SDK 自带的
+   Linux 主机没有 `fxc.exe`，仓库源码已把 Windows release 版本的 HLSL 编译
+   改为按目标平台判断，并在构建时通过 Wine 调用从 Windows SDK 提取的原生
+   `fxc.exe`。脚本通过 `WINEDLLOVERRIDES` 强制使用 SDK 自带的
    `d3dcompiler_47.dll`，避免 Wine 内置编译器生成非 UTF-8 头文件。
 3. `crates/zed/build.rs` 原本在 Windows 主机上通过 PowerShell 下载 ConPTY。
    交叉编译时该步骤不会执行，改由 `build.sh` 下载并打包 `conpty.dll` 和
    `OpenConsole.exe`。
-4. 链接参数补丁确保生成的 `Zed.exe` 使用 8 MB 栈，并延迟加载性能记录器 DLL。
+4. 源码按目标平台添加链接参数，确保生成的 `Zed.exe` 使用 8 MB 栈，并延迟加载性能记录器 DLL。
 5. Windows 资源（RT_GROUP_ICON、RT_VERSION、RT_MANIFEST）由
    `crates/windows_resources` 通过 `embed-resource` + LLVM `llvm-rc` 生成
-   COFF 资源并链接进 `Zed.exe`。上游只在 Windows 主机上执行这一步；补丁 0003
+   COFF 资源并链接进 `Zed.exe`。上游只在 Windows 主机上执行这一步；本仓库源码
    改用 `CARGO_CFG_TARGET_OS` 判断，并把 `windows_resources`/`embed-resource`
    改为在 Linux 主机上也能编译，因此交叉编译产物同样带图标和版本信息。
 
