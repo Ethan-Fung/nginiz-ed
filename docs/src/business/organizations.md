@@ -5,6 +5,8 @@ description: Create and manage a Zed Business organization, invite members, and 
 
 # Organizations
 
+> **Upstream Zed Industries services:** Accounts, hosted models, plans, billing, organizations, and business support described on this page are operated by Zed Industries under its own terms and privacy policy. Nginized is a community-maintained fork and does not operate these services. References to "Zed", "we", or "our" below refer to Zed Industries and its upstream offering.
+
 A Zed organization is your team's Zed Business subscription, with members, billing, and admin controls in one place.
 
 ## Personal Organizations

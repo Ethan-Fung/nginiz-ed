@@ -2,10 +2,10 @@
 
 本目录把 `nginiz-ed-dev` 和 `main` 的 push 接成两条发布通道：
 
-| Jenkins 任务 | 分支 | 通道 | 版本示例 | GitHub Release |
-|---|---|---|---|---|
-| `nginiz-ed` | `nginiz-ed-dev` | 开发版 `dev` | `1.32.1-dev.42` | tag `nginiz-dev-v1.32.1-dev.42`，prerelease |
-| `nginiz-ed-main` | `main` | 正式版 `stable` | `1.32.1-stable.7` | tag `nginiz-stable-v1.32.1-stable.7`，Latest 正式发布 |
+| Jenkins 任务     | 分支            | 通道            | 版本示例          | GitHub Release                                        |
+| ---------------- | --------------- | --------------- | ----------------- | ----------------------------------------------------- |
+| `nginiz-ed`      | `nginiz-ed-dev` | 开发版 `dev`    | `1.32.1-dev.42`   | tag `nginiz-dev-v1.32.1-dev.42`，prerelease           |
+| `nginiz-ed-main` | `main`          | 正式版 `stable` | `1.32.1-stable.7` | tag `nginiz-stable-v1.32.1-stable.7`，Latest 正式发布 |
 
 两个任务共用 `script/jenkins/Jenkinsfile`，但使用各自独立的 Jenkins workspace 与构建号。
 GitHub webhook 触发为主，`pollSCM` 每两分钟兜底；Gitee 触发器不应再用于发布，避免重复构建。
@@ -34,7 +34,7 @@ GitHub webhook 触发为主，`pollSCM` 每两分钟兜底；Gitee 触发器不�
 
 - 同一安装实例，设置持久化到数据库键 `nginiz-update-channel`。
 - 未手动选择时：开发版安装包默认 `dev`，正式版安装包默认 `stable`；手动选择后保持。
-- Zed 菜单中：「Use Development Update Channel」/「Use Stable Update Channel」。当前版本的
+- Nginized 菜单中：「Use Development Update Channel」/「Use Stable Update Channel」。当前版本的
   “Check for Updates” 也走 GitHub 更新源；原有 `auto_update` 设置仍控制后台自动检查。
 - 同通道仅当 `build_number` 更大时自动更新。切换通道到 `stable` 会先弹出降级/数据兼容风险确认，
   取消则不切换；切到 `dev` 直接记录并检查。跨通道降级必须由用户明确确认，不在后台静默发生。

@@ -5,6 +5,8 @@ description: "What data Zed collects and how to control telemetry settings."
 
 # Telemetry in Zed
 
+> **Upstream infrastructure:** The telemetry and crash-reporting infrastructure described here is inherited from upstream Zed and operated by Zed Industries. Nginized maintainers do not operate these servers or dashboards. The settings below control the client's behavior; if you use upstream services, Zed Industries' privacy policy governs their data handling. Nginized makes no independent data-retention promise beyond what the client code does locally.
+
 Zed collects anonymous telemetry to understand usage patterns and diagnose issues.
 
 Telemetry falls into two categories:

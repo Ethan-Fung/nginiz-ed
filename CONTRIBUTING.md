@@ -1,83 +1,106 @@
-# Contributing to Zed
+# Contributing to Nginized
 
-Thank you for helping us make Zed better!
+Thank you for helping improve Nginized. This guide explains how to report problems, propose changes, set up a development build, and submit a pull request.
 
-## Before you start
+Nginized is a community-maintained fork of [Zed](https://github.com/zed-industries/zed). We track the upstream project regularly, so focused changes that are easy to review and rebase are the most helpful.
 
-- **Keep no more than three PRs open at a time.**
-  This limit helps us keep up with reviews and ensures all contributors get a fair share of our reviewing capacity.
-  Start with one and see it through; we're lucky to get a lot of contributions, and the pattern we've seen is that landing your first PR dramatically improves the odds for every PR after it.
-  A stack of open PRs on the other hand tends to go stale as `main` changes.
-- **Discuss features with us before you start writing code for them**.
-  If there isn't a GitHub issue with staff confirmation that we want it, start a [GitHub discussion](https://github.com/zed-industries/zed/discussions), not a PR or a new issue.
-  This especially applies to changes to the Zed Extension API.
-  - Before proposing a larger feature, read the [Zed Feature Process](./docs/src/development/feature-process.md) for the context, integration points, and design decisions to cover.
+## Ways to Contribute
 
-All activity in Zed forums is subject to our [Code of Conduct](https://zed.dev/code-of-conduct).
+- **Report a bug or share feedback.** The public issue tracker and GitHub Discussions are not enabled yet, and no dedicated feedback inbox is published. Until a public channel is available, mention the maintainer ([@Ethan-Fung](https://github.com/Ethan-Fung)) in a draft pull request or an existing GitHub conversation, or use the contact route explained in the [README](./README.md#contributing) project-status note. Include your Nginized version, operating system, reproduction steps, and relevant logs with secrets removed. For security issues, follow [SECURITY.md](./SECURITY.md) instead and do not post vulnerability details publicly.
+- **Improve documentation.** User-facing documentation lives in [docs/src](./docs/src/SUMMARY.md). See [docs/README.md](./docs/README.md) for local build and formatting instructions.
+- **Submit code.** Small fixes and well-scoped improvements can go directly to a pull request. For larger features, refactors, or changes to the extension API, contact the maintainer before investing significant time so we can agree on scope and direction.
+- **Suggest roadmap input.** Read [RoadMap.md](./RoadMap.md) first. Direction decisions remain with the maintainer, and evidence from real workflows is more useful than a long feature list.
 
-### Things we will (probably) not merge
+## Before You Start
 
-There are few hard-and-fast rules, but we typically don't merge:
+- Keep each pull request focused on one problem. Separate unrelated refactors, formatting changes, and behavior changes.
+- Nginized tracks upstream Zed. Avoid rewriting upstream code that is unrelated to your change, because every local diff adds future sync cost.
+- Keep compatibility identifiers intact. The product is called **Nginized**, but the `zed` command, `Zed.exe`, `.zed/` configuration folders, `zed::` action namespaces, `ZED_*` environment variables, Cargo crate names, and upstream service names are intentionally retained. Do not rename them as part of a documentation or UI copy change.
+- By participating, you agree to follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
 
-- **Changes that can be provided by an extension**, such as new languages or themes. See the [extension development docs](https://zed.dev/docs/extensions/developing-extensions).
-- **Extension API changes without prior discussion** involving Zed staff.
-- **New file icons.** Our default icons are hand-designed to fit together; please don't submit off-the-shelf SVGs.
-- **Features whose complexity outweighs their benefit**, in our judgement, for the number of people who would use them.
-- **Giant refactorings.**
-- **Non-trivial changes without tests.**
-- **Style-only code changes that don't alter app logic.** Reducing allocations, removing `.unwrap()`s, and fixing typos are welcome; making code "more readable" alone may not be.
-- **LLM-generated work the author doesn't understand.**
+## Development Setup
 
-### We love PRs that...
+Nginized uses Rust, pinned by `rust-toolchain.toml`, in a Cargo workspace. Follow the platform guide for your build environment:
 
-- **Fix or extend the docs**: browse [docs issues](https://github.com/zed-industries/zed/issues?q=is%3Aissue%20state%3Aopen%20type%3ADocs).
-- **Close issues curated for the community:** [good first issues](https://github.com/zed-industries/zed/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22.contrib%2Fgood%20first%20issue%22), [good non-first issues](https://github.com/zed-industries/zed/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22.contrib%2Fgood%20non-first%20issue%22).
-- **Fix bugs**: start with [triaged bugs with confirmed reproduction steps](https://github.com/zed-industries/zed/issues?q=is%3Aissue%20state%3Aopen%20type%3ABug%20label%3Astate%3Areproducible), or browse [area labels](https://github.com/zed-industries/zed/labels?q=area%3A*) for parts of Zed you care about.
-  Select a label, then add `type:Bug` to the search.
-- **Make existing features work for more people** through small enhancements, such as support for more platforms or modes.
-- **Add small features**, like keybindings or actions you miss from other editors.
-- **Join a Community Program** like [Let's Git Together](https://github.com/zed-industries/zed/issues/41541) or [The Guild](https://zed.dev/community/guild).
-- **Build features we've explicitly invited contributions for**, listed on the [community feature board](https://github.com/orgs/zed-industries/projects/78/views/4).
+- [Building for Windows](./docs/src/development/windows.md)
+- [Building for macOS](./docs/src/development/macos.md)
+- [Building for Linux](./docs/src/development/linux.md)
+- [Building for FreeBSD](./docs/src/development/freebsd.md)
 
-## AI Policy
+Clone your fork of `https://github.com/Ethan-Fung/nginiz-ed` and build from the repository root:
 
-We welcome the use of LLMs for coding, but we hold a high bar for all contributions, and **we expect a human in the loop who genuinely understands the work an LLM produces** on their behalf.
+```sh
+cargo run -p zed
+```
 
-For that reason, we **don't accept contributions from autonomous agents**. Pull requests that appear to violate this may be closed without notice.
+From a clean checkout you can also build the editor package with `cargo build -p zed`.
 
-**Don't rely on LLMs to write the whole thing for you when communicating with the maintainers** (meaning replies to comments, PR descriptions, and alike). The readers are humans, and we'd like to hear from you, not from a model (we have models at home).
+### Tests and Checks
 
-If you're a non-native English speaker using an LLM to thoroughly edit or translate your messages to the maintainers, we'd encourage you to **put the machine translation in a quote block and include the original text in your native language after it**.
+- Run focused tests with `cargo test -p <crate>`. The full workspace test suite is large; prefer the crates affected by your change.
+- Format Rust code with `cargo fmt`.
+- Run `./script/clippy` (Linux, macOS, Git Bash) or `./script/clippy.ps1` (Windows PowerShell) instead of invoking `cargo clippy` directly. The project lint script enables the repository's required checks and denies warnings.
+- For documentation changes, follow the formatting and link checks in [docs/README.md](./docs/README.md).
 
-If you think it's helpful/necessary to **share context from a chat with an LLM**, please put the **relevant part of it** in a quote block (e.g., using `>`), **disclose it as AI-generated**, and add your own commentary explaining **why it's relevant and what you take from it**.
+### Working on Documentation
 
-This policy was adapted from [ripgrep's AI policy](https://github.com/BurntSushi/ripgrep/blob/f0cec341ab95c25c691ad3d5754d4bd9eedde21f/AI_POLICY.md).
+- User-facing pages live in `docs/src/` and are listed in `docs/src/SUMMARY.md`. Keep front matter, existing anchors, and mdBook directives such as `{#kb ...}` and `{#action ...}` valid.
+- Developer documentation lives next to the code as README or design notes.
+- `e-stack-docs/` and `docs/requirements/` record the project's engineering design and requirements history. Do not rewrite them as part of ordinary documentation or branding changes unless the change explicitly concerns those records.
+- When documenting the product, use **Nginized** for self-references. Keep real commands, paths, and identifiers unchanged, and keep upstream names accurate for Zed Industries services such as Zed AI, Zed Pro, Zed Business, Zed Agent, and Zed-hosted models. See [README.md](./README.md#naming-and-upstream-attribution) for the naming policy.
 
-## Sending changes
+### Branch and Pull Requests
 
-**Build and run Zed locally, then manually test your changes before opening a PR.** Follow the guide for [macOS](./docs/src/development/macos.md), [Linux](./docs/src/development/linux.md), [Windows](./docs/src/development/windows.md), or [FreeBSD](./docs/src/development/freebsd.md).
+- Day-to-day development lands on `nginiz-ed-dev`. Unless a maintainer asks otherwise, open pull requests against `nginiz-ed-dev`. Maintainers merge that branch into `main` for stable releases.
+- Rebase on the latest `nginiz-ed-dev` before requesting review when practical.
+- Open a draft pull request if you want early feedback on an approach.
+- Do not include generated build artifacts, local credentials, or unrelated formatting sweeps in a pull request.
 
-When preparing your PR:
+### AI-Assisted Contributions
 
-- **Review your own work**, including any AI-assisted code. Follow the [pull request template](./.github/pull_request_template.md?plain=1) for testing details and the self-review checklist.
-- **For visual changes, attach screenshots or a video** and work through the [UI/UX checklist](./docs/src/development/ui-checklist.md). For non-visual improvements and changes, include benchmarks or other artifacts produced when testing.
-- **Keep each PR about one thing**, leaving unrelated features and refactoring for another PR.
-- **Sign the [Contributor License Agreement](https://zed.dev/cla)** so that your contribution can be merged.
+AI coding tools are welcome when a human contributor understands, reviews, and stands behind the change. If a tool materially helped produce code, tests, or documentation:
 
-**Opening a PR does not guarantee a merge.** We may decline a change that doesn't fit Zed's direction or quality standards, even after you've put work into it. Confirming interest early and following this guide give your PR the best chance.
+- Review every changed line and remove unrelated generated changes.
+- Run the relevant checks yourself and report what was actually verified.
+- Disclose material AI assistance in the pull request description and explain any parts you could not verify.
+- Do not submit unreviewed autonomous output or misrepresent test results.
 
-**Pinging maintainers by username or emailing them does not raise your PR's priority**; it takes time away from review.
+The contributor who opens the pull request is responsible for its correctness, licensing, and conduct.
 
-## Resources
+## Pull Request Checklist
 
-### UI/UX checklist
+- [ ] The change is focused and its motivation is clear.
+- [ ] I reviewed my own diff for correctness, security, and compatibility.
+- [ ] Relevant tests, build checks, or documentation checks were run and their results are reported.
+- [ ] UI changes include before/after screenshots or a recording and follow the [UI/UX checklist](./docs/src/development/ui-checklist.md) where applicable.
+- [ ] User-facing documentation is updated when behavior, settings, keybindings, or workflows change.
+- [ ] Existing compatibility identifiers and upstream notices were not removed accidentally.
+- [ ] The pull request description ends with a `Release Notes:` section:
 
-For UI changes, use the [UI/UX checklist](./docs/src/development/ui-checklist.md) in the development docs.
+```text
+Release Notes:
 
-### Bird's-eye view of Zed
+- Added ... / Fixed ... / Improved ...
+```
 
-For a tour of the main crates, see the [codebase overview](https://zed.dev/docs/development#birds-eye-view-of-zed) in the development docs.
+For documentation-only or other non-user-facing changes, use:
 
-### Packaging Zed
+```text
+Release Notes:
 
-Check our [notes for packaging Zed](https://zed.dev/docs/development/linux#notes-for-packaging-zed).
+- N/A
+```
+
+## Review and Merging
+
+Opening a pull request does not guarantee that it will be merged. Maintainers may ask for changes, defer a patch that does not fit the project's direction, or decline changes whose maintenance cost outweighs their benefit. Review happens on a best-effort basis; there is no guaranteed response time.
+
+Once accepted, maintainers merge changes into `nginiz-ed-dev`. Stable releases are cut from `main`; do not expect every development change to appear in a stable release immediately.
+
+## Security
+
+Do not disclose suspected vulnerabilities in a public pull request or discussion. Follow [SECURITY.md](./SECURITY.md) to report them privately.
+
+## License and Upstream Attribution
+
+By contributing, you agree that your contributions are licensed under the project's existing licenses: GPL-3.0-or-later, with Apache-2.0 components where marked. See [LICENSE-GPL](./LICENSE-GPL) and [LICENSE-APACHE](./LICENSE-APACHE). Nginized is derived from Zed; upstream copyright, license notices, and attribution must be preserved.

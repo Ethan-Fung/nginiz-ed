@@ -5,6 +5,8 @@ description: Compare Zed's Free, Pro, and Business plans, and understand token-b
 
 # Plans & Pricing
 
+> **Upstream Zed Industries services:** Accounts, hosted models, plans, billing, organizations, and business support described on this page are operated by Zed Industries under its own terms and privacy policy. Nginized is a community-maintained fork and does not operate these services. References to "Zed", "we", or "our" below refer to Zed Industries and its upstream offering.
+
 For costs and more information on pricing, visit [Zed's pricing page](https://zed.dev/pricing).
 
 Zed works without AI features or a subscription. No [authentication](../authentication.md) is required for the editor itself.

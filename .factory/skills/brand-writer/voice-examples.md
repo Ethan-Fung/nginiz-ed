@@ -1,6 +1,6 @@
 # Voice Transformation Examples
 
-Ten before/after transformations demonstrating Zed's brand voice. Use these as calibration for diagnosis and reconstruction.
+Before/after examples demonstrating Nginized's voice. All "after" examples describe facts that are true for Nginized today. Use them as calibration for diagnosis and reconstruction; do not copy claims into new contexts without checking them.
 
 ---
 
@@ -8,260 +8,176 @@ Ten before/after transformations demonstrating Zed's brand voice. Use these as c
 
 **Before (Score: 2/5 Technical Grounding)**
 
-> Zed delivers blazingly fast performance that will revolutionize your coding experience. Our cutting-edge technology ensures you never wait again.
+> Nginized revolutionizes coding with blazingly fast performance that will transform your workflow.
 
 **After (Score: 5/5)**
 
-> Zed is written in Rust with GPU-accelerated rendering. Keystrokes register in under 8ms. Scrolling stays at 120fps even in large files.
+> Nginized is a community-maintained fork of Zed focused on reviewing AI-assisted output and verifying changes locally. It keeps the upstream editing core, languages, agents, and remote-development foundation while adding workflow-focused changes.
 
 **Transformation notes:**
 
-- "blazingly fast" → specific latency numbers
-- "revolutionize" → removed entirely
-- "cutting-edge technology" → actual tech stack
-- "never wait again" → measurable claim
+- Replaced generic hype with what the project actually is and what it changes.
+- Removed invented speed claims.
+- Added upstream attribution.
 
 ---
 
-## 2. Marketing to Technical
+## 2. Marketing to Workflow
+
+**Before (Score: 2/5 Specificity)**
+
+> Don't worry about complicated tooling — Nginized handles everything so you can focus on awesome code!
+
+**After (Score: 5/5)**
+
+> Add a command, npm, or Spring Boot run configuration, then start it from the Run window. Each running instance gets its own tab, and you can stop or rerun it without touching the other configurations. An optional pre-launch build runs before the configuration starts.
+
+**Transformation notes:**
+
+- Replaced a vague promise with a concrete Nginized workflow.
+- Removed patronizing language and exclamation.
+- Described an existing feature rather than a fictional "handles everything" claim.
+
+---
+
+## 3. Borrowed Heritage to Honest Attribution
+
+**Before (Score: 1/5 Earned Claims)**
+
+> Built by the team behind Atom and Tree-sitter, Nginized is a new kind of editor for the AI age.
+
+**After (Score: 5/5)**
+
+> Nginized is a community fork of the open-source Zed editor. Much of its editing, language-server, agent, and collaboration capability is inherited from upstream Zed, and the project regularly syncs upstream changes. Local changes focus on review and verification workflows, Chinese-first defaults, and Windows distribution.
+
+**Transformation notes:**
+
+- Removed team history that belongs to upstream Zed, not this project.
+- Replaced a vague category claim with specific inherited and local work.
+- Kept the relationship transparent.
+
+---
+
+## 4. Fake Urgency to Helpful Context
 
 **Before (Score: 2/5 Developer Respect)**
 
-> Don't worry about the complicated stuff — Zed handles it all for you! Just focus on what you do best: writing amazing code.
+> Ready to supercharge your workflow? Try Nginized today and never look back!
 
 **After (Score: 5/5)**
 
-> Zed runs language servers in separate processes with automatic crash recovery. If a language server fails, you keep editing while it restarts.
+> Nginized is currently available as prebuilt Windows x64 development builds on [GitHub Releases](https://github.com/Ethan-Fung/nginiz-ed/releases). On macOS, Linux, and FreeBSD, build from source with the platform development guide. The first manual install is required before automatic updates can run.
 
 **Transformation notes:**
 
-- Removed patronizing tone ("don't worry")
-- Removed enthusiasm ("amazing")
-- Added technical mechanism
-- Treats reader as capable of understanding
+- Replaced a call to excitement with the current distribution status.
+- Stated the limitation on other platforms and the real path forward.
+- No pressure, no promise of a perfect switch.
 
 ---
 
-## 3. Abstract to Concrete
-
-**Before (Score: 2/5 Specificity)**
-
-> Zed provides a seamless collaborative experience that brings your team together in powerful new ways.
-
-**After (Score: 5/5)**
-
-> Share your workspace with `cmd+shift+c`. Collaborators see your cursor, selections, and edits in real time. Voice chat is built in — no separate call needed.
-
-**Transformation notes:**
-
-- "seamless" → actual UX flow
-- "powerful new ways" → specific features
-- Added keyboard shortcut (concrete entry point)
-- Described what collaboration actually looks like
-
----
-
-## 4. Em Dash Chains to Natural Flow
-
-**Before (Score: 2/5 Natural Syntax)**
-
-> Zed is fast — really fast — and built for the way developers actually work — not how tools think they should work.
-
-**After (Score: 5/5)**
-
-> Zed is built for speed. We optimized for the workflows developers actually use: jumping between files, searching across projects, editing multiple cursors at once.
-
-**Transformation notes:**
-
-- Removed all em dashes
-- Split into two clear sentences
-- Abstract claim → specific examples
-- "really fast" → removed (show, don't tell)
-
----
-
-## 5. Enthusiasm to Confidence
+## 5. Enthusiasm to Quiet Confidence
 
 **Before (Score: 1/5 Quiet Confidence)**
 
-> We're thrilled to announce Zed 1.0! After years of hard work, we can't wait for you to experience what we've built. You're going to love it!
+> We're thrilled to announce that Nginized now has an amazing Run window! You're going to love how easy it makes everything!
 
 **After (Score: 5/5)**
 
-> Zed 1.0 is available today. This release includes GPU text rendering, multi-buffer editing, and native collaboration. Download it at zed.dev.
+> The Run window shows each running configuration in its own tab. Stop one instance without stopping the others, then rerun it when you have a new change. Configurations that need a build step can run it before starting.
 
 **Transformation notes:**
 
-- Removed all emotional language
-- "thrilled" → deleted
-- "can't wait" → deleted
-- "You're going to love it" → deleted
-- Added substance instead of feelings
+- Removed excitement and subjective praise.
+- Led with the user-visible behavior.
+- No unsupported "everything" claims.
 
 ---
 
-## 6. "It's Not X, It's Y" Fix
-
-**Before (Score: 2/5 Natural Syntax)**
-
-> Zed isn't just an editor — it's a complete development environment. It's not about features — it's about flow. And it's not slow — it's instant.
-
-**After (Score: 5/5)**
-
-> Zed combines editing, debugging, collaboration, and AI assistance in one application. Everything runs in the same process, so switching between tasks has no context-switch overhead.
-
-**Transformation notes:**
-
-- Eliminated all "it's not X, it's Y" patterns
-- Replaced negation with positive statements
-- Added technical reasoning
-- One clear sentence instead of three choppy ones
-
----
-
-## 7. Vague Benefits to Specific Outcomes
+## 6. Chinese-First Without Overclaiming
 
 **Before (Score: 2/5 Specificity)**
 
-> Zed's AI integration enhances your productivity and streamlines your workflow, helping you code smarter and ship faster.
+> Nginized is the best editor for Chinese developers everywhere!
 
 **After (Score: 5/5)**
 
-> Zed runs AI completions inline as you type. Suggestions appear in 200ms. Accept with Tab, reject by continuing to type. The model runs locally or connects to your preferred API.
+> The first-party Nginized interface defaults to Simplified Chinese. English documentation remains available, and the Chinese README mirrors the English README. The project is working to make the editor useful to other Chinese developers, starting with workflows close to its own: reviewing output and verifying changes locally on Windows.
 
 **Transformation notes:**
 
-- "enhances productivity" → specific UX
-- "streamlines workflow" → actual interaction model
-- "code smarter" → deleted (meaningless)
-- Added technical options (local vs API)
+- Replaced a superlative with a verifiable default and documentation fact.
+- Scoped the audience honestly instead of claiming to serve everyone.
+- Kept the goal modest and concrete.
 
 ---
 
-## 8. Social Media Cleanup
+## 7. Technical Claim with Verification
 
-**Before (Score: 1/5 across multiple criteria)**
+**Before (Score: 2/5 Earned Claims)**
 
-> 🚀 Big news! Zed just dropped MASSIVE updates! Multi-file editing, insane AI features, and SO much more. This is a game-changer, folks! Try it now! 🔥
+> Nginized renders every frame on the GPU and never drops a frame, even on huge files.
 
-**After (Score: 4/5)**
+**After (Score: 5/5)**
 
-> Zed 0.150: Multi-buffer editing is here. Edit across files in a single view. AI completions now stream inline. Full changelog at zed.dev/releases.
+> Nginized inherits GPUI, the GPU-accelerated UI framework from upstream Zed. For a performance change, report the hardware, operating system, file or project size, and the command or steps used to measure before and after timings; put those verified results in the release note or pull request.
 
 **Transformation notes:**
 
-- Removed all emoji
-- Removed exclamation points
-- "MASSIVE" → specific features
-- "game-changer" → deleted
-- "SO much more" → link to changelog
-- Added version number for precision
+- Separated inherited architecture from an absolute performance promise.
+- Replaced "never drops a frame" with a request for reproducible measurement.
+- No fabricated numbers.
 
 ---
 
-## 9. Feature Announcement
+## 8. Apology or Deflection to Direct Limitation
+
+**Before (Score: 2/5 Natural Syntax)**
+
+> Unfortunately, at this time, we sincerely apologize that Nginized does not yet offer official packages for macOS or Linux, but we're working hard to bring it to you soon!
+
+**After (Score: 5/5)**
+
+> Nginized currently publishes prebuilt packages only for Windows x64. On macOS and Linux, build from source with the platform development guide. Upstream packages from Homebrew, winget, or zed.dev install upstream Zed, not Nginized.
+
+**Transformation notes:**
+
+- Stated the limitation plainly without apology or vague roadmap promises.
+- Gave the real alternative and warned about lookalike upstream packages.
+- No release-date promise.
+
+---
+
+## 9. Upstream Service Attribution
+
+**Before (Score: 1/5 Voice Consistency / Earned Claims)**
+
+> Sign in to Nginized to access your Nginized account, Nginized Pro, and Nginized-hosted models.
+
+**After (Score: 5/5)**
+
+> Signing in connects to upstream Zed services operated by Zed Industries. Hosted models, Zed Pro, and billing are governed by upstream terms. Nginized is a community fork and does not operate those accounts or services. You can use the editor's local features without signing in.
+
+**Transformation notes:**
+
+- Did not rename upstream services into Nginized offerings.
+- Made the operator and terms clear.
+- Preserved the useful reader takeaway: signing in is optional for local work.
+
+---
+
+## 10. Release Note That a User Can Understand
 
 **Before (Score: 2/5 Information Priority)**
 
-> We've been listening to your feedback, and after months of development, our incredible team has built something truly special. Today, we're excited to finally share our new terminal integration!
+> Refactored split-pane width state handling and added drag handle gesture plumbing.
 
 **After (Score: 5/5)**
 
-> Zed now includes a built-in terminal. Open it with `ctrl+\``. Terminals run in splits alongside your editor panes and share the same working directory as your project.
+> Improved Markdown preview width dragging so the resize handle stays reachable when the preview pane is narrow. The handle remains stored with the preview layout.
 
 **Transformation notes:**
 
-- Lead with the feature, not the backstory
-- Removed emotional buildup
-- Added keyboard shortcut
-- Described actual behavior
-
----
-
-## 10. Philosophy Statement
-
-**Before (Score: 3/5 Quiet Confidence)**
-
-> At Zed, we believe that developers deserve better tools. We're passionate about creating the best possible coding experience because we know how frustrating slow, bloated editors can be.
-
-**After (Score: 5/5)**
-
-> Developer tools should be fast, understandable, and collaborative. We built Zed to meet that standard. It's open source so you can verify our work and extend it.
-
-**Transformation notes:**
-
-- "We believe" → direct statement
-- "passionate about" → deleted
-- "best possible" → specific standard
-- "frustrating, slow, bloated" → removed comparison
-- Added concrete proof point (open source)
-
----
-
-## Fact Preservation Rules
-
-When transforming copy, certain elements must survive unchanged:
-
-### Mark During Diagnosis
-
-Tag factual claims with `[FACT]` during diagnosis phase:
-
-```
-Zed is written in [FACT: Rust] with [FACT: GPU-accelerated rendering].
-It was built by [FACT: the team behind Atom and Tree-sitter].
-```
-
-### Never Change
-
-| Category           | Examples                                   |
-| ------------------ | ------------------------------------------ |
-| Technical specs    | "120fps", "8ms latency", "Rust"            |
-| Proper nouns       | "Tree-sitter", "Anthropic", "Claude"       |
-| Version numbers    | "Zed 1.0", "v0.150"                        |
-| Keyboard shortcuts | "cmd+shift+c", "ctrl+\`"                   |
-| URLs               | "zed.dev/releases"                         |
-| Attribution        | "built by the team behind Atom"            |
-| Dates              | "available today", "released January 2024" |
-| Quotes             | Any attributed quotation                   |
-
-### Verification Step
-
-After reconstruction, diff against original `[FACT]` markers:
-
-1. List all facts from original
-2. Confirm each appears in final copy
-3. If a fact was removed, justify why (e.g., not relevant to new scope)
-4. If a fact was changed, flag as error
-
-### Example Verification
-
-**Original with markers:**
-
-> Zed is [FACT: written in Rust] with [FACT: GPU-accelerated rendering at 120fps]. Built by [FACT: the team behind Atom and Tree-sitter].
-
-**Reconstruction:**
-
-> Zed renders every frame on the GPU at 120fps. The Rust codebase prioritizes memory safety without garbage collection pauses. The same engineers who built Atom and Tree-sitter lead development.
-
-**Verification:**
-
-- ✅ "Rust" preserved
-- ✅ "GPU-accelerated" preserved
-- ✅ "120fps" preserved
-- ✅ "team behind Atom and Tree-sitter" preserved
-- **Pass**
-
----
-
-## Transformation Patterns Summary
-
-| Problem              | Solution                     |
-| -------------------- | ---------------------------- |
-| Hype words           | Replace with measurements    |
-| Em dash chains       | Split into sentences         |
-| "It's not X, it's Y" | State positively what it is  |
-| Enthusiasm           | Delete; add substance        |
-| Vague benefits       | Name specific features       |
-| Buried lede          | Lead with the news           |
-| Rhetorical questions | Make declarative statements  |
-| Abstract claims      | Add mechanism or measurement |
+- Led with what the user can do differently.
+- Kept the note to one user-visible outcome.
+- Put implementation details in the pull request body instead.

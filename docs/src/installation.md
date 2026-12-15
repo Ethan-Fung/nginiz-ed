@@ -1,133 +1,63 @@
 ---
-title: Install Zed - macOS, Linux, Windows
-description: Download and install Zed on macOS, Linux, or Windows. Includes Homebrew, direct download, and package manager options.
+title: Install Nginized - Windows x64 and Source Builds
+description: Download Nginized Windows x64 development builds from GitHub Releases, or build Nginized from source on supported platforms.
 ---
 
-# Installing Zed
+# Installing Nginized
 
-## Download Zed
+Nginized publishes prebuilt packages on [GitHub Releases](https://github.com/Ethan-Fung/nginiz-ed/releases). At present these are Windows x64 development prereleases. Stable-channel packages will appear on the same releases page when published. Other supported platforms can be built from source.
 
-### macOS
+> **Upstream downloads are not Nginized.** Binaries from `zed.dev/download`, `zed.dev/install.sh`, Homebrew cask `zed`, winget packages such as `ZedIndustries.Zed`, and Linux distribution packages are upstream Zed packages. They are not maintained or published by the Nginized project.
 
-Get the latest stable builds via [the download page](https://zed.dev/download). If you want to download our preview build, you can find it on its [releases page](https://zed.dev/releases/preview). After the first manual installation, Zed will periodically check for install updates.
+## Windows (prebuilt)
 
-You can also install Zed stable via Homebrew:
+Nginized currently ships a per-user Windows x64 installer named `nginiz-ed-<version>-windows-x64-setup.exe`.
 
-```sh
-brew install --cask zed
-```
+1. Open [GitHub Releases](https://github.com/Ethan-Fung/nginiz-ed/releases) and download the latest Windows x64 setup executable.
+2. Run the installer. It installs per user under `%LOCALAPPDATA%\Programs\nginiz-ed`, so administrator rights are not required.
+3. Launch Nginized from the Start menu or the desktop shortcut created by the installer.
 
-As well as Zed preview:
+> **Note:** The Windows installer is not yet Authenticode-signed, so Microsoft Defender SmartScreen may warn on first run. After the first manual installation, Nginized can update itself using Ed25519-signed manifests from GitHub Releases; see [Update Nginized](./update.md).
 
-```sh
-brew install --cask zed@preview
-```
+### Windows requirements
 
-### Windows
+- A 64-bit x64 edition of Windows 10 version 1903 or later, or Windows 11.
+- A DirectX 11 capable GPU with a current NVIDIA, AMD, Intel, or Qualcomm driver. The Microsoft Basic Display Adapter is not supported.
+- Arm64 Windows builds may be possible from source; they are not part of the current prebuilt release channel.
 
-Get the latest stable builds via [the download page](https://zed.dev/download). If you want to download our preview build, you can find it on its [releases page](https://zed.dev/releases/preview). After the first manual installation, Zed will periodically check for install updates.
+## macOS
 
-Additionally, you can install Zed using winget:
+Nginized does not currently publish official macOS packages. Build from source with the [macOS development guide](./development/macos.md).
 
-```sh
-winget install -e --id ZedIndustries.Zed
-```
+The inherited codebase targets macOS 12.0 (Monterey) or later on Intel and Apple Silicon Macs. Homebrew commands on upstream pages install upstream Zed, not Nginized.
 
-### Linux
+## Linux
 
-For most Linux users, the easiest way to install Zed is through our installation script:
+Nginized does not currently publish official Linux packages or an installation script. Build from source with the [Linux development guide](./development/linux.md).
 
-```sh
-curl -f https://zed.dev/install.sh | sh
-```
+Source builds target x86_64 and AArch64 Linux systems with a Vulkan 1.3 capable driver and the desktop portals required by the upstream toolchain. Distribution packages listed on upstream pages are upstream Zed packages and are not tested as Nginized distributions.
 
-You can now optionally specify a **version** of Zed to install using the `ZED_VERSION` environment variable:
+## FreeBSD
 
-```sh
-# Install the latest stable version (default)
-curl -f https://zed.dev/install.sh | sh
+There is no official prebuilt package. Follow the [FreeBSD development guide](./development/freebsd.md) to build from source.
 
-# Install a specific version
-curl -f https://zed.dev/install.sh | ZED_VERSION=0.216.0 sh
-```
+## Build from Source
 
-To install the preview build, which receives updates about a week ahead of stable:
+Use the platform guides for prerequisites, Rust toolchain setup, and build commands:
 
-```sh
-curl -f https://zed.dev/install.sh | ZED_CHANNEL=preview sh
-```
+- [Building for Windows](./development/windows.md)
+- [Building for macOS](./development/macos.md)
+- [Building for Linux](./development/linux.md)
+- [Building for FreeBSD](./development/freebsd.md)
 
-This script supports `x86_64` and `AArch64`, as well as common Linux distributions: Ubuntu, Arch, Debian, RedHat, CentOS, Fedora, and more.
+Nginized uses the Rust version pinned in `rust-toolchain.toml`. A source checkout can be built and started from the repository root with `cargo run -p zed`. Source builds do not receive the Windows installer's automatic updates; update the checkout and rebuild instead.
 
-If Zed is installed using this installation script, it can be uninstalled at any time by running the shell command `zed --uninstall`. The shell will then prompt you whether you'd like to keep your preferences or delete them. After making a choice, you should see a message that Zed was successfully uninstalled.
+## Web and Other Platforms
 
-If this script is insufficient for your use case, you run into problems running Zed, or there are errors in uninstalling Zed, please see our [Linux-specific documentation](./linux.md).
+The web build is not supported as a distribution target at this time. For platforms not listed above, build from source or use upstream Zed if it supports your platform; upstream packages do not include Nginized's local changes.
 
-## System Requirements
+## Next Steps
 
-### macOS
-
-Zed requires macOS 12.0 (Monterey) or later.
-
-| Version            | Codename    | Apple Status   | Zed Status          |
-| ------------------ | ----------- | -------------- | ------------------- |
-| macOS 27.x         | Golden Gate | Supported      | Supported           |
-| macOS 26.x         | Tahoe       | Supported      | Supported           |
-| macOS 15.x         | Sequoia     | Supported      | Supported           |
-| macOS 14.x         | Sonoma      | EOL 2026-09-14 | Supported           |
-| macOS 13.x         | Ventura     | EOL 2025-09-15 | Supported           |
-| macOS 12.x (12.3+) | Monterey    | EOL 2024-09-16 | Supported           |
-| macOS 12.0–12.2    | Monterey    | EOL 2024-09-16 | Partially Supported |
-
-The macOS releases labelled "Partially Supported" (Monterey 12.0–12.2) do not support screen sharing via Zed Collaboration.
-Screen sharing uses [ScreenCaptureKit.framework](https://developer.apple.com/documentation/screencapturekit/), which is available on macOS 12.3 and newer.
-
-Apple support status and EOL dates are from [endoflife.date](https://endoflife.date/macos).
-
-#### Mac Hardware
-
-Zed supports machines with Intel (x86_64) or Apple (aarch64) processors that meet the above macOS requirements:
-
-- MacBook Pro (Early 2015 and newer)
-- MacBook Air (Early 2015 and newer)
-- MacBook (Early 2016 and newer)
-- Mac Mini (Late 2014 and newer)
-- Mac Pro (Late 2013 or newer)
-- iMac (Late 2015 and newer)
-- iMac Pro (all models)
-- Mac Studio (all models)
-
-### Linux
-
-Zed supports 64-bit Intel/AMD (x86_64) and 64-bit Arm (aarch64) processors.
-
-Zed requires a Vulkan 1.3 driver and the following desktop portals:
-
-- `org.freedesktop.portal.FileChooser`
-- `org.freedesktop.portal.OpenURI`
-- `org.freedesktop.portal.Secret` or `org.freedesktop.Secrets`
-
-### Windows
-
-Zed supports the following Windows releases:
-| Version | Zed Status |
-| ------------------------- | ------------------- |
-| Windows 11, version 22H2 and later | Supported |
-| Windows 10, version 1903 and later | Supported |
-
-A 64-bit operating system is required to run Zed.
-
-#### Windows Hardware
-
-Zed supports machines with x64 (Intel, AMD) or Arm64 (Qualcomm) processors that meet the following requirements:
-
-- Graphics: A GPU that supports DirectX 11 (most PCs from 2012+).
-- Driver: Current NVIDIA/AMD/Intel/Qualcomm driver (not the Microsoft Basic Display Adapter).
-
-### FreeBSD
-
-Not yet available as an official download. Can be built [from source](./development/freebsd.md).
-
-### Web
-
-Not supported at this time. See our [Platform Support issue](https://github.com/zed-industries/zed/issues/5391).
+- [Update Nginized](./update.md)
+- [Getting Started](./getting-started.md)
+- [Troubleshooting](./troubleshooting.md)

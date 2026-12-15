@@ -5,7 +5,7 @@ for Rust, designed to support a wide variety of applications.
 
 ## Getting Started
 
-GPUI is still in active development as we work on the Zed code editor, and is still pre-1.0. There will often be breaking changes between versions. You'll also need to use the latest version of stable Rust. Add `gpui`, and optionally `gpui_platform`, to your `Cargo.toml`:
+GPUI is still in active development as we work on the Nginized code editor, and is still pre-1.0. There will often be breaking changes between versions. You'll also need to use the latest version of stable Rust. Add `gpui`, and optionally `gpui_platform`, to your `Cargo.toml`:
 
 ```toml
 gpui = { version = "*" }
@@ -30,22 +30,23 @@ The features on `gpui_platform` are platform-specific, so the list above is a sa
 
 - **macOS** — Rendering uses Metal and is always available, but glyph rasterization needs `font-kit`. Without it, GPUI falls back to a placeholder text system that lays text out but renders no glyphs.
 
-    ```toml
-    gpui_platform = { version = "*", features = ["font-kit"] }
-    ```
+  ```toml
+  gpui_platform = { version = "*", features = ["font-kit"] }
+  ```
 
 - **Linux / FreeBSD** — enable at least one windowing backend for desktop windows: `wayland`, `x11`, or both. These features also compile the renderer and text system, so no separate text feature is needed.
 
-    ```toml
-    gpui_platform = { version = "*", features = ["wayland", "x11"] }
-    ```
+  ```toml
+  gpui_platform = { version = "*", features = ["wayland", "x11"] }
+  ```
 
 - **Windows** — no features are required. Windowing uses Win32 and text uses DirectWrite. `font-kit` has no effect here.
 
 ### Additional Topics
 
-- [Ownership and data flow](_ownership_and_data_flow)
-- [Accessibility](_accessibility)
+- [Contexts and ownership](docs/contexts.md)
+- [Key dispatch](docs/key_dispatch.md)
+- Accessibility behavior is inherited from upstream GPUI; there is no separate Nginized accessibility guide yet.
 
 ### Dependencies
 
@@ -95,4 +96,4 @@ In addition to the systems above, GPUI provides a range of smaller services that
 
 - The `[gpui::test]` macro provides a convenient way to write tests for your GPUI applications. Tests also have their own kind of context, a `TestAppContext` which provides ways of simulating common platform input. See `app::test_context` and `test` modules for more details.
 
-Currently, the best way to learn about these APIs is to read the Zed source code or drop a question in the [Zed Discord](https://zed.dev/community-links). We're working on improving the documentation, creating more examples, and will be publishing more guides to GPUI on our [blog](https://zed.dev/blog).
+Currently, the best way to learn about these APIs is to read the GPUI source code in this repository or the upstream GPUI documentation and examples. GPUI is inherited from upstream Zed: the [Zed Discord](https://zed.dev/community-links) and [upstream blog](https://zed.dev/blog) are upstream community resources, not Nginized support channels. For GPUI problems that reproduce in Nginized, contact the maintainer through GitHub ([@Ethan-Fung](https://github.com/Ethan-Fung)) with a minimal example.

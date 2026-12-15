@@ -1,7 +1,7 @@
 # 在 Linux 上交叉编译 Windows 11 x64 版本
 
 这套脚本用于在 Linux（已在 Rocky Linux 9 上验证）中构建 `x86_64-pc-windows-msvc`
-版本的 nginiz-ed / Zed，并生成可直接解压运行的 Windows 产物。
+版本的 nginiz-ed / Nginized，并生成可直接解压运行的 Windows 产物。
 
 工具链完全安装在用户目录下，不需要 `sudo`：
 

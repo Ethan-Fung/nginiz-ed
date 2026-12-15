@@ -1,9 +1,11 @@
 ---
-title: Feedback and Training Data - Zed
+title: Feedback and Training Data - Nginized
 description: Understand opt-in AI feedback ratings, Edit Prediction training data, and when Zed may retain AI data.
 ---
 
 # Feedback and Training Data
+
+> **Upstream hosted services:** Hosted models, request routing, feedback storage, and training-data programs described here are operated by Zed Industries. Nginized is a community-maintained fork and does not operate those services or receive that data. References to "Zed", "we", or "our" below refer to the upstream service. Requests using your own API keys, gateways, or local models go directly to the provider or server you configure.
 
 Normal AI requests are not retained by Zed. For
 [Zed-hosted models](../account/zed-hosted-models.md), provider agreements

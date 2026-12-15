@@ -1,6 +1,6 @@
-# Zed Schema Generator
+# Nginized Schema Generator
 
-Prints various Zed schemas to stdout.
+Prints various Nginized schemas to stdout.
 
 ## Usage
 

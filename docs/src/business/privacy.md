@@ -5,6 +5,8 @@ description: How Zed Business handles data privacy across your organization, inc
 
 # Privacy for Business
 
+> **Upstream Zed Industries service:** Zed Business and the data-handling commitments described on this page are upstream Zed Industries services. Nginized is a community-maintained fork and does not operate these services. References to "Zed", "we", or "our" below refer to Zed Industries and its upstream offering.
+
 Zed Business removes the per-member data-sharing options that Free and Pro
 expose. These protections are on by default for every Business organization.
 Administrators can adjust them from

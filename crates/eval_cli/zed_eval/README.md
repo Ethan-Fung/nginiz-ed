@@ -1,6 +1,6 @@
 # zed-eval
 
-Python CLI and installed-agent package for building Zed's headless `eval-cli`
+Python CLI and installed-agent package for building Nginized's headless `eval-cli`
 binary, launching benchmark runs on Modal/Harbor/Pier, and fetching results.
 
 This README is for `crates/eval_cli/zed_eval/`. The Rust `eval-cli` binary is
@@ -119,14 +119,14 @@ zed-eval run deepswe --from local --dry-run
 
 Supported benchmark selectors:
 
-| Selector | Meaning | Scoring |
-| --- | --- | --- |
-| `swe-atlas` | `qna`, `rf`, and `tw` | LLM judge |
-| `qna` / `swe-atlas-qna` | SWE-Atlas Codebase Q&A | LLM judge |
-| `rf` / `swe-atlas-rf` | SWE-Atlas Refactoring | LLM judge |
-| `tw` / `swe-atlas-tw` | SWE-Atlas Test Writing | LLM judge |
-| `terminal-bench-2.1` / `tb21` | Terminal-Bench 2.1 | tests |
-| `deepswe` | DeepSWE | tests |
+| Selector                      | Meaning                | Scoring   |
+| ----------------------------- | ---------------------- | --------- |
+| `swe-atlas`                   | `qna`, `rf`, and `tw`  | LLM judge |
+| `qna` / `swe-atlas-qna`       | SWE-Atlas Codebase Q&A | LLM judge |
+| `rf` / `swe-atlas-rf`         | SWE-Atlas Refactoring  | LLM judge |
+| `tw` / `swe-atlas-tw`         | SWE-Atlas Test Writing | LLM judge |
+| `terminal-bench-2.1` / `tb21` | Terminal-Bench 2.1     | tests     |
+| `deepswe`                     | DeepSWE                | tests     |
 
 For an interactive prompt, use:
 
@@ -319,12 +319,12 @@ eval-cli \
 
 Exit codes:
 
-| Code | Meaning |
-| --- | --- |
-| 0 | Agent finished |
-| 1 | Error, such as model/auth/runtime failure |
-| 2 | Timeout |
-| 3 | Interrupted by SIGTERM or SIGINT |
+| Code | Meaning                                   |
+| ---- | ----------------------------------------- |
+| 0    | Agent finished                            |
+| 1    | Error, such as model/auth/runtime failure |
+| 2    | Timeout                                   |
+| 3    | Interrupted by SIGTERM or SIGINT          |
 
 ## Harbor/Pier installed agent
 

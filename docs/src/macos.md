@@ -1,149 +1,60 @@
 ---
-title: Zed on macOS
-description: "Zed is developed primarily on macOS, making it a first-class platform with full feature support."
+title: Nginized on macOS
+description: Nginized does not currently publish official macOS packages. Build from source and learn about inherited macOS behavior and troubleshooting.
 ---
 
-# Zed on macOS
+# Nginized on macOS
 
-Zed is developed primarily on macOS, making it a first-class platform with full feature support.
+> **No official macOS package yet:** Nginized currently publishes prebuilt packages only for Windows x64. There is no Nginized `.dmg`, Homebrew cask, or auto-updating macOS download. Build Nginized from source with the [macOS development guide](./development/macos.md).
 
-## Installing Zed
+## Upstream Packages Are Not Nginized
 
-Download Zed from the [download page](https://zed.dev/download). The download is a `.dmg` file—open it and drag Zed to your Applications folder.
+Upstream [Zed download pages](https://zed.dev/download), `brew install --cask zed`, `brew install --cask zed@preview`, and the commands on this page that reference `Zed.app` install or manage **upstream Zed**. They do not include Nginized's review, local-verification, or Chinese-first changes. Nginized keeps the compatibility identifiers `zed`, `Zed.app`-style bundle names, and legacy `Zed` data folders because it inherits the upstream application structure.
 
-For the preview build, which receives updates about a week ahead of stable, visit the [preview releases page](https://zed.dev/releases/preview).
+## System Requirements for Source Builds
 
-After installation, Zed checks for updates automatically and prompts you when a new version is available.
-
-### Homebrew
-
-You can also install Zed using Homebrew:
-
-```sh
-brew install --cask zed
-```
-
-For the preview version:
-
-```sh
-brew install --cask zed@preview
-```
-
-### Building from Source
-
-To build Zed from source, see the [macOS development documentation](./development/macos.md).
-
-## System Requirements
-
-- macOS 12.0 (Monterey) or later
-- Apple Silicon (M1/M2/M3/M4) or Intel processor
-
-Zed uses Metal for GPU-accelerated rendering, which is available on all supported macOS versions.
+Nginized inherits upstream's macOS requirements: macOS 12.0 (Monterey) or later on Intel or Apple Silicon Macs. Apple's End-of-Life dates do not necessarily match what the codebase can still run; see the [installation guide](./installation.md#macos) for the inherited compatibility summary. Metal is required for GPU-accelerated rendering.
 
 ## Installing the CLI
 
-Zed includes a command-line tool for opening files and projects from Terminal. To install it:
-
-1. Open Zed
-2. Open the command palette with `Cmd+Shift+P`
-3. Run {#action cli::InstallCliBinary}
-
-This creates a `zed` command in `/usr/local/bin`. You can then open files and folders:
+A source-built or upstream macOS app can install the `zed` command-line tool from the command palette using {#action cli::InstallCliBinary}, which writes a `zed` symlink into `/usr/local/bin`. If your account cannot write there, the command reports an error; add an alias or a symlink in a directory on your `PATH` instead. Example for an app installed in `/Applications`:
 
 ```sh
-zed .                    # Open current folder
-zed file.txt             # Open a file
-zed project/ file.txt    # Open a folder and a file
+alias zed="/Applications/Zed.app/Contents/MacOS/cli"
 ```
 
-See the [CLI Reference](./reference/cli.md) for all available options.
+Adjust the bundle path to match your build if it differs.
 
-## Uninstall
+## Uninstall (Source Builds and Upstream Packages)
 
-1. Quit Zed if it's running
-2. Drag Zed from Applications to the Trash
-3. Optionally, remove your settings and extensions:
+To remove a Nginized build you created, quit the app and delete the app bundle or binary and build directory you produced. To remove upstream Zed installed from a `.dmg`, drag upstream Zed from Applications to the Trash. To remove upstream Zed installed with Homebrew, run `brew uninstall --cask zed` (or `zed@preview`).
 
-```sh
-rm -rf ~/.config/zed
-rm -rf ~/Library/Application\ Support/Zed
-rm -rf ~/Library/Caches/Zed
-rm -rf ~/Library/Logs/Zed
-rm -rf ~/Library/Saved\ Application\ State/dev.zed.Zed.savedState
-```
+Nginized and upstream Zed store user data under inherited paths such as `~/Library/Application Support/Zed`, `~/Library/Caches/Zed`, `~/Library/Logs/Zed`, `~/Library/Saved Application State/dev.zed.Zed.savedState`, and `~/.config/zed`. See [Uninstall Nginized](./uninstall.md#macos-and-linux) before deleting them.
 
-If you installed the CLI, remove it with:
+## Troubleshooting Source Builds and Inherited Behavior
 
-```sh
-rm /usr/local/bin/zed
-```
+### The app will not open or macOS reports it is damaged
 
-## Troubleshooting
-
-### Zed won't open or shows "damaged" warning
-
-If macOS reports that Zed is damaged or can't be opened, it's likely a Gatekeeper issue. Try:
-
-1. Right-click (or Control-click) on Zed in Applications
-2. Select "Open" from the context menu
-3. Click "Open" in the dialog that appears
-
-This tells macOS to trust the application.
-
-If that doesn't work, remove the quarantine attribute:
+A source-built or locally modified bundle may be blocked by Gatekeeper quarantine or code-signing checks. Verify that you downloaded or built it yourself. For a locally built app you trust, remove the quarantine attribute from that bundle, for example:
 
 ```sh
 xattr -cr /Applications/Zed.app
 ```
 
-### CLI command not found
+Do not disable Gatekeeper globally, and do not run this against an app from an untrusted source.
 
-If the `zed` command isn't available after installation:
+### `zed` command not found
 
-1. Check that `/usr/local/bin` is in your PATH
-2. Try reinstalling the CLI via {#action cli::InstallCliBinary} in the command palette
-3. Open a new terminal window to reload your PATH
+Confirm that the CLI symlink exists in `/usr/local/bin` or that your alias points to the actual bundle's `Contents/MacOS/cli` path. Open a new terminal after changing shell profiles.
 
-### Can't install CLI {#cant-install-cli}
+### Cannot install the CLI
 
-{#action cli::InstallCliBinary} writes a `zed` symlink to `/usr/local/bin`, which requires administrator privileges. If your macOS account isn't in the `admin` group, Zed can't create that symlink and will report that it can't install the CLI automatically.
-
-Instead, you can add an alias pointing to the `cli` binary bundled inside the app. The path depends on where Zed is installed:
-
-```sh
-# Default install (Zed in /Applications)
-alias zed="/Applications/Zed.app/Contents/MacOS/cli"
-
-# User install (Zed in ~/Applications)
-alias zed="$HOME/Applications/Zed.app/Contents/MacOS/cli"
-
-# Preview build (Zed Preview in ~/Applications)
-alias zed="$HOME/Applications/Zed Preview.app/Contents/MacOS/cli"
-```
-
-Add the line that matches your install to your shell configuration file. Use `~/.zshrc` for Zsh (the default on modern macOS) or `~/.bashrc` for Bash.
-
-After you restart your shell, you will be able to use `zed` from your terminal:
-
-```sh
-zed .              # Open current folder
-zed file.txt       # Open a file
-```
+{#action cli::InstallCliBinary} writes a `zed` symlink to `/usr/local/bin`, which normally requires administrator privileges. If your account cannot create that symlink, use an alias in your shell configuration as shown above or create the symlink with administrator approval yourself.
 
 ### GPU or rendering issues
 
-Zed uses Metal for rendering. If you experience graphical glitches:
-
-1. Ensure macOS is up to date
-2. Restart your Mac to reset the GPU state
-3. Check Activity Monitor for GPU pressure from other apps
+Nginized inherits upstream's Metal renderer. Update macOS and check for known rendering issues in the logs at `~/Library/Logs/Zed/Zed.log`. If you can reproduce a client-side issue in a source build, collect the log, macOS version, hardware details, and steps, then contact the maintainer through the [project README](https://github.com/Ethan-Fung/nginiz-ed/blob/main/README.md#contributing).
 
 ### High memory or CPU usage
 
-If Zed uses more resources than expected:
-
-1. Check for runaway language servers in the terminal output ({#action zed::OpenLog})
-2. Try disabling extensions one by one to identify conflicts
-3. For large projects, consider using [project settings](./reference/all-settings.md#file-scan-exclusions) to exclude unnecessary folders from indexing
-
-For additional help, see the [Troubleshooting guide](./troubleshooting.md) or visit the [Zed Discord](https://discord.gg/zed-community).
+Capture a sample or Instruments profile as described in [Troubleshooting](./troubleshooting.md#performance-issues-profiling), note whether the activity comes from the editor, a language server, or an extension host, and include the details with your report. Nginized does not currently provide an official macOS support channel; the public issue tracker is not enabled yet.

@@ -1,108 +1,99 @@
 ---
-title: Troubleshooting
-description: "Common issues and solutions for Zed on all platforms."
+title: Troubleshooting Nginized
+description: "Common issues and solutions for Nginized, including version information, logs, profiling, startup databases, language servers, and agent errors."
 ---
 
 # Troubleshooting
 
-This guide covers common troubleshooting techniques for Zed.
-Sometimes you'll be able to identify and resolve issues on your own using this information.
-Other times, troubleshooting means gathering the right information (logs, profiles, or reproduction steps) to help us diagnose and fix the problem.
+This guide covers common troubleshooting techniques for Nginized. Some issues you can resolve yourself with the information here; for others, gather the right logs, profile, and reproduction steps before asking for help.
 
-> **Note**: To open the [command palette](./command-palette.md), use `cmd-shift-p` on macOS or `ctrl-shift-p` on Windows / Linux.
+> **Note:** To open the [command palette](./command-palette.md), use `Cmd+Shift+P` on macOS or `Ctrl+Shift+P` on Windows/Linux.
 
-## Retrieve Zed and System Information
+## Retrieve Nginized and System Information
 
-When reporting issues or seeking help, it's useful to know your Zed version and system specifications. You can retrieve this information using the following actions from the command palette:
+When asking for help, include your Nginized version and system specifications. These actions in the command palette collect the details:
 
-- {#action zed::About}: Find your Zed version number
-- {#action zed::CopySystemSpecsIntoClipboard}: Populate your clipboard with Zed version number, operating system version, and hardware specs
-- {#action zed::CopyInstalledExtensionsIntoClipboard}: Populate your clipboard with a list of your installed extensions and versions
+- {#action zed::About}: View the Nginized version number.
+- {#action zed::CopySystemSpecsIntoClipboard}: Copy the Nginized version, operating system version, and hardware specifications.
+- {#action zed::CopyInstalledExtensionsIntoClipboard}: Copy a list of installed extensions and their versions.
 
-## Zed Log
+The action namespace `zed::` remains unchanged for compatibility even though the UI displays the Nginized name.
 
-Often, a good first place to look when troubleshooting any issue in Zed is the Zed log, which might contain clues about what's going wrong.
-You can review the most recent 1000 lines of the log by running the {#action zed::OpenLog} action from the command palette.
-If you want to view the full file, you can reveal it in your operating system's native file manager via {#action zed::RevealLogInFileManager} from the command palette.
+## Nginized Log
 
-You'll find the Zed log in the respective location on each operating system:
+The application log is often the first place to look. Review the most recent 1000 lines with the {#action zed::OpenLog} action from the command palette. To open the full file, use {#action zed::RevealLogInFileManager}.
+
+Log files keep their upstream names and locations:
 
 - macOS: `~/Library/Logs/Zed/Zed.log`
-- Windows: `C:\Users\YOU\AppData\Local\Zed\logs\Zed.log`
-- Linux: `~/.local/share/zed/logs/Zed.log` or `$XDG_DATA_HOME`
+- Windows: `%LOCALAPPDATA%\Zed\logs\Zed.log`
+- Linux: `~/.local/share/zed/logs/Zed.log` or under `$XDG_DATA_HOME`
 
-> **Note:** In some cases, it might be useful to monitor the log live, such as when [developing a Zed extension](https://zed.dev/docs/extensions/developing-extensions).
-> Example: `tail -f ~/Library/Logs/Zed/Zed.log`
+To watch the log live while reproducing an issue:
 
-The log may contain enough context to help you debug the issue yourself, or you may find specific errors that are useful when filing a [GitHub issue](https://github.com/zed-industries/zed/issues/new/choose) or when talking to Zed staff in our [Discord server](https://zed.dev/community-links#forums-and-discussions).
+```sh
+tail -f ~/Library/Logs/Zed/Zed.log
+```
+
+Adjust the path for your platform. Logs may contain file paths, source excerpts, or service details. Review them for secrets such as API keys and tokens, and redact personal or sensitive information before sharing.
+
+The public issue tracker and GitHub Discussions are not enabled yet. Until a public reporting channel exists, contact the maintainer through GitHub ([@Ethan-Fung](https://github.com/Ethan-Fung)) and describe the problem with your redacted diagnostics. Report security issues privately as described in [SECURITY.md](https://github.com/Ethan-Fung/nginiz-ed/blob/main/SECURITY.md).
 
 ## Performance Issues (Profiling)
 
-If you're running into performance issues in Zed (hitches, hangs, or general unresponsiveness), having a performance profile attached to your issue will help us zero in on what is getting stuck.
+If Nginized hitches, hangs, or becomes unresponsive, a performance profile helps identify where time is spent.
 
 ### macOS
 
-Xcode Instruments (which comes bundled with your [Xcode](https://apps.apple.com/us/app/xcode/id497799835) download) is the standard tool for profiling on macOS.
+Xcode Instruments comes with [Xcode](https://apps.apple.com/us/app/xcode/id497799835) and is the standard profiling tool on macOS.
 
-1. With Zed running, open Instruments
-1. Select `Time Profiler` as the profiling template
-   ![Instruments template picker with Time Profiler selected](https://images.zed.dev/docs/troubleshooting/instruments-template-picker.webp)
-1. In the `Time Profiler` configuration, set the target to the running Zed process
-1. Start recording
-   ![Time Profiler configuration showing the target dropdown and record button](https://images.zed.dev/docs/troubleshooting/instruments-target-and-record.webp)
-1. Perform the action in Zed that causes performance issues
-1. Stop recording
-   ![A completed Time Profiler recording in Instruments](https://images.zed.dev/docs/troubleshooting/instruments-recording.webp)
-1. Save the trace file
-1. Compress the trace file into a zip archive
-1. File a [GitHub issue](https://github.com/zed-industries/zed/issues/new/choose) with the trace zip attached
+1. With Nginized running, open Instruments.
+2. Select `Time Profiler` as the profiling template.
+3. In the Time Profiler configuration, set the target to the running Nginized process (`Zed` may be the process name).
+4. Start recording, perform the action that causes the performance issue, then stop recording.
+5. Save the trace, compress it into a zip archive if you need to share it, and keep it with your reproduction notes.
 
-<!--### Windows-->
-
-<!--### Linux-->
+For Windows, use the Windows Performance Recorder or your GPU vendor's profiling tools; for Linux, `perf` or the distribution's system profiler can capture CPU traces. Include the capture method and Nginized version with any profile you share.
 
 ## Startup and Workspace Issues
 
-Zed creates local SQLite databases to persist data relating to its workspace and your projects. These databases store, for instance, the tabs and panes you have open in a project, the scroll position of each open file, the list of all projects you've opened (for the recent projects modal picker), etc. You can find and explore these databases in the following locations:
+Nginized creates local SQLite databases for workspace and project state. They store open tabs and panes, scroll positions, recent projects, and similar state. Locations:
 
 - macOS: `~/Library/Application Support/Zed/db`
-- Linux and FreeBSD: `~/.local/share/zed/db` (or within `XDG_DATA_HOME` or `FLATPAK_XDG_DATA_HOME`)
+- Linux and FreeBSD: `~/.local/share/zed/db` (or under `XDG_DATA_HOME` / `FLATPAK_XDG_DATA_HOME`)
 - Windows: `%LOCALAPPDATA%\Zed\db`
 
-The naming convention of these databases takes on the form of `0-<zed_channel>`:
+Database filenames use inherited channel names such as `0-stable`, `0-preview`, `0-nightly`, and `0-dev`.
 
-- Stable: `0-stable`
-- Preview: `0-preview`
-- Nightly: `0-nightly`
-- Dev: `0-dev`
+In rare cases a workspace database becomes corrupted and prevents Nginized from starting. To test whether startup is database-related:
 
-While rare, we've seen a few cases where workspace databases became corrupted, which prevented Zed from starting.
-If you're experiencing startup issues, you can test whether it's workspace-related by temporarily moving the database from its location, then trying to start Zed again.
+1. Quit Nginized completely.
+2. Back up, then temporarily move the relevant channel database file out of the database folder.
+3. Start Nginized again.
 
-> **Note**: Moving the workspace database will cause Zed to create a fresh one.
-> Your recent projects, open tabs, etc. will be reset to "factory".
+> **Note:** Starting with the database removed creates a fresh database. Recent projects, open tabs, and similar workspace state reset. Your source files are not affected.
 
-If your issue persists after regenerating the database, please [file an issue](https://github.com/zed-industries/zed/issues/new/choose).
+If the problem persists with a fresh database, restore your backup if you need the old workspace state, then report the startup details with your logs.
 
 ## Language Server Issues
 
-If you're experiencing language-server related issues, such as stale diagnostics or issues jumping to definitions, restarting the language server via {#action editor::RestartLanguageServer} from the command palette will often resolve the issue.
+For stale diagnostics or trouble jumping to definitions, restart the language server with {#action editor::RestartLanguageServer} from the command palette. This often resolves transient language-server problems. If an extension-provided language server fails repeatedly, check the log for that server's startup errors and confirm the toolchain it needs is installed.
 
 ## Agent Error Messages
 
 ### "Max tokens reached"
 
-You see this error when the agent's response exceeds the model's maximum token limit. This happens when:
+This error appears when the agent's response exceeds the model's maximum token limit. Common causes:
 
-- The agent generates an extremely long response
-- The conversation context plus the response exceeds the model's capacity
-- Tool outputs are large and consume the available token budget
+- The agent generates an extremely long response.
+- The conversation context plus the response exceeds the model's capacity.
+- Tool outputs are large and consume the available token budget.
 
-**To resolve this:**
+To resolve it:
 
-1. Start a new thread to reduce context size
-2. Use a model with a larger token limit in AI settings
-3. Break your request into smaller, focused tasks
-4. Clear tool outputs or previous messages using the thread controls
+1. Start a new thread to reduce context size.
+2. Use a model with a larger token limit in AI settings.
+3. Break the request into smaller, focused tasks.
+4. Clear tool outputs or previous messages using the thread controls.
 
-The token limit varies by model—check your model provider's documentation for specific limits.
+The token limit varies by model; check your model provider's documentation for specific limits. Nginized inherits upstream agent behavior, and upstream services such as Zed-hosted models remain subject to Zed Industries' terms and availability.

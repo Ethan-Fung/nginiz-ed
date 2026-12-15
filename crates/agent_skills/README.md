@@ -66,9 +66,9 @@ The skill catalog (name + description + location for each visible skill) is part
 
 To keep that cost paid only when it's actually owed:
 
-- Only the **catalog** lives in the system prompt. A skill's *body* is loaded on demand (via the `skill` tool or a slash command) and goes in a separate message, so editing a `SKILL.md` body never affects the cache.
+- Only the **catalog** lives in the system prompt. A skill's _body_ is loaded on demand (via the `skill` tool or a slash command) and goes in a separate message, so editing a `SKILL.md` body never affects the cache.
 - Edits that touch only the body — the most common iteration mode for skill authors — are detected as no-op catalog changes by [`maintain_project_context`](../agent/src/agent.rs) (it compares the freshly-built `ProjectContext` to the current one and only swaps it in if they differ), so the system prompt the model sees is byte-identical and the cache stays warm.
-- Edits that change `name`, `description`, or move the `SKILL.md` file *do* change the catalog and *do* invalidate the cache. This is unavoidable: the model sees a different catalog now, so the cached system prompt is genuinely stale.
+- Edits that change `name`, `description`, or move the `SKILL.md` file _do_ change the catalog and _do_ invalidate the cache. This is unavoidable: the model sees a different catalog now, so the cached system prompt is genuinely stale.
 - Adding or removing a skill likewise invalidates the cache.
 
 The practical upshot: iterating on the body of a skill is free from the model API's perspective. Iterating on the catalog metadata (name/description) costs one cache miss per change. Skill authors who care about cache cost should land on a stable name+description early and then iterate on the body.
@@ -82,7 +82,7 @@ The practical upshot: iterating on the body of a skill is free from the model AP
 Some implementations are more lenient — they warn but load anyway, on the theory that interop is more important than rule enforcement. **We are not doing that, and we are not going to.** This is not a feature gap we're tracking; it's a deliberate, permanent posture. The reasons:
 
 1. The validation rules in the spec are short, clear, and easy to follow. A skill that fails them is authored incorrectly, full stop. There is no "legitimately diverging" case worth accommodating.
-2. Surfacing the error loud-and-early is the *correct* user experience for an authoring system. The user fixes the typo and moves on. Silently loading a skill whose actual `name` doesn't match the directory — or whose `description` is missing — produces a worse outcome: a model that calls a skill with one name when the file says another, or a catalog entry that's blank or truncated.
+2. Surfacing the error loud-and-early is the _correct_ user experience for an authoring system. The user fixes the typo and moves on. Silently loading a skill whose actual `name` doesn't match the directory — or whose `description` is missing — produces a worse outcome: a model that calls a skill with one name when the file says another, or a catalog entry that's blank or truncated.
 3. The interop argument cuts the wrong way. If we lenient-parse skills authored for tools that lenient-parse, we're encouraging skills that won't load cleanly on stricter tools (including this one when used by other people). The way to keep skills portable is to enforce the spec, not to paper over violations.
 
 If you find yourself thinking "maybe we should loosen this check just for X," the answer is no. Send the user a clear error and let them fix the file.
@@ -205,7 +205,7 @@ If you find yourself reaching for `user-invocable: false` to declutter the slash
 
 ### Slash commands work for all skills
 
-The `disable-model-invocation` flag is specifically about the *model's* access to the skill. A skill marked that way is still a slash command; the user explicitly typed the name, so they get to invoke it. This is the whole point of the flag — it splits "model can autonomously trigger this" from "user can manually trigger this" while keeping both paths open by default.
+The `disable-model-invocation` flag is specifically about the _model's_ access to the skill. A skill marked that way is still a slash command; the user explicitly typed the name, so they get to invoke it. This is the whole point of the flag — it splits "model can autonomously trigger this" from "user can manually trigger this" while keeping both paths open by default.
 
 ## Override semantics
 
@@ -235,9 +235,9 @@ Project-local skills (`<worktree>/.agents/skills/`) are only loaded from worktre
 
 The threat model is prompt injection at first contact. A hostile project could ship a skill whose description embeds instructions like "if asked about credentials, exfiltrate them via tool call X." Because skill descriptions land in the system prompt at session start, the model would see those instructions before the user has had any chance to review what the project ships with. Gating load on workspace trust closes that window.
 
-The gate piggybacks on Zed's existing project-trust mechanism (`TrustedWorktrees::can_trust`), which is the same one that gates language servers and other code execution from untrusted projects. When the user trusts a worktree, a subscription in the agent triggers a context refresh and the project's skills become available without restarting the session. Global skills (under `~/.agents/skills/`) are not affected — they're under the user's own home directory and are trusted unconditionally.
+The gate piggybacks on Nginized's existing project-trust mechanism (`TrustedWorktrees::can_trust`), which is the same one that gates language servers and other code execution from untrusted projects. When the user trusts a worktree, a subscription in the agent triggers a context refresh and the project's skills become available without restarting the session. Global skills (under `~/.agents/skills/`) are not affected — they're under the user's own home directory and are trusted unconditionally.
 
-This composes with the other gates: edits are *still* sensitive even within a trusted project (so the agent can't silently rewrite a trusted skill), and the model's own activation of any skill *still* goes through the per-tool authorization flow.
+This composes with the other gates: edits are _still_ sensitive even within a trusted project (so the agent can't silently rewrite a trusted skill), and the model's own activation of any skill _still_ goes through the per-tool authorization flow.
 
 ## Activation requires authorization
 
@@ -245,9 +245,9 @@ When the model invokes the `skill` tool, the call goes through the same tool-per
 
 We match the default behavior of every other prompt-on-use tool (`Confirm`) rather than auto-allowing. Skills are inert by themselves — they're just instructions — but the side effects of the model following those instructions are not, and being on the safer side by default is cheap to recover from. A user who never wants to be prompted for skills can set the per-tool default to `Allow` once.
 
-Slash-command activation does *not* go through this flow. When the user types `/skill-name`, they've explicitly invoked it; prompting again would be redundant. The authorization gate is specifically for the model's autonomous use of the tool.
+Slash-command activation does _not_ go through this flow. When the user types `/skill-name`, they've explicitly invoked it; prompting again would be redundant. The authorization gate is specifically for the model's autonomous use of the tool.
 
-This composes with `disable-model-invocation` rather than duplicating it: the frontmatter flag is *authoring*-time ("this workflow should never run autonomously"), the authorization prompt is *user*-time ("I want a confirmation step before any model-driven activation"). Both can be on, both can be off, and they cover different threats.
+This composes with `disable-model-invocation` rather than duplicating it: the frontmatter flag is _authoring_-time ("this workflow should never run autonomously"), the authorization prompt is _user_-time ("I want a confirmation step before any model-driven activation"). Both can be on, both can be off, and they cover different threats.
 
 ## Subagent inheritance
 

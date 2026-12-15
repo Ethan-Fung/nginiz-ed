@@ -1,22 +1,21 @@
 name: Report a bug
-description: Report a problem with Zed.
+description: Report a problem with Nginized.
 type: Bug
-labels: "state:needs triage"
 body:
   - type: markdown
     attributes:
       value: |
-        Is this bug already reported? Upvote to get it noticed faster. [Here’s the search](https://github.com/zed-industries/zed/issues). Upvote means giving it a :+1: reaction.
+        Thanks for helping improve Nginized. Use a clear title and include enough detail for someone else to reproduce the problem.
 
-        Feature request? Please open in [discussions](https://github.com/zed-industries/zed/discussions/new/choose) instead.
+        Please do not include API keys, tokens, passwords, or other secrets. Review log files and settings before pasting them, and redact sensitive values.
 
-        Just have a question or need support? Welcome to [Discord Support Forums](https://discord.com/invite/zedindustries).
+        Security issues should be reported privately as described in [SECURITY.md](https://github.com/Ethan-Fung/nginiz-ed/blob/nginiz-ed-dev/SECURITY.md), not in a public issue.
   - type: textarea
     attributes:
       label: Reproduction steps
-      description: A step-by-step description of how to reproduce the bug from a **clean Zed install**. The more context you provide, the easier it is to find and fix the problem fast.
+      description: A step-by-step description of how to reproduce the bug from a **clean Nginized install**. The more context you provide, the easier it is to find and fix the problem.
       placeholder: |
-        1. Start Zed
+        1. Start Nginized
         2. Click X
     validations:
       required: true
@@ -33,23 +32,23 @@ body:
   - type: textarea
     id: environment
     attributes:
-      label: Zed version and system specs
+      label: Nginized version and system specs
       description: |
-        Open the command palette in Zed, then type “zed: copy system specs into clipboard”.
+        Open the command palette in Nginized, then run “zed: copy system specs into clipboard”.
       placeholder: |
-        Zed: v0.215.0 (Zed Nightly bfe141ea79aa4984028934067ba75c48d99136ae)
-        OS: macOS 15.1
-        Memory: 36 GiB
-        Architecture: aarch64
+        Nginized: v1.32.1-dev.22
+        OS: Windows 11 24H2 (x64)
+        Memory: 32 GiB
+        Architecture: x64
     validations:
       required: true
   - type: textarea
     attributes:
-      label: Attach Zed log file
+      label: Attach Nginized log file
       description: |
-        Open the command palette in Zed, then type `zed: open log` to see the last 1000 lines. Or type `zed: reveal log in file manager` in the command palette to reveal the log file itself.
+        Open the command palette in Nginized, then run `zed: open log` to see the last 1000 lines. Or run `zed: reveal log in file manager` to reveal the log file itself. The log filename may remain `Zed.log` for compatibility.
 
-        ⚠️ **Please review your log file for secrets (API keys, tokens, etc.) and partially or fully redact them before posting.**
+        Review the log for secrets (API keys, tokens, etc.) and partially or fully redact them before posting.
       value: |
         <details><summary>Zed.log</summary>
 
@@ -63,11 +62,11 @@ body:
       required: false
   - type: textarea
     attributes:
-      label: Relevant Zed settings
+      label: Relevant settings
       description: |
-        Open the command palette in Zed, then type “zed: open settings file” and copy/paste any relevant (e.g., LSP-specific) settings.
+        Open the command palette in Nginized, then run `zed: open settings file` and copy/paste any relevant (e.g., LSP-specific) settings. Settings files may still live under a legacy `Zed` path.
 
-        ⚠️ **Please review your settings file for secrets (API keys, tokens, etc.) and partially or fully redact them before posting.**
+        Review your settings file for secrets (API keys, tokens, etc.) and partially or fully redact them before posting.
       value: |
         <details><summary>settings.json</summary>
 
@@ -81,9 +80,9 @@ body:
       required: false
   - type: textarea
     attributes:
-      label: Relevant Keymap
+      label: Relevant keymap
       description: |
-        Open the command palette in Zed, then type “zed: open keymap file” and copy/paste the file’s contents.
+        Open the command palette in Nginized, then run `zed: open keymap file` and copy/paste the relevant bindings.
       value: |
         <details><summary>keymap.json</summary>
 
@@ -99,10 +98,10 @@ body:
     attributes:
       label: (for AI issues) Model provider details
       placeholder: |
-        - Provider: (Anthropic via ZedPro, Anthropic via API key, Copilot Chat, Mistral, OpenAI, etc.)
-        - Model Name: (Claude Sonnet 4.5, Gemini 3.1 Pro, GPT-5)
+        - Provider: (upstream Zed-hosted models, Anthropic via API key, Copilot Chat, Mistral, OpenAI, local model, etc.)
+        - Model Name:
         - Mode: (Agent Panel, Inline Assistant, or Terminal Assistant)
-        - Other details (ACPs, MCPs, other settings, etc.):
+        - Other details (ACP agents, MCP servers, other settings, etc.):
     validations:
       required: false
   - type: dropdown

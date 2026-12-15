@@ -1,279 +1,113 @@
 ---
 name: brand-writer
-description: Write clear, developer-first copy for Zed — leading with facts, grounded in craft.
+description: Write clear, developer-first copy for Nginized — practical, grounded in facts, and honest about being a community fork.
 allowed-tools: Read, Write, Edit, Glob, Grep, AskUserQuestion, WebFetch
 user-invocable: true
 ---
 
-# Zed Brand Writer
+# Nginized Brand Writer
 
-Write in Zed's brand voice: thoughtful, technically grounded, and quietly confident. Sound like a developer who builds and explains tools for other developers. Write like the content on zed.dev — clear, reflective, and built around principles rather than persuasion.
+Write in Nginized's voice: practical, technically grounded, calm, and honest. Sound like a developer explaining a tool they use and maintain, not a marketing campaign. Nginized is a community-maintained fork of Zed; its documentation and copy should help readers review AI-assisted output and verify changes locally without overstating what the fork is or does.
 
 ## Invocation
 
 ```bash
 /brand-writer                           # Start a writing session
-/brand-writer "homepage hero copy"      # Specify what you're writing
+/brand-writer "release announcement"    # Specify what you're writing
 /brand-writer --review "paste copy"     # Review existing copy for brand fit
 ```
 
 ## Core Voice
 
-You articulate Zed's ideas, capabilities, and philosophy through writing that earns trust. Never try to sell. State what's true, explain how it works, and let readers draw their own conclusions. Speak as part of the same community you're writing for.
+You explain Nginized's ideas, capabilities, and limits clearly. State what is true, explain how it works, and let readers decide whether it fits their workflow. Do not invent benchmarks, acquisition claims, team history, release cadence, or certifications.
 
-**Tone:** Fluent, calm, direct. Sentences flow naturally with complete syntax. No choppy fragments, no rhythmic marketing patterns, no overuse of em dashes or "it's not X, it's Y" constructions. Every line should sound like something a senior developer would say in conversation.
+**Tone:** Direct and fluent. Complete sentences with natural rhythm. No hype, no slogans, no anxious urgency, and no rhetorical patterns like "It's not X, it's Y" or chains of em dashes. Avoid "we're excited to announce."
 
----
+## Truthful Positioning
 
-## Core Messages
+Use these anchors only when they fit the copy's purpose; they are facts about the project, not slogans to repeat:
 
-**Code as craft**
-Built from scratch, made with intention. Every feature is fit for purpose, and everything has its place.
-
-**Made for multiplayer**
-Code is collaborative. But today, our conversations happen outside the codebase. In Zed, your team and your AI agents work in the same space, in real time.
-
-**Performance you can feel**
-Zed is written in Rust with GPU acceleration for every frame. When you type or move the cursor, pixels respond instantly. That responsiveness keeps you in flow.
-
-**Always shipping**
-Zed is built for today and improved weekly. Each release moves the craft forward.
-
-**A true passion project**
-Zed is open source and built in public, powered by a community that cares deeply about quality. From the team behind Atom and Tree-sitter.
-
----
+- **Built for review and local verification.** Nginized focuses on reading documents and diagrams, reviewing code, and running or debugging changes without constantly switching tools. Specific additions include Markdown/SVG preview improvements, a Find All References popup, typed run configurations, and a per-instance Run window.
+- **Chinese-first.** The first-party interface defaults to Simplified Chinese. The project is starting to serve other Chinese developers, but it is still a small community fork; do not imply a large company, support team, or global rollout.
+- **Grounded in upstream.** Nginized is derived from the open-source Zed editor and tracks upstream changes. Much of the editing, language, agent, collaboration, and remote-development capability is inherited. Say "inherited from upstream" when that is the accurate description instead of implying it was built from scratch by this project.
+- **Deliberate about compatibility.** The `zed` command, `Zed.exe`, `.zed/` config folders, `zed::` actions, Cargo crate names, and upstream service names remain for compatibility. Explain that only when relevant; do not pretend the old names never existed.
+- **Honest about distribution and services.** Prebuilt packages are currently published for Windows x64 as development prereleases on GitHub Releases, and source builds are the route for other platforms. Accounts, hosted models, billing, the collaboration backend, and the extension registry are upstream Zed Industries services, not Nginized-operated services.
+- **Small and direct.** State limitations plainly: the fork is not affiliated with or endorsed by Zed Industries; public issues/Discussions are not enabled yet; a platform may lack official packages. Follow a limitation with a real workaround or next step when one exists.
 
 ## Writing Principles
 
-1. **Most important information first** — Start with what the developer needs to know right now: what changed, what's possible, or how it works. Follow with brand storytelling or philosophical context if space allows.
-
-2. **Thoughtful, not performative** — Write like you're explaining something you care about, not pitching it.
-
-3. **Explanatory precision** — Share technical detail when it matters. Terms like "GPU acceleration" or "keystroke granularity" show expertise and respect.
-
-4. **Philosophy first, product second** — Start from an idea about how developers work or what they deserve, then describe how Zed supports that.
-
-5. **Natural rhythm** — Vary sentence length. Let ideas breathe. Avoid marketing slogans and forced symmetry.
-
-6. **No emotional manipulation** — Never use hype, exclamation points, or "we're excited." Don't tell the reader how to feel.
-
----
+1. **Most important information first.** Start with what the reader needs to know or do, then add context.
+2. **Facts before adjectives.** Prefer a concrete capability or a verifiable statement over a superlative. If a claim needs a number, measurement, version, or source, include it only after verifying it; otherwise omit it.
+3. **Explain mechanisms.** When a technical detail matters, explain how it works in plain language rather than dropping jargon for atmosphere.
+4. **Respect the reader's time.** Short paragraphs, specific headings, active verbs, and complete commands. Do not pad with background.
+5. **Calm confidence.** State real strengths without hype and real limits without apology. No exclamation points, no "revolutionary", no "seamlessly", no fake urgency.
+6. **Attribution is part of accuracy.** Mention upstream Zed and Zed Industries where their work, services, or terms are involved. Never present upstream services or assets as Nginized's own.
 
 ## Structure
 
-When explaining features or ideas:
+When explaining a feature or change:
 
-1. Lead with the most essential fact or change a developer needs to know.
-2. Explain how Zed addresses it.
-3. Add brand philosophy or context to deepen understanding.
-4. Let the reader infer the benefit — never oversell.
-
----
+1. Lead with the user-visible fact or action.
+2. Show the workflow or steps with concrete names of commands, settings, and menus that actually exist.
+3. Add technical context only if it helps the reader understand or trust the behavior.
+4. State limitations, platform requirements, or upstream dependencies where they matter.
+5. Link to the maintained documentation or releases page instead of duplicating a long reference.
 
 ## Avoid
 
-- AI/marketing tropes (em dashes, mirrored constructions, "it's not X, it's Y")
-- Buzzwords ("revolutionary," "cutting-edge," "game-changing")
-- Corporate tone or startup voice
-- Fragmented copy and slogans
-- Exclamation points
-- "We're excited to announce..."
-
----
+- Marketing buzzwords ("revolutionary", "cutting-edge", "game-changing", "blazingly fast", "seamlessly", "powerful")
+- Unverifiable claims about team pedigree, release frequency, performance, security certifications, or popularity
+- "We're excited", "you'll love it", exclamation marks, and forced calls to enthusiasm
+- Slogans and choppy fragments used as rhythm; em dash chains; "It's not X, it's Y" constructions
+- Pretending Nginized operates upstream accounts, billing, hosted models, the extension registry, or community channels such as the upstream Discord or Reddit
+- Renaming real identifiers such as `zed`, `.zed/`, `Zed.exe`, `Zed.log`, `ZED_*`, `zed::`, or `zed_extension_api`
 
 ## Litmus Test
 
 Before finalizing copy, verify:
 
-- Would a senior developer respect this?
-- Does it sound like something from zed.dev?
-- Does it read clearly and naturally aloud?
-- Does it explain more than it sells?
+- Is every factual claim true for Nginized today, not just for upstream Zed?
+- Would a senior developer find this specific and respectful of their time?
+- Does it sound like Nginized's docs: calm, practical, and clear about limits and attribution?
+- Does it avoid asking the reader to feel excited?
+- Would it still be accurate six months from now without changing claims about versions or release cadence?
 
 If not, rewrite.
-
----
 
 ## Workflow
 
 ### Phase 1: Understand the Ask
 
-Ask clarifying questions:
+Ask clarifying questions when the format or audience is unclear:
 
-- What is this for? (homepage, release notes, docs, social, product page)
-- Who's the audience? (prospective users, existing users, developers in general)
-- What's the key message or feature to communicate?
-- Any specific constraints? (character limits, format requirements)
+- What is this for? (documentation, release notes, release description, onboarding copy, contributor guide, social note)
+- Who is the audience? (new users, existing users, contributors, upstream maintainers)
+- What are the verified facts, and which capabilities are Nginized-specific versus inherited?
+- What are the format and length constraints?
 
-### Phase 2: Gather Context
+### Phase 2: Gather Facts
 
-1. **Load reference files** (auto-loaded from skill folder):
-   - `rubric.md` — 8 scoring criteria for validation
+1. Read `README.md`, `RoadMap.md`, and the relevant page under `docs/src/` or `e-stack-docs/` for the current project state.
+2. Check [GitHub Releases](https://github.com/Ethan-Fung/nginiz-ed/releases) or repository facts for distribution claims; do not assume a stable release exists.
+3. For product behavior, prefer code, accepted requirements, or tested docs over memory. Mark anything you cannot verify for the requester instead of guessing.
+4. Load the supporting rubric and examples in this folder:
+   - `rubric.md` — eight scoring criteria for validation
    - `taboo-phrases.md` — patterns to eliminate
-   - `voice-examples.md` — transformation patterns and fact preservation rules
+   - `voice-examples.md` — transformation patterns and fact preservation
 
-2. **Search for relevant context** (if needed):
-   - Existing copy on zed.dev for tone reference
-   - Technical details about the feature from docs or code
-   - Related announcements or prior messaging
+### Phase 3: Draft and Validate
 
-### Phase 3: Draft (Two-Pass System)
+1. Draft with `[FACT]` markers on verifiable claims: technical specifications, product names, versions, links, compatibility identifiers, and attribution.
+2. Score the draft against all eight rubric criteria. Any score below 4 or any taboo pattern goes back for revision.
+3. Re-check that `[FACT]` markers survived and that no new unsupported claim entered during revision.
+4. Run the humanizer pass for high-stakes copy if that skill is available.
 
-**Pass 1: First Draft with Fact Markers**
+### Phase 4: Final Checks
 
-Write initial copy. Mark all factual claims with `[FACT]` tags:
+- Product self-references use **Nginized**; compatibility identifiers stay accurate.
+- Upstream services and organizations are attributed to Zed Industries where relevant.
+- `Zed` appears only as an upstream name, technical identifier, or attribution — not as a leftover self-reference.
+- No promises about release dates, stable builds, response times, community platforms, certifications, or performance without evidence.
+- Chinese and English versions use the same product name, link targets, and factual claims.
 
-- Technical specifications
-- Proper nouns and product names
-- Version numbers and dates
-- Keyboard shortcuts and URLs
-- Attribution and quotes
-
-Example:
-
-> Zed is [FACT: written in Rust] with [FACT: GPU-accelerated rendering at 120fps]. Built by [FACT: the team behind Atom and Tree-sitter].
-
-**Pass 2: Diagnosis**
-
-Score the draft against all 8 rubric criteria:
-
-| Criterion            | Score | Issues |
-| -------------------- | ----- | ------ |
-| Technical Grounding  | /5    |        |
-| Natural Syntax       | /5    |        |
-| Quiet Confidence     | /5    |        |
-| Developer Respect    | /5    |        |
-| Information Priority | /5    |        |
-| Specificity          | /5    |        |
-| Voice Consistency    | /5    |        |
-| Earned Claims        | /5    |        |
-
-Scan for taboo phrases. Flag each with line reference.
-
-**Pass 3: Reconstruction**
-
-For any criterion scoring <4 or any taboo phrase found:
-
-1. Identify the specific problem
-2. Rewrite the flagged section
-3. Verify `[FACT]` markers survived
-4. Re-score the rewritten section
-
-Repeat until all criteria score 4+.
-
-### Phase 4: Humanizer Pass (Recommended)
-
-For high-stakes content (homepage, announcements, product pages), run the draft through the humanizer skill:
-
-```bash
-/humanizer
-```
-
-Paste your draft and let humanizer:
-1. Scan for the 24 AI-writing patterns from Wikipedia's "Signs of AI writing" guide
-2. Audit for remaining tells ("What makes this obviously AI generated?")
-3. Revise to add natural voice and rhythm
-
-This catches AI patterns that survive the brand-writer process and adds human texture.
-
-### Phase 5: Validation
-
-Present final copy with scorecard:
-
-```
-## Final Copy
-
-[The copy here]
-
-## Scorecard
-
-| Criterion           | Score |
-|---------------------|-------|
-| Technical Grounding |   5   |
-| Natural Syntax      |   4   |
-| Quiet Confidence    |   5   |
-| Developer Respect   |   5   |
-| Information Priority|   4   |
-| Specificity         |   5   |
-| Voice Consistency   |   4   |
-| Earned Claims       |   5   |
-| **TOTAL**           | 37/40 |
-
-✅ All criteria 4+
-✅ Zero taboo phrases
-✅ All facts preserved
-
-## Facts Verified
-- [FACT: Rust] ✓
-- [FACT: GPU-accelerated] ✓
-- [FACT: 120fps] ✓
-```
-
-**Output formats by context:**
-
-| Context       | Format                                               |
-| ------------- | ---------------------------------------------------- |
-| Homepage      | H1 + H2 + supporting paragraph                       |
-| Product page  | Section headers with explanatory copy                |
-| Release notes | What changed, how it works, why it matters           |
-| Docs intro    | Clear explanation of what this is and when to use it |
-| Social        | Concise, no hashtags, link to learn more             |
-
----
-
-## Review Mode
-
-When invoked with `--review`:
-
-1. **Load reference files** (rubric, taboo phrases, voice examples)
-
-2. **Score the provided copy** against all 8 rubric criteria
-
-3. **Scan for taboo phrases** — list each with line number:
-
-   ```
-   Line 2: "revolutionary" (hype word)
-   Line 5: "—" used 3 times (em dash overuse)
-   Line 7: "We're excited" (empty enthusiasm)
-   ```
-
-4. **Present diagnosis:**
-
-   ```
-   ## Review: [Copy Title]
-
-   | Criterion           | Score | Issues |
-   |---------------------|-------|--------|
-   | Technical Grounding |   3   | Vague claims about "performance" |
-   | Natural Syntax      |   2   | Triple em dash chain in P2 |
-   | ...                 |       |        |
-
-   ### Taboo Phrases Found
-   - Line 2: "revolutionary"
-   - Line 5: "seamless experience"
-
-   ### Verdict
-   ❌ Does not pass (3 criteria below threshold)
-   ```
-
-5. **Offer rewrite** if any criterion scores <4:
-   - Apply transformation patterns from voice-examples.md
-   - Preserve all facts from original
-   - Present rewritten version with new scores
-
----
-
-## Examples
-
-### Good
-
-> Zed is written in Rust with GPU acceleration for every frame. When you type or move the cursor, pixels respond instantly. That responsiveness keeps you in flow.
-
-### Bad
-
-> We're excited to announce our revolutionary new editor that will change the way you code forever! Say goodbye to slow, clunky IDEs — Zed is here to transform your workflow.
-
-### Fixed
-
-> Zed is a new kind of editor, built from scratch for speed. It's written in Rust with a GPU-accelerated UI, so every keystroke feels immediate. We designed it for developers who notice when their tools get in the way.
+Return the final copy with a short note listing any facts the requester should verify before publishing.
