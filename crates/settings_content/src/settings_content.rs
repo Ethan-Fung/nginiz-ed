@@ -180,7 +180,6 @@ pub enum ReduceMotionMode {
     Debug,
     Default,
     Serialize,
-    Deserialize,
     PartialEq,
     Eq,
     JsonSchema,
@@ -200,6 +199,29 @@ impl UiLocale {
             Self::ZhCn => "zh-CN",
         }
     }
+
+    /// Accepts the documented Chinese aliases; other tags fall back to the
+    /// default locale. The raw value is preserved separately for diagnostics.
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        let normalized = tag.trim().replace('_', "-").to_ascii_lowercase();
+        match normalized.as_str() {
+            "zh" | "zh-cn" | "zh-hans" | "zh-hans-cn" => Some(Self::ZhCn),
+            _ => None,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for UiLocale {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match value {
+            serde_json::Value::String(tag) => Self::from_tag(&tag).unwrap_or_default(),
+            _ => Self::default(),
+        })
+    }
 }
 
 impl strum::VariantNames for UiLocale {
@@ -213,6 +235,12 @@ pub struct SettingsContent {
     pub project: ProjectSettingsContent,
 
     pub ui_locale: Option<UiLocale>,
+
+    /// Raw `ui_locale` tag from the settings file, kept so startup can route
+    /// aliases and unsupported values through `i18n::init`'s fallback logic.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub ui_locale_requested: Option<String>,
 
     #[serde(flatten)]
     pub theme: Box<ThemeSettingsContent>,
@@ -458,6 +486,7 @@ fallible_options::flattened_deserialize!(SettingsContent {
         instrumentation,
     },
     defaults: {},
+    captured: { ui_locale_requested: "ui_locale" },
 });
 
 fallible_options::flattened_deserialize!(UserSettingsContent {
@@ -1772,12 +1801,60 @@ impl std::str::FromStr for DelayMs {
 
 #[cfg(test)]
 mod tests {
-    use super::UiLocale;
+    use super::{ParseStatus, RootUserSettings as _, SettingsContent, UiLocale};
 
     #[test]
     fn ui_locale_defaults_to_chinese_and_has_chinese_label() {
         assert_eq!(UiLocale::default(), UiLocale::ZhCn);
         assert_eq!(UiLocale::ZhCn.tag(), "zh-CN");
         assert_eq!(<UiLocale as strum::VariantNames>::VARIANTS, &["简体中文"]);
+    }
+
+    #[test]
+    fn ui_locale_deserializes_aliases_and_falls_back_without_failing() {
+        for tag in ["zh-CN", "zh", "zh-Hans", "zh_CN", "zh-hans-cn", "en", "fr", ""] {
+            let parsed: UiLocale = serde_json::from_value(serde_json::json!(tag))
+                .unwrap_or_else(|error| panic!("tag {tag:?} should deserialize: {error}"));
+            assert_eq!(parsed, UiLocale::ZhCn, "tag={tag:?}");
+            assert_eq!(parsed.tag(), "zh-CN", "tag={tag:?}");
+        }
+        assert_eq!(
+            serde_json::from_value::<UiLocale>(serde_json::json!(42)).ok(),
+            Some(UiLocale::ZhCn)
+        );
+        assert_eq!(
+            serde_json::to_string(&UiLocale::ZhCn).ok().as_deref(),
+            Some("\"zh-CN\"")
+        );
+    }
+
+    #[test]
+    fn settings_content_accepts_locale_aliases_and_preserves_requested_tag() {
+        for (tag, expected_raw) in [
+            ("zh-CN", Some("zh-CN")),
+            ("zh", Some("zh")),
+            ("zh-Hans", Some("zh-Hans")),
+            ("en", Some("en")),
+            ("fr", Some("fr")),
+        ] {
+            let json = format!(r#"{{"ui_locale": "{tag}"}}"#);
+            let (content, status) = SettingsContent::parse_json(&json);
+            assert_eq!(status, ParseStatus::Success, "tag={tag}");
+            let content = content.unwrap_or_else(|| panic!("tag {tag} should produce content"));
+            assert_eq!(content.ui_locale, Some(UiLocale::ZhCn), "tag={tag}");
+            assert_eq!(content.ui_locale_requested.as_deref(), expected_raw, "tag={tag}");
+        }
+
+        let (content, status) = SettingsContent::parse_json(r#"{"ui_locale": 42}"#);
+        assert_eq!(status, ParseStatus::Success);
+        let content = content.expect("non-string locale should fall back");
+        assert_eq!(content.ui_locale, Some(UiLocale::ZhCn));
+        assert_eq!(content.ui_locale_requested.as_deref(), Some("42"));
+
+        let (content, status) = SettingsContent::parse_json("{}");
+        assert_eq!(status, ParseStatus::Success);
+        let content = content.expect("empty settings should parse");
+        assert_eq!(content.ui_locale, None);
+        assert_eq!(content.ui_locale_requested, None);
     }
 }

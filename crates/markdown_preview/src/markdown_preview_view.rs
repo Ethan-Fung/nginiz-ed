@@ -1787,6 +1787,7 @@ impl MarkdownPreviewView {
                 .into_any_element()
             }
         };
+        let image_scale_states = self.image_zoom_states.clone();
 
         let mut markdown_element = MarkdownElement::new(self.markdown.clone(), markdown_style)
             .input_focus_handle(self.focus_handle.clone())
@@ -1812,6 +1813,13 @@ impl MarkdownPreviewView {
                 }
             })
             .image_wrapper(image_wrapper)
+            .image_scale(move |source_offset| {
+                image_scale_states
+                    .borrow()
+                    .get(&source_offset)
+                    .map(|state| state.zoom)
+                    .unwrap_or(1.0)
+            })
             .on_url_click({
                 let link_click = link_click.clone();
                 move |url, window, cx| link_click(url, window, cx)

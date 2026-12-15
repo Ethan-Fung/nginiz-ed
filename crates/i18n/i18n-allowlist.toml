@@ -75,10 +75,6 @@ untranslated = [
     "简体中文",
 ]
 
-# 这些 namespace 的 key 在运行时查找（例如命令面板的 action 显示名），
-# `tr!` 扫描无法发现，因此不参与未使用 key 判定。
-exempt_namespaces = ["action"]
-
 # 硬编码扫描中允许保留英文的用户可见字符串（产品名、固定标识等）。
 # 新增条目必须写清为什么不需要翻译。
 hardcoded = [
@@ -123,13 +119,6 @@ hardcoded_files = [
     "crates/ui/src/components/label/highlighted_label.rs",
 ]
 
-# 这些文件把英文源文案放进数据里，由渲染器按 namespace 统一翻译，
-# 不逐条包 `tr!`。严格模式会把其中的 title/description/SectionHeader
-# 计为对应 namespace 的已使用 key。
-dynamic_files = [
-    "crates/settings_ui/src/page_data.rs",
-]
-
 # 设置下拉通过 `render_dropdown` 注册；这些类型由 settings_content 枚举定义。
 # 标签取自 strum::VariantNames（含手动实现与 EnumDiscriminants 生成的类型），
 # 运行时在 `settings_enum` 命名空间查找。
@@ -140,3 +129,78 @@ enum_registration_files = [
 enum_definition_files = [
     "crates/settings_content/src",
 ]
+
+# 受控动态 key 清单：每个数据源声明自己的 namespace 与提取器，运行时查找
+# 的 namespace 不再硬编码。新增动态来源或 namespace 时必须在下方登记。
+[[dynamic_sources]]
+id = "settings_pages"
+namespace = "settings"
+extractor = "settings_page_data"
+file = "crates/settings_ui/src/page_data.rs"
+reason = "设置页把英文标题、描述与分区标题保存在 page_data.rs，由 settings_text 通过 translate_runtime_in(\"settings\", ...) 统一查找。"
+
+[[dynamic_sources]]
+id = "settings_enum_labels"
+namespace = "settings_enum"
+extractor = "settings_enum_labels"
+reason = "设置下拉标签取自 settings_content 中 strum::VariantNames 的标签（含手写实现与 EnumDiscriminants 生成的类型），运行时由 translated_enum_label 通过 translate_runtime_in(SETTINGS_ENUM_NAMESPACE, ...) 查找。"
+
+[[dynamic_sources]]
+id = "action_registry"
+namespace = "action"
+extractor = "action_registry"
+reason = "命令面板与键位编辑器在运行时把 action 注册表的 humanized 名称交给 translate_action_label；action key 清单由 xtask 静态扫描 crates 下的 actions! 宏与 #[derive(...Action...)] 声明生成（跳过 no_register），action 命名空间不再整体豁免 missing/unused。"
+
+# 变量参数的运行时翻译调用必须逐个登记 file/function/namespace；
+# keys_from 指向受控动态来源（fallback = true 表示仅当 $common 中存在同名
+# 条目时计为已使用，不要求重复词条）。
+[[dynamic_lookups]]
+file = "crates/settings_ui/src/settings_ui.rs"
+function = "settings_text"
+namespace = "settings"
+keys_from = ["settings_pages"]
+reason = "settings_text 在 settings 命名空间查找设置页标题、描述与分区标题。"
+
+[[dynamic_lookups]]
+file = "crates/settings_ui/src/settings_ui.rs"
+function = "settings_text"
+namespace = "$common"
+keys_from = ["settings_pages"]
+fallback = true
+reason = "settings_text 在 settings 未命中时回退查询 $common；回退项不要求每个设置文案都重复维护一份。"
+
+[[dynamic_lookups]]
+file = "crates/settings_ui/src/settings_ui.rs"
+function = "translated_enum_label"
+namespace = "settings_enum"
+keys_from = ["settings_enum_labels"]
+reason = "translated_enum_label 在 settings_enum 命名空间查找设置下拉枚举标签。"
+
+[[dynamic_lookups]]
+file = "crates/settings_ui/src/settings_ui.rs"
+function = "translated_enum_label"
+namespace = "$common"
+keys_from = ["settings_enum_labels"]
+fallback = true
+reason = "translated_enum_label 在 settings_enum 未命中时回退查询 $common。"
+
+[[dynamic_lookups]]
+file = "crates/command_palette/src/command_palette.rs"
+function = "new"
+namespace = "action"
+keys_from = ["action_registry"]
+reason = "命令面板在构造候选时把 action 注册表的 humanized 名称交给 translate_action_label，key 来自受控 action 清单。"
+
+[[dynamic_lookups]]
+file = "crates/keymap_editor/src/keymap_editor.rs"
+function = "new"
+namespace = "action"
+keys_from = ["action_registry"]
+reason = "键位编辑器的 ActionLabel 缓存通过 translate_action_label 翻译 action 显示名，key 来自受控 action 清单。"
+
+[[dynamic_lookups]]
+file = "crates/keymap_editor/src/keymap_editor.rs"
+function = "save"
+namespace = "action"
+keys_from = ["action_registry"]
+reason = "键位编辑器保存时用 translate_action_label 生成当前动作的显示名，key 来自受控 action 清单。"

@@ -23,7 +23,7 @@ pipeline {
         string(
             name: 'VERSION_OVERRIDE',
             defaultValue: '',
-            description: '可选：覆盖自动计算的 SemVer。一般不要填写；自动构建由基础版本、通道和 BUILD_NUMBER 生成。'
+            description: '可选：只能填写与自动生成版本完全一致的 <ver>-<channel>.<BUILD_NUMBER>；不一致将拒绝构建。一般留空。'
         )
         booleanParam(
             name: 'INSTALL_TOOLCHAIN',
@@ -38,7 +38,7 @@ pipeline {
         string(
             name: 'GITHUB_RELEASE_TAG',
             defaultValue: '',
-            description: '可选：覆盖 GitHub Release tag；必须保持通道前缀，一般留空。'
+            description: '可选：只能填写与自动生成的通道 tag 完全一致的值；不一致将拒绝构建。一般留空。'
         )
     }
 
@@ -68,15 +68,21 @@ pipeline {
                     } else {
                         error "仅允许从 nginiz-ed-dev 或 main 发布，当前分支: ${env.GIT_BRANCH_NAME}"
                     }
+                    env.VERSION_OVERRIDE = (params.VERSION_OVERRIDE ?: '').trim()
+                    def tagOverride = (params.GITHUB_RELEASE_TAG ?: '').trim()
+                    if (!(env.BUILD_NUMBER ==~ /^[1-9][0-9]*$/)) {
+                        error "BUILD_NUMBER '${env.BUILD_NUMBER}' 必须是正整数"
+                    }
                     env.VERSION = sh(script: './script/jenkins/version.sh', returnStdout: true).trim()
-                    if (!(env.VERSION ==~ /^[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9]+(\.[A-Za-z0-9]+)*$/)) {
-                        error "版本号 '${env.VERSION}' 不是预期的带通道标识的 SemVer"
+                    def expectedVersionPattern = "^[0-9]+\\.[0-9]+\\.[0-9]+-${env.NGINIZ_CHANNEL}\\.${env.BUILD_NUMBER}$"
+                    if (!(env.VERSION ==~ expectedVersionPattern)) {
+                        error "版本号 '${env.VERSION}' 必须等于由基础版本、NGINIZ_CHANNEL=${env.NGINIZ_CHANNEL} 与 BUILD_NUMBER=${env.BUILD_NUMBER} 生成的 <ver>-<channel>.<BUILD_NUMBER>"
                     }
-                    env.NGINIZ_TAG = params.GITHUB_RELEASE_TAG ?: (env.NGINIZ_CHANNEL == 'dev' ? "nginiz-dev-v${env.VERSION}" : "nginiz-stable-v${env.VERSION}")
-                    def prefix = env.NGINIZ_CHANNEL == 'dev' ? 'nginiz-dev-v' : 'nginiz-stable-v'
-                    if (!env.NGINIZ_TAG.startsWith(prefix)) {
-                        error "GITHUB_RELEASE_TAG 必须以 ${prefix} 开头"
+                    def expectedTag = (env.NGINIZ_CHANNEL == 'dev' ? "nginiz-dev-v${env.VERSION}" : "nginiz-stable-v${env.VERSION}")
+                    if (tagOverride && tagOverride != expectedTag) {
+                        error "GITHUB_RELEASE_TAG 必须与自动生成的 tag '${expectedTag}' 完全一致"
                     }
+                    env.NGINIZ_TAG = expectedTag
                     currentBuild.displayName = "#${env.BUILD_NUMBER} ${env.VERSION}"
                     currentBuild.description = "${env.GIT_BRANCH_NAME} @ ${env.SHORT_SHA} (${env.NGINIZ_CHANNEL})"
                     echo "通道: ${env.NGINIZ_CHANNEL}  版本: ${env.VERSION}  tag: ${env.NGINIZ_TAG}"

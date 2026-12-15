@@ -68,11 +68,12 @@
 
 ## 自动校验结果
 
-- 2026-12-15 实测：全仓执行 xtask `i18n check --strict` 退出码 0，输出 `i18n check passed: 2743 keys scanned (0 missing, 0 untranslated, 0 placeholder mismatches, 0 duplicate, 0 unused, 0 hardcoded)`。
-- key 扫描口径：源码中字面量参数的 `tr!` / `trc!` 调用、带字面量参数的运行时翻译函数（`translate_runtime*` / `translate_dynamic*` / `tr_dyn*` / `translate_action*`）、`page_data.rs` 的动态 `settings` 文案，以及 `settings_content` 中全部 `strum::VariantNames` 设置枚举（含手写实现与 `EnumDiscriminants` 生成的 `*Discriminants` 类型；覆盖 `settings_ui` 注册的 106 个 `render_dropdown` 类型及其它 `VariantNames` 枚举，如 `FindAllReferencesLocation`）的 207 个 `settings_enum` 标签。
-- key 完整性：上述 2743 个扫描 key 在 `locales/zh-CN.json` 中全部存在；`{name}` 占位符集合逐条一致。
-- 重复 key：0；未使用 key：0；硬编码用户可见字符串：0。`action` 命名空间仍由运行时按 action 名查找，不参与未使用 key 判定。
-- 资源规模：`$common` 1514 条、`menu` 1 条、`settings` 1021 条、`settings_enum` 207 条、`action` 1794 条。
+- 2026-12-16 实测：全仓执行 xtask `i18n check --strict` 退出码 0，输出 `i18n check passed: 4265 keys scanned, 4264 resource entries validated (0 missing, 0 untranslated, 0 placeholder mismatches, 0 duplicate, 0 unused, 0 hardcoded, 0 allowlist errors)`。
+- key 扫描口径：源码中字面量参数的 `tr!` / `trc!` 调用、带字面量参数的运行时翻译函数（`translate_runtime*` / `translate_dynamic*` / `tr_dyn*` / `translate_action*`）、`i18n-allowlist.toml` 中受控 `dynamic_sources` 声明的动态文案（`page_data.rs` 的 `title` / `description` / `button_text` 字符串字段（含 `Some("...".into())`）与 `SectionHeader("...")` 映射到 `settings`；`settings_content` 中全部 `strum::VariantNames` 设置枚举，含手写实现与 `EnumDiscriminants` 生成的 `*Discriminants` 类型，映射到 `settings_enum`；`actions!` 宏与 `#[derive(...Action...)]` 声明的 action humanized 名称映射到 `action`，可用 `cargo run -p xtask -- i18n actions` 输出清单）。
+- 动态调用约束：变量参数的运行时翻译调用必须登记在 `dynamic_lookups`（按文件、函数、namespace 与 `keys_from` 数据源匹配）；`action` 调用必须引用 `action_registry` 受控清单，不存在通用 namespace 豁免；新增未登记的动态调用或过期的登记都会使门禁失败。回退查询 `$common` 的项只在存在同名译文时计为已使用。
+- key 完整性：上述 4265 个扫描 key 在 `locales/zh-CN.json` 中全部存在；全部 4264 条资源条目（含 `action`）均校验非空译文、`{name}` 占位符集合一致与非白名单原样英文。
+- 重复 key：0；未使用 key：0；硬编码用户可见字符串：0。`action` 命名空间的 1498 个 key 全部由源码清单生成并逐条比对 missing/unused，不再整体豁免；209 个缺失的真实 action 译文已补齐（并清理 505 条陈旧无用 action 条目）。
+- 资源规模：`$common` 1527 条、`menu` 1 条、`settings` 1031 条、`settings_enum` 207 条、`action` 1498 条。
 - 术语表：`GLOSSARY.md` 为单一来源；本清单可对照检查高频术语（Panel、Project、Buffer、Extension、Agent、Thread、Commit、Branch、Hunk 等）。
 - 说明：以上是门禁实测结果；下方抽检表的「通过?」与「抽检结论」仍待使用者按批次人工填写，不代表人工审校已完成。
 

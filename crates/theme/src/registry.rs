@@ -297,10 +297,23 @@ impl ThemeRegistry {
 
         let mut state = self.state.write();
         for icon_theme in icon_theme_family.themes {
-            let mut file_stems = default_icon_theme.file_stems.clone();
+            // Default associations are only useful to a third-party theme when
+            // it defines the icon key they point at. Inheriting associations
+            // for keys the theme lacks would silently resolve them to the
+            // built-in colored icons instead of the theme's own files.
+            let inherited_stems = default_icon_theme
+                .file_stems
+                .iter()
+                .filter(|(_, icon_key)| icon_theme.file_icons.contains_key(icon_key.as_str()))
+                .map(|(stem, icon_key)| (stem.clone(), icon_key.clone()));
+            let inherited_suffixes = default_icon_theme
+                .file_suffixes
+                .iter()
+                .filter(|(_, icon_key)| icon_theme.file_icons.contains_key(icon_key.as_str()))
+                .map(|(suffix, icon_key)| (suffix.clone(), icon_key.clone()));
+            let mut file_stems: HashMap<String, String> = inherited_stems.collect();
             file_stems.extend(icon_theme.file_stems);
-
-            let mut file_suffixes = default_icon_theme.file_suffixes.clone();
+            let mut file_suffixes: HashMap<String, String> = inherited_suffixes.collect();
             file_suffixes.extend(icon_theme.file_suffixes);
 
             // The built-in named folders are a colored default, not a fallback for
@@ -389,5 +402,165 @@ impl ThemeRegistry {
 impl Default for ThemeRegistry {
     fn default() -> Self {
         Self::new(Box::new(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXTERNAL_ICON_THEMES: &[u8] = br#"{
+        "name": "External Test Family",
+        "author": "Test",
+        "themes": [
+            {
+                "name": "External Partial",
+                "appearance": "dark",
+                "directory_icons": {
+                    "collapsed": "folders/folder.svg",
+                    "expanded": "folders/folder_open.svg"
+                },
+                "file_icons": {
+                    "default": { "path": "files/default.svg" },
+                    "json": { "path": "files/json.svg" },
+                    "rust": { "path": "files/rust.svg" },
+                    "npm": { "path": "files/npm.svg" }
+                }
+            },
+            {
+                "name": "External Overrides",
+                "appearance": "dark",
+                "file_icons": {
+                    "default": { "path": "files/default.svg" },
+                    "custom": { "path": "files/custom.svg" },
+                    "json": { "path": "files/json.svg" },
+                    "rust": { "path": "files/rust.svg" }
+                },
+                "file_stems": {
+                    "package.json": "custom"
+                },
+                "file_suffixes": {
+                    "rs": "custom",
+                    "json": "custom",
+                    "ts": "rust"
+                }
+            }
+        ]
+    }"#;
+
+    fn load_external_icon_themes() -> ThemeRegistry {
+        let registry = ThemeRegistry::new(Box::new(()));
+        registry
+            .load_icon_theme(
+                Path::new("external/icon_themes/theme.json"),
+                Path::new("external/icons"),
+                EXTERNAL_ICON_THEMES.to_vec(),
+            )
+            .expect("external icon theme fixture should load");
+        registry
+    }
+
+    fn resolved_external_path(relative: &str) -> String {
+        Path::new("external/icons")
+            .join(relative)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn external_icon_theme_only_inherits_default_associations_for_defined_icons() {
+        let registry = load_external_icon_themes();
+        let theme = registry
+            .get_icon_theme("External Partial")
+            .expect("external theme should be registered");
+
+        assert_eq!(theme.file_icons.len(), 4);
+        assert_eq!(
+            theme.file_icons["json"].path.as_ref(),
+            resolved_external_path("files/json.svg")
+        );
+        assert_eq!(
+            theme.directory_icons.collapsed.as_deref(),
+            Some(resolved_external_path("folders/folder.svg").as_str())
+        );
+
+        assert_eq!(
+            theme.file_stems.get("package.json").map(String::as_str),
+            Some("npm")
+        );
+        for stem in ["pom.xml", "Makefile", "LICENSE", "tsconfig.json"] {
+            assert!(
+                !theme.file_stems.contains_key(stem),
+                "default stem {stem:?} targets an icon the external theme does not define"
+            );
+        }
+        assert_eq!(
+            theme.file_suffixes.get("json").map(String::as_str),
+            Some("json")
+        );
+        assert_eq!(
+            theme.file_suffixes.get("jsonc").map(String::as_str),
+            Some("json")
+        );
+        assert_eq!(
+            theme.file_suffixes.get("rs").map(String::as_str),
+            Some("rust")
+        );
+        for suffix in ["xml", "ps1", "properties", "pdf", "zip", "md"] {
+            assert!(
+                !theme.file_suffixes.contains_key(suffix),
+                "default suffix {suffix:?} targets an icon the external theme does not define"
+            );
+        }
+        assert_eq!(
+            theme
+                .file_stems
+                .get("package.json")
+                .and_then(|icon_key| theme.file_icons.get(icon_key))
+                .map(|definition| definition.path.as_ref()),
+            Some(resolved_external_path("files/npm.svg").as_str())
+        );
+
+        let generic_folder = resolved_external_path("folders/folder.svg");
+        assert_eq!(
+            theme
+                .named_directory_icons
+                .get("src")
+                .and_then(|icons| icons.collapsed.as_ref())
+                .map(SharedString::as_ref),
+            Some(generic_folder.as_str()),
+            "named folders should keep falling back to the external theme's own generic folder"
+        );
+    }
+
+    #[test]
+    fn external_icon_theme_mappings_override_inherited_defaults() {
+        let registry = load_external_icon_themes();
+        let theme = registry
+            .get_icon_theme("External Overrides")
+            .expect("external theme should be registered");
+
+        assert_eq!(
+            theme.file_stems.get("package.json").map(String::as_str),
+            Some("custom")
+        );
+        assert_eq!(
+            theme.file_suffixes.get("rs").map(String::as_str),
+            Some("custom")
+        );
+        assert_eq!(
+            theme.file_suffixes.get("json").map(String::as_str),
+            Some("custom")
+        );
+        assert_eq!(
+            theme.file_suffixes.get("ts").map(String::as_str),
+            Some("rust")
+        );
+        assert_eq!(
+            theme.file_suffixes.get("jsonc").map(String::as_str),
+            Some("json")
+        );
+        assert!(!theme.file_stems.contains_key("pom.xml"));
+        assert!(!theme.file_suffixes.contains_key("xml"));
     }
 }

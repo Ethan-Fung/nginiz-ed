@@ -218,6 +218,36 @@ impl TaskContexts {
             .or_else(|| template.resolve_task(&id_base, &TaskContext::default()))
     }
 
+    /// Resolves a task against the given worktree. Sources such as a
+    /// workspace's run configurations are tied to the worktree that owns their
+    /// file, so their root, default working directory, and project environment
+    /// always come from that worktree even in a multi-root workspace. When the
+    /// active editor belongs to the same worktree, its file and selection
+    /// variables (such as `$ZED_FILE`, `$ZED_RELATIVE_FILE`, and
+    /// `$ZED_SELECTED_TEXT`) are layered on top; an editor from another
+    /// worktree contributes nothing.
+    pub fn resolve_task_for_worktree(
+        &self,
+        kind: &TaskSourceKind,
+        template: &TaskTemplate,
+        worktree_id: WorktreeId,
+    ) -> Option<ResolvedTask> {
+        let id_base = kind.to_id_base();
+        let mut context = self.task_context_for_worktree_id(worktree_id)?.clone();
+        if let Some((Some(active_worktree_id), _, active_item_context)) = &self.active_item_context
+            && *active_worktree_id == worktree_id
+        {
+            for (variable, value) in active_item_context.task_variables.iter() {
+                if *variable != VariableName::WorktreeRoot {
+                    context
+                        .task_variables
+                        .insert(variable.clone(), value.clone());
+                }
+            }
+        }
+        template.resolve_task(&id_base, &context)
+    }
+
     /// Worktree tasks are only resolved with contexts of their own worktree, so that an active item
     /// from an unrelated (e.g. invisible or single-file) worktree does not affect their variables.
     fn contexts_for_source(&self, kind: &TaskSourceKind) -> impl Iterator<Item = &TaskContext> {
@@ -1281,5 +1311,218 @@ mod tests {
         let task_contexts = TaskContexts::default();
         let reresolved = task_contexts.reresolve_task(&TaskSourceKind::UserInput, &stale);
         assert_eq!(reresolved, stale);
+    }
+
+    #[test]
+    fn resolve_task_for_worktree_ignores_an_active_editor_from_another_worktree() {
+        let alpha = WorktreeId::from_usize(1);
+        let beta = WorktreeId::from_usize(2);
+        let alpha_root = PathBuf::from("/worktrees/alpha");
+        let beta_root = PathBuf::from("/worktrees/beta");
+        let context_for = |root: &PathBuf| TaskContext {
+            cwd: Some(root.clone()),
+            task_variables: TaskVariables::from_iter([(
+                VariableName::WorktreeRoot,
+                root.to_string_lossy().into_owned(),
+            )]),
+            project_env: HashMap::default(),
+        };
+        let task_contexts = TaskContexts {
+            active_item_context: Some((
+                Some(beta),
+                None,
+                TaskContext {
+                    cwd: Some(beta_root.join("src")),
+                    ..context_for(&beta_root)
+                },
+            )),
+            active_worktree_context: Some((beta, context_for(&beta_root))),
+            other_worktree_contexts: vec![(alpha, context_for(&alpha_root))],
+            ..TaskContexts::default()
+        };
+        let kind = TaskSourceKind::AbsPath {
+            id_base: Cow::Borrowed("run.json"),
+            abs_path: alpha_root.join(".zed/run.json"),
+        };
+        let template = TaskTemplate {
+            label: "serve".to_string(),
+            command: "npm".to_string(),
+            args: vec![
+                "run".to_string(),
+                "dev".to_string(),
+                "$ZED_WORKTREE_ROOT".to_string(),
+            ],
+            cwd: Some("$ZED_WORKTREE_ROOT/web".to_string()),
+            ..TaskTemplate::default()
+        };
+
+        // The generic AbsPath resolution follows the active editor's worktree.
+        let active_resolution = task_contexts
+            .resolve_task(&kind, &template)
+            .expect("task should resolve against the active context");
+        assert_eq!(
+            active_resolution.resolved.cwd,
+            Some(PathBuf::from("/worktrees/beta/web"))
+        );
+        assert_eq!(
+            active_resolution.resolved.args.last().map(String::as_str),
+            Some("/worktrees/beta")
+        );
+
+        let bound_resolution = task_contexts
+            .resolve_task_for_worktree(&kind, &template, alpha)
+            .expect("task should resolve against its own worktree");
+        assert_eq!(
+            bound_resolution.resolved.cwd,
+            Some(PathBuf::from("/worktrees/alpha/web"))
+        );
+        assert_eq!(
+            bound_resolution.resolved.args.last().map(String::as_str),
+            Some("/worktrees/alpha")
+        );
+
+        // Without an explicit template cwd, the generic resolution falls back
+        // to the active editor's cwd while the bound resolution uses alpha's
+        // worktree cwd instead of borrowing beta's editor state.
+        let default_cwd_template = TaskTemplate {
+            cwd: None,
+            ..template.clone()
+        };
+        let active_default = task_contexts
+            .resolve_task(&kind, &default_cwd_template)
+            .expect("task without explicit cwd should resolve against the active context");
+        assert_eq!(active_default.resolved.cwd, Some(beta_root.join("src")));
+        let bound_default = task_contexts
+            .resolve_task_for_worktree(&kind, &default_cwd_template, alpha)
+            .expect("task without explicit cwd should resolve against its own worktree");
+        assert_eq!(bound_default.resolved.cwd, Some(alpha_root.clone()));
+
+        assert!(
+            task_contexts
+                .resolve_task_for_worktree(&kind, &template, WorktreeId::from_usize(99))
+                .is_none(),
+            "an unknown worktree must not borrow the active context"
+        );
+    }
+
+    #[test]
+    fn resolve_task_for_worktree_layers_only_same_worktree_editor_variables() {
+        let alpha = WorktreeId::from_usize(1);
+        let beta = WorktreeId::from_usize(2);
+        let alpha_root = PathBuf::from("/worktrees/alpha");
+        let beta_root = PathBuf::from("/worktrees/beta");
+        let worktree_context = |root: &PathBuf| TaskContext {
+            cwd: Some(root.clone()),
+            task_variables: TaskVariables::from_iter([(
+                VariableName::WorktreeRoot,
+                root.to_string_lossy().into_owned(),
+            )]),
+            project_env: HashMap::from_iter([("WORKTREE_ENV".to_string(), "project".to_string())]),
+        };
+        let editor_context_for = |root: &PathBuf| TaskContext {
+            cwd: Some(root.join("src")),
+            task_variables: TaskVariables::from_iter([
+                (VariableName::WorktreeRoot, "/must/not/override".to_string()),
+                (
+                    VariableName::File,
+                    root.join("src/main.rs").to_string_lossy().into_owned(),
+                ),
+                (VariableName::RelativeFile, "src/main.rs".to_string()),
+                (VariableName::RelativeDir, "src".to_string()),
+                (VariableName::Filename, "main.rs".to_string()),
+                (VariableName::Row, "3".to_string()),
+                (VariableName::SelectedText, "selected text".to_string()),
+            ]),
+            project_env: HashMap::from_iter([("EDITOR_ENV".to_string(), "leak".to_string())]),
+        };
+        let kind = TaskSourceKind::AbsPath {
+            id_base: Cow::Borrowed("run.json"),
+            abs_path: alpha_root.join(".zed/run.json"),
+        };
+        let template = TaskTemplate {
+            label: "debug $ZED_FILE".to_string(),
+            command: "zed-probe".to_string(),
+            args: vec![
+                "$ZED_FILE".to_string(),
+                "$ZED_RELATIVE_FILE".to_string(),
+                "$ZED_SELECTED_TEXT".to_string(),
+                "$ZED_WORKTREE_ROOT".to_string(),
+            ],
+            cwd: Some("$ZED_WORKTREE_ROOT/web".to_string()),
+            ..TaskTemplate::default()
+        };
+
+        let same_worktree = TaskContexts {
+            active_item_context: Some((Some(alpha), None, editor_context_for(&alpha_root))),
+            active_worktree_context: Some((alpha, worktree_context(&alpha_root))),
+            ..TaskContexts::default()
+        };
+        let alpha_file = alpha_root
+            .join("src/main.rs")
+            .to_string_lossy()
+            .into_owned();
+        let resolved = same_worktree
+            .resolve_task_for_worktree(&kind, &template, alpha)
+            .expect("run configuration should resolve with a same-worktree editor");
+        assert_eq!(
+            resolved.resolved.args,
+            vec![
+                alpha_file.as_str(),
+                "src/main.rs",
+                "selected text",
+                "/worktrees/alpha",
+            ]
+        );
+        assert_eq!(
+            resolved.resolved.cwd,
+            Some(PathBuf::from("/worktrees/alpha/web")),
+            "cwd must stay on the owning worktree, not the editor's directory"
+        );
+        assert_eq!(
+            resolved
+                .resolved
+                .env
+                .get("ZED_WORKTREE_ROOT")
+                .map(String::as_str),
+            Some("/worktrees/alpha"),
+            "editor variables must not override the owning worktree root"
+        );
+        assert_eq!(
+            resolved.resolved.env.get("ZED_FILE").map(String::as_str),
+            Some(alpha_file.as_str())
+        );
+        assert_eq!(
+            resolved
+                .resolved
+                .env
+                .get("ZED_SELECTED_TEXT")
+                .map(String::as_str),
+            Some("selected text")
+        );
+        assert_eq!(
+            resolved
+                .resolved
+                .env
+                .get("WORKTREE_ENV")
+                .map(String::as_str),
+            Some("project")
+        );
+        assert!(
+            !resolved.resolved.env.contains_key("EDITOR_ENV"),
+            "the active editor's project environment must not be borrowed"
+        );
+
+        let other_worktree = TaskContexts {
+            active_item_context: Some((Some(beta), None, editor_context_for(&beta_root))),
+            active_worktree_context: Some((beta, worktree_context(&beta_root))),
+            other_worktree_contexts: vec![(alpha, worktree_context(&alpha_root))],
+            ..TaskContexts::default()
+        };
+        assert!(
+            other_worktree
+                .resolve_task_for_worktree(&kind, &template, alpha)
+                .is_none(),
+            "file variables from another worktree must not make the task resolve"
+        );
     }
 }

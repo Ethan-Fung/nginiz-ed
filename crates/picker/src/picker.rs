@@ -55,6 +55,34 @@ pub enum Direction {
     Down,
 }
 
+fn adjacent_selection_index(
+    current: usize,
+    count: usize,
+    direction: Direction,
+    wraps: bool,
+) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let last = count - 1;
+    match direction {
+        Direction::Down => {
+            if current >= last {
+                wraps.then_some(0)
+            } else {
+                Some(current + 1)
+            }
+        }
+        Direction::Up => {
+            if current == 0 {
+                wraps.then_some(last)
+            } else {
+                Some(current.min(last).saturating_sub(1))
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollBehavior {
     RevealSelected,
@@ -197,6 +225,12 @@ pub trait PickerDelegate: Sized + 'static {
         _cx: &mut App,
     ) -> Option<String> {
         None
+    }
+    /// Whether `SelectNext` and `SelectPrevious` wrap from the last entry to
+    /// the first and back. Delegates that model a spatial list can opt out so
+    /// the selection stays at either end.
+    fn wraps_selection(&self) -> bool {
+        true
     }
     fn can_select(
         &self,
@@ -864,6 +898,9 @@ impl<D: PickerDelegate> Picker<D> {
                 curr_ix = match bias {
                     Direction::Down => {
                         if curr_ix == match_count - 1 {
+                            if !self.delegate.wraps_selection() {
+                                return;
+                            }
                             0
                         } else {
                             curr_ix + 1
@@ -871,6 +908,9 @@ impl<D: PickerDelegate> Picker<D> {
                     }
                     Direction::Up => {
                         if curr_ix == 0 {
+                            if !self.delegate.wraps_selection() {
+                                return;
+                            }
                             match_count - 1
                         } else {
                             curr_ix - 1
@@ -908,6 +948,11 @@ impl<D: PickerDelegate> Picker<D> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.select_next_item(window, cx);
+    }
+
+    /// Moves the selection to the next item, honoring [`PickerDelegate::wraps_selection`].
+    pub fn select_next_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.query(cx);
         if let Some(query) = self
             .delegate
@@ -917,9 +962,13 @@ impl<D: PickerDelegate> Picker<D> {
             return;
         }
         let count = self.delegate.match_count();
-        if count > 0 {
-            let index = self.delegate.selected_index();
-            let ix = if index == count - 1 { 0 } else { index + 1 };
+        let index = self.delegate.selected_index();
+        if let Some(ix) = adjacent_selection_index(
+            index,
+            count,
+            Direction::Down,
+            self.delegate.wraps_selection(),
+        ) {
             self.set_selected_index(ix, Some(Direction::Down), true, window, cx);
             cx.notify();
         }
@@ -935,6 +984,11 @@ impl<D: PickerDelegate> Picker<D> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.select_previous_item(window, cx);
+    }
+
+    /// Moves the selection to the previous item, honoring [`PickerDelegate::wraps_selection`].
+    pub fn select_previous_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.query(cx);
         if let Some(query) = self
             .delegate
@@ -944,9 +998,10 @@ impl<D: PickerDelegate> Picker<D> {
             return;
         }
         let count = self.delegate.match_count();
-        if count > 0 {
-            let index = self.delegate.selected_index();
-            let ix = if index == 0 { count - 1 } else { index - 1 };
+        let index = self.delegate.selected_index();
+        if let Some(ix) =
+            adjacent_selection_index(index, count, Direction::Up, self.delegate.wraps_selection())
+        {
             self.set_selected_index(ix, Some(Direction::Up), true, window, cx);
             cx.notify();
         }
@@ -2140,6 +2195,40 @@ mod tests {
         fn adjust_to_new_size(&self, _: &mut Window, _: &mut App) {}
 
         fn clear(&self, _: &mut App) {}
+    }
+
+    #[test]
+    fn adjacent_selection_wraps_by_default_and_clamps_when_disabled() {
+        assert_eq!(
+            adjacent_selection_index(2, 3, Direction::Down, true),
+            Some(0)
+        );
+        assert_eq!(adjacent_selection_index(0, 3, Direction::Up, true), Some(2));
+        assert_eq!(
+            adjacent_selection_index(0, 3, Direction::Down, true),
+            Some(1)
+        );
+        assert_eq!(adjacent_selection_index(2, 3, Direction::Up, true), Some(1));
+
+        assert_eq!(adjacent_selection_index(2, 3, Direction::Down, false), None);
+        assert_eq!(adjacent_selection_index(0, 3, Direction::Up, false), None);
+        assert_eq!(
+            adjacent_selection_index(0, 3, Direction::Down, false),
+            Some(1)
+        );
+        assert_eq!(
+            adjacent_selection_index(2, 3, Direction::Up, false),
+            Some(1)
+        );
+
+        assert_eq!(adjacent_selection_index(0, 0, Direction::Down, true), None);
+        assert_eq!(adjacent_selection_index(0, 1, Direction::Down, false), None);
+        assert_eq!(adjacent_selection_index(0, 1, Direction::Up, false), None);
+        assert_eq!(
+            adjacent_selection_index(0, 1, Direction::Down, true),
+            Some(0)
+        );
+        assert_eq!(adjacent_selection_index(0, 1, Direction::Up, true), Some(0));
     }
 }
 

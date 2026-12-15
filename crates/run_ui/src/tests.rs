@@ -1,16 +1,20 @@
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, sync::Mutex, time::Duration};
 
-use gpui::{Modifiers, SharedString, TestAppContext, point, px};
-use project::{FakeFs, Project, task_store::TaskStore};
+use gpui::{
+    AppContext as _, Entity, Focusable as _, Modifiers, SharedString, TestAppContext,
+    VisualTestContext, point, px,
+};
+use project::{FakeFs, Fs as _, Project, task_store::TaskStore};
 use serde_json::json;
-use task::{TaskContext, TaskVariables, VariableName};
+use task::{SpawnInTerminal, TaskContext, TaskVariables, VariableName};
 use util::path;
-use workspace::{AppState, MultiWorkspace};
+use workspace::{AppState, MultiWorkspace, Workspace};
 
 use crate::config_modal::{
-    RunConfigForm, grouped_entry_indices, next_selection_after_delete, strip_copy_suffix,
-    unique_copy_label,
+    ConfigIo, ConfigStorage, RunConfigForm, grouped_entry_indices, next_selection_after_delete,
+    strip_copy_suffix, unique_copy_label, write_lane_is_registered_for_test,
 };
+use crate::debug_config_modal::DebugConfigModal;
 use crate::model::{InstanceStatus, RunType, parse_run_configurations};
 
 fn parse_one(value: serde_json::Value) -> crate::model::RunConfiguration {
@@ -1190,4 +1194,2136 @@ async fn debug_attach_restarts_a_finished_configuration(cx: &mut TestAppContext)
             "debug attach should spawn a fresh terminal"
         );
     });
+}
+
+async fn open_test_workspace<'a>(
+    cx: &'a mut TestAppContext,
+    fs: Arc<FakeFs>,
+) -> (
+    Entity<MultiWorkspace>,
+    Entity<Workspace>,
+    Entity<crate::RunService>,
+    &'a mut VisualTestContext,
+) {
+    let worktree_root = path!("/worktrees/sample");
+    let project = Project::test(fs, [worktree_root.as_ref()], cx).await;
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
+    let workspace = multi_workspace.read_with(cx, |multi_workspace, _| {
+        multi_workspace.workspace().clone()
+    });
+    let service = workspace
+        .read_with(cx, |workspace, cx| crate::service_for(workspace, cx))
+        .expect("run service is registered");
+    (multi_workspace, workspace, service, cx)
+}
+
+async fn wait_for_run_config_form(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+) -> Entity<RunConfigForm> {
+    for _ in 0..250 {
+        cx.run_until_parked();
+        if let Some(form) = workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<RunConfigForm>(cx)
+        }) {
+            return form;
+        }
+        cx.background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    panic!("the run config dialog should open");
+}
+
+async fn wait_for_debug_config_modal(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+) -> Entity<DebugConfigModal> {
+    for _ in 0..250 {
+        cx.run_until_parked();
+        if let Some(modal) = workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<DebugConfigModal>(cx)
+        }) {
+            return modal;
+        }
+        cx.background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    panic!("the debug config dialog should open");
+}
+
+async fn wait_until(
+    cx: &mut VisualTestContext,
+    mut condition: impl FnMut(&mut VisualTestContext) -> bool,
+) {
+    for _ in 0..250 {
+        cx.run_until_parked();
+        if condition(cx) {
+            return;
+        }
+        cx.background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    panic!("condition was not met before the test timeout");
+}
+
+async fn pump_background_tasks(cx: &mut VisualTestContext) {
+    for _ in 0..5 {
+        cx.run_until_parked();
+        cx.background_executor
+            .timer(Duration::from_millis(10))
+            .await;
+    }
+    cx.run_until_parked();
+}
+
+fn open_run_config_form_entity(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+    service: Entity<crate::RunService>,
+    storage: Arc<dyn ConfigStorage>,
+    content: &str,
+) -> Entity<RunConfigForm> {
+    let root = PathBuf::from("/worktrees/sample");
+    let path = root.join(".zed").join("run.json");
+    let content = content.to_string();
+    workspace.update_in(cx, |_workspace, window, cx| {
+        cx.new(|cx| {
+            RunConfigForm::new_for_test(
+                path.clone(),
+                root.clone(),
+                storage.clone(),
+                service.clone(),
+                content.clone(),
+                None,
+                window,
+                cx,
+            )
+        })
+    })
+}
+
+struct TestGate<T> {
+    state: Mutex<TestGateState<T>>,
+}
+
+struct TestGateState<T> {
+    value: Option<T>,
+    wakers: Vec<std::task::Waker>,
+}
+
+impl<T> TestGate<T> {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(TestGateState {
+                value: None,
+                wakers: Vec::new(),
+            }),
+        })
+    }
+
+    fn release(&self, value: T) {
+        let wakers = {
+            let mut state = self.state.lock().expect("test gate lock");
+            state.value = Some(value);
+            std::mem::take(&mut state.wakers)
+        };
+        for waker in wakers {
+            waker.wake();
+        }
+    }
+
+    fn wait(self: &Arc<Self>) -> GateFuture<T> {
+        GateFuture { gate: self.clone() }
+    }
+}
+
+struct GateFuture<T> {
+    gate: Arc<TestGate<T>>,
+}
+
+impl<T> Unpin for GateFuture<T> {}
+
+impl<T> Future for GateFuture<T> {
+    type Output = T;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<T> {
+        let mut state = self.gate.state.lock().expect("test gate lock");
+        if let Some(value) = state.value.take() {
+            std::task::Poll::Ready(value)
+        } else {
+            state.wakers.push(cx.waker().clone());
+            std::task::Poll::Pending
+        }
+    }
+}
+
+type LoadReply = anyhow::Result<String>;
+type ScanReply = anyhow::Result<Vec<SharedString>>;
+type WriteReply = anyhow::Result<()>;
+
+struct ControlledStorage {
+    fs: Arc<FakeFs>,
+    loads: Mutex<Vec<(String, Arc<TestGate<LoadReply>>)>>,
+    scans: Mutex<Vec<(String, Arc<TestGate<ScanReply>>)>>,
+    writes: Mutex<Vec<(String, Vec<u8>, Arc<TestGate<WriteReply>>)>>,
+}
+
+impl ControlledStorage {
+    fn new(fs: Arc<FakeFs>) -> Arc<Self> {
+        Arc::new(Self {
+            fs,
+            loads: Mutex::new(Vec::new()),
+            scans: Mutex::new(Vec::new()),
+            writes: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn pending_load(&self, path_suffix: &str) -> Arc<TestGate<LoadReply>> {
+        let mut loads = self.loads.lock().expect("loads lock");
+        let position = loads
+            .iter()
+            .position(|(path, _)| path.ends_with(path_suffix))
+            .unwrap_or_else(|| {
+                panic!(
+                    "no pending load for {path_suffix}: {:?}",
+                    loads.iter().map(|(path, _)| path).collect::<Vec<_>>()
+                )
+            });
+        loads.remove(position).1
+    }
+
+    fn has_pending_scan(&self, maven_root: &str) -> bool {
+        self.scans
+            .lock()
+            .expect("scans lock")
+            .iter()
+            .any(|(key, _)| key == maven_root)
+    }
+
+    fn pending_scan(&self, maven_root: &str) -> Arc<TestGate<ScanReply>> {
+        let mut scans = self.scans.lock().expect("scans lock");
+        let position = scans
+            .iter()
+            .position(|(key, _)| key == maven_root)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no pending scan for {maven_root}: {:?}",
+                    scans.iter().map(|(key, _)| key).collect::<Vec<_>>()
+                )
+            });
+        scans.remove(position).1
+    }
+
+    fn pending_write(&self, index: usize) -> Arc<TestGate<WriteReply>> {
+        let writes = self.writes.lock().expect("writes lock");
+        writes
+            .get(index)
+            .map(|(_, _, gate)| gate.clone())
+            .expect("write request should have been recorded")
+    }
+
+    fn write_request_count(&self) -> usize {
+        self.writes.lock().expect("writes lock").len()
+    }
+}
+
+impl ConfigStorage for ControlledStorage {
+    fn load(&self, path: PathBuf) -> ConfigIo<String> {
+        let gate = TestGate::new();
+        let future = gate.wait();
+        self.loads
+            .lock()
+            .expect("loads lock")
+            .push((path.display().to_string(), gate));
+        Box::pin(async move { future.await })
+    }
+
+    fn write(&self, path: PathBuf, content: Vec<u8>) -> ConfigIo<()> {
+        let gate = TestGate::new();
+        let future = gate.wait();
+        self.writes.lock().expect("writes lock").push((
+            path.display().to_string(),
+            content.clone(),
+            gate,
+        ));
+        let fs = self.fs.clone();
+        Box::pin(async move {
+            future.await?;
+            fs.write(&path, &content).await
+        })
+    }
+
+    fn scan_modules(&self, _root: PathBuf, maven_root: String) -> ConfigIo<Vec<SharedString>> {
+        let gate = TestGate::new();
+        let future = gate.wait();
+        self.scans
+            .lock()
+            .expect("scans lock")
+            .push((maven_root, gate));
+        Box::pin(async move { future.await })
+    }
+}
+
+#[gpui::test]
+async fn run_panel_tracks_focus_and_toggles_back_to_the_center(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+    let panel = workspace.update_in(cx, |workspace, window, cx| {
+        let panel = crate::RunPanel::new(workspace, service.clone(), window, cx);
+        workspace.add_panel(panel.clone(), window, cx);
+        panel
+    });
+    cx.run_until_parked();
+
+    cx.dispatch_action(crate::Toggle);
+    cx.run_until_parked();
+    workspace.update_in(cx, |workspace, window, cx| {
+        assert!(
+            workspace.bottom_dock().read(cx).is_open(),
+            "the run panel should open when toggled"
+        );
+        assert!(
+            panel.read(cx).focus_handle(cx).contains_focused(window, cx),
+            "the run panel root must track its focus handle"
+        );
+    });
+
+    cx.dispatch_action(crate::Toggle);
+    cx.run_until_parked();
+    let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
+    workspace.update_in(cx, |_workspace, window, cx| {
+        assert!(
+            !panel.read(cx).focus_handle(cx).contains_focused(window, cx),
+            "toggling again should leave the run panel"
+        );
+        assert!(
+            pane.read(cx).focus_handle(cx).contains_focused(window, cx),
+            "toggling again should return focus to the center pane"
+        );
+    });
+}
+
+fn long_running_task() -> SpawnInTerminal {
+    let (command, args) = if cfg!(windows) {
+        (
+            "cmd.exe".to_string(),
+            vec![
+                "/C".to_string(),
+                "ping".to_string(),
+                "-n".to_string(),
+                "30".to_string(),
+                "127.0.0.1".to_string(),
+            ],
+        )
+    } else {
+        ("sleep".to_string(), vec!["30".to_string()])
+    };
+    SpawnInTerminal {
+        id: task::TaskId("run-ui-long-task".to_string()),
+        full_label: "run-ui-long-task".to_string(),
+        label: "run-ui-long-task".to_string(),
+        command: Some(command),
+        args,
+        ..SpawnInTerminal::default()
+    }
+}
+
+#[gpui::test]
+async fn run_panel_keeps_instance_actions_without_any_configurations(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+    workspace.update_in(cx, |workspace, window, cx| {
+        let panel = crate::RunPanel::new(workspace, service.clone(), window, cx);
+        workspace.add_panel(panel, window, cx);
+        workspace.open_panel::<crate::RunPanel>(window, cx);
+    });
+    cx.run_until_parked();
+
+    assert!(
+        service.read_with(cx, |service, _| service.configurations().is_empty()),
+        "the workspace should start without any run configurations"
+    );
+    for selector in ["run-refresh", "run-add-config", "run-select-task"] {
+        assert!(
+            cx.debug_bounds(selector).is_some(),
+            "{selector} should be shown without configurations"
+        );
+    }
+    for selector in [
+        "run-rerun",
+        "run-stop",
+        "run-clear",
+        "run-close-others",
+        "run-edit-config",
+    ] {
+        assert!(
+            cx.debug_bounds(selector).is_none(),
+            "{selector} should stay hidden until it has a target"
+        );
+    }
+
+    let spawned_task = service.update_in(cx, |service, window, cx| {
+        service.spawn_task(
+            long_running_task(),
+            SharedString::from("run-ui-long-task"),
+            window,
+            cx,
+        )
+    });
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| {
+            service.running_instance_count() == 1 && service.configurations().is_empty()
+        })
+    })
+    .await;
+    wait_until(cx, |cx| cx.debug_bounds("run-stop").is_some()).await;
+
+    for selector in [
+        "run-rerun",
+        "run-stop",
+        "run-clear",
+        "run-close-others",
+        "run-refresh",
+        "run-add-config",
+        "run-select-task",
+    ] {
+        assert!(
+            cx.debug_bounds(selector).is_some(),
+            "{selector} should be visible for a running task"
+        );
+    }
+    assert!(
+        cx.debug_bounds("run-edit-config").is_none(),
+        "actions that need a run configuration stay hidden"
+    );
+
+    let stop_button = cx
+        .debug_bounds("run-stop")
+        .expect("the stop control should be laid out");
+    cx.simulate_click(stop_button.center(), Modifiers::none());
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| {
+            service.running_instance_count() == 0
+                && service
+                    .instances()
+                    .iter()
+                    .all(|instance| instance.status == InstanceStatus::Stopped)
+        })
+    })
+    .await;
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("run-stop").is_none(),
+        "stop should disappear once nothing is running"
+    );
+    assert!(
+        cx.debug_bounds("run-rerun").is_some(),
+        "rerun stays available for the stopped instance"
+    );
+    drop(spawned_task);
+}
+
+#[gpui::test]
+async fn run_widget_shows_stop_for_a_running_task_without_configurations(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+    let mut widget_context = cx.cx.clone();
+    let (_widget, widget_cx) = widget_context.add_window_view(|_window, cx| {
+        crate::RunWidget::new(workspace.downgrade(), cx)
+    });
+    widget_cx.run_until_parked();
+    assert!(service.read_with(widget_cx, |service, _| {
+        service.configurations().is_empty()
+    }));
+    assert!(
+        widget_cx.debug_bounds("run-widget-stop").is_none(),
+        "the title bar stop control is hidden while nothing runs"
+    );
+
+    let spawned_task = service.update_in(cx, |service, window, cx| {
+        service.spawn_task(
+            long_running_task(),
+            SharedString::from("run-ui-long-task"),
+            window,
+            cx,
+        )
+    });
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| {
+            service.running_instance_count() == 1 && service.configurations().is_empty()
+        })
+    })
+    .await;
+
+    let mut stop_visible = false;
+    for _ in 0..50 {
+        widget_cx.run_until_parked();
+        if widget_cx.debug_bounds("run-widget-stop").is_some() {
+            stop_visible = true;
+            break;
+        }
+        widget_cx
+            .background_executor
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    assert!(
+        stop_visible,
+        "the title bar should expose stop for a running task even without run configurations"
+    );
+    service.update(cx, |service, cx| {
+        let ids: Vec<u64> = service.instances().iter().map(|instance| instance.id).collect();
+        for id in ids {
+            service.stop_instance(id, cx);
+        }
+    });
+    cx.run_until_parked();
+    drop(spawned_task);
+}
+
+#[test]
+fn invalid_recent_configurations_are_not_offered() {
+    let alpha = parse_one(json!({ "label": "alpha", "command": "echo" }));
+    let beta = parse_one(json!({ "label": "beta", "command": "echo" }));
+    let recent = vec![
+        SharedString::from("deleted"),
+        SharedString::from("beta"),
+        SharedString::from("alpha"),
+    ];
+    let live = crate::widget::live_recent_configurations(recent, &[alpha, beta]);
+    assert_eq!(
+        live,
+        vec![SharedString::from("beta"), SharedString::from("alpha")]
+    );
+}
+
+#[gpui::test]
+async fn invalid_environment_input_stays_dirty_and_confirm_reports_an_error(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let original = serde_json::to_string(&json!([
+        { "label": "alpha", "command": "echo" }
+    ]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({ ".zed": { "run.json": original.clone() } }),
+    )
+    .await;
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.configurations().len() == 1)
+    })
+    .await;
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show(workspace, service.clone(), window, cx);
+    });
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    form.read_with(cx, |form, cx| {
+        assert!(!form.has_unsaved_changes(cx));
+    });
+
+    for invalid_input in ["FOO", "=bar"] {
+        form.update_in(cx, |form, window, cx| {
+            form.set_env_text_for_test(invalid_input, window, cx);
+        });
+        cx.run_until_parked();
+        form.read_with(cx, |form, cx| {
+            assert!(
+                form.has_unsaved_changes(cx),
+                "invalid environment input {invalid_input:?} must mark the form dirty"
+            );
+        });
+        form.update_in(cx, |form, window, cx| form.confirm(window, cx));
+        cx.run_until_parked();
+        assert!(
+            workspace.read_with(cx, |workspace, cx| {
+                workspace.active_modal::<RunConfigForm>(cx).is_some()
+            }),
+            "confirm must keep the dialog open for {invalid_input:?}"
+        );
+        form.read_with(cx, |form, _| {
+            assert!(
+                form.displayed_error().is_some(),
+                "confirm must surface the environment validation error for {invalid_input:?}"
+            );
+        });
+    }
+    assert_eq!(
+        fs.write_count_for_path("/worktrees/sample/.zed/run.json"),
+        0,
+        "invalid environment input must never be written"
+    );
+    assert_eq!(
+        fs.read_file_sync("/worktrees/sample/.zed/run.json")
+            .expect("run.json should remain readable"),
+        original.as_bytes()
+    );
+}
+
+#[gpui::test]
+async fn corrupt_run_json_keeps_the_form_open_on_confirm(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let original = "[{ not valid json".to_string();
+    fs.insert_tree(
+        &worktree_root,
+        json!({ ".zed": { "run.json": original.clone() } }),
+    )
+    .await;
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show(workspace, service.clone(), window, cx);
+    });
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    form.read_with(cx, |form, _| {
+        assert!(form.load_error_message().is_some());
+        assert_eq!(form.entry_count(), 0);
+    });
+
+    form.update_in(cx, |form, window, cx| form.confirm(window, cx));
+    cx.run_until_parked();
+    assert!(
+        workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<RunConfigForm>(cx).is_some()
+        }),
+        "confirm on a corrupt run.json must not dismiss the dialog"
+    );
+    form.read_with(cx, |form, _| {
+        assert!(
+            form.displayed_error().is_some(),
+            "the parse error must stay visible after confirm"
+        );
+    });
+    form.update_in(cx, |form, window, cx| form.apply(window, cx));
+    cx.run_until_parked();
+    assert!(
+        workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<RunConfigForm>(cx).is_some()
+        }),
+        "apply must keep the dialog open when saving is blocked"
+    );
+    assert_eq!(
+        fs.write_count_for_path("/worktrees/sample/.zed/run.json"),
+        0
+    );
+    assert_eq!(
+        fs.read_file_sync("/worktrees/sample/.zed/run.json")
+            .expect("run.json should still exist"),
+        original.as_bytes()
+    );
+}
+
+#[gpui::test]
+async fn unreadable_run_json_blocks_saving_but_a_missing_file_is_an_empty_template(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    fs.insert_tree(&worktree_root, json!({ ".zed": { "run.json": null } }))
+        .await;
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show(workspace, service.clone(), window, cx);
+    });
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    form.read_with(cx, |form, _| {
+        let error = form
+            .load_error_message()
+            .expect("a read failure must surface its error");
+        assert!(
+            error.as_ref().contains("run.json"),
+            "read error should identify the file: {error}"
+        );
+        assert_eq!(form.entry_count(), 0);
+    });
+    form.update_in(cx, |form, window, cx| form.confirm(window, cx));
+    cx.run_until_parked();
+    assert!(
+        workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<RunConfigForm>(cx).is_some()
+        }),
+        "confirm must keep the dialog open after a read failure"
+    );
+    form.update_in(cx, |form, window, cx| form.apply(window, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        fs.write_count_for_path("/worktrees/sample/.zed/run.json"),
+        0,
+        "an unreadable run.json must never be overwritten"
+    );
+    // Close the modal before checking the NotFound case in a fresh workspace.
+    form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
+    assert!(workspace.read_with(cx, |workspace, cx| {
+        workspace.active_modal::<RunConfigForm>(cx).is_none()
+    }));
+    drop(_multi_workspace);
+    drop(workspace);
+    drop(service);
+
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(&worktree_root, json!({ ".zed": {} })).await;
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.configurations().is_empty())
+    })
+    .await;
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show(workspace, service.clone(), window, cx);
+    });
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    form.read_with(cx, |form, _| {
+        assert!(
+            form.load_error_message().is_none(),
+            "only NotFound should be treated as an empty run.json"
+        );
+        assert_eq!(form.entry_count(), 0);
+    });
+    form.update_in(cx, |form, window, cx| {
+        form.add_entry(RunType::Command, window, cx);
+        form.set_label_and_command_for_test("fresh", "echo", window, cx);
+        form.confirm(window, cx);
+    });
+    wait_until(cx, |cx| {
+        workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<RunConfigForm>(cx).is_none()
+        })
+    })
+    .await;
+    let content = fs
+        .read_file_sync("/worktrees/sample/.zed/run.json")
+        .expect("a missing run.json should become writable");
+    let values: Vec<serde_json::Value> =
+        serde_json::from_slice(&content).expect("saved run.json should be valid JSON");
+    assert_eq!(values.len(), 1);
+    assert_eq!(values[0]["label"], "fresh");
+}
+
+#[gpui::test]
+async fn debug_config_modal_rejects_corrupt_json_and_preserves_the_file(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let original = "[{ not valid json".to_string();
+    fs.insert_tree(
+        &worktree_root,
+        json!({ ".zed": { "debug.json": original.clone() } }),
+    )
+    .await;
+    let (_multi_workspace, workspace, _service, cx) = open_test_workspace(cx, fs.clone()).await;
+    workspace.update_in(cx, |workspace, window, cx| {
+        DebugConfigModal::show(workspace, window, cx);
+    });
+    let modal = wait_for_debug_config_modal(cx, &workspace).await;
+    modal.read_with(cx, |modal, _| {
+        assert!(modal.load_error_message().is_some());
+        assert!(modal.displayed_error().is_some());
+        assert_eq!(modal.entry_count(), 0);
+    });
+    modal.update_in(cx, |modal, window, cx| modal.save_for_test(window, cx));
+    cx.run_until_parked();
+    assert!(
+        workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<DebugConfigModal>(cx).is_some()
+        }),
+        "the modal must stay open after refusing to save"
+    );
+    assert_eq!(
+        fs.write_count_for_path("/worktrees/sample/.zed/debug.json"),
+        0
+    );
+    assert_eq!(
+        fs.read_file_sync("/worktrees/sample/.zed/debug.json")
+            .expect("debug.json should still exist"),
+        original.as_bytes()
+    );
+}
+
+#[gpui::test]
+async fn debug_config_modal_rejects_non_array_json(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let original = "{\"label\":\"not-an-array\"}".to_string();
+    fs.insert_tree(
+        &worktree_root,
+        json!({ ".zed": { "debug.json": original.clone() } }),
+    )
+    .await;
+    let (_multi_workspace, workspace, _service, cx) = open_test_workspace(cx, fs.clone()).await;
+    workspace.update_in(cx, |workspace, window, cx| {
+        DebugConfigModal::show(workspace, window, cx);
+    });
+    let modal = wait_for_debug_config_modal(cx, &workspace).await;
+    modal.read_with(cx, |modal, _| {
+        assert!(modal.load_error_message().is_some());
+        assert_eq!(modal.entry_count(), 0);
+    });
+    modal.update_in(cx, |modal, window, cx| modal.save_for_test(window, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        fs.write_count_for_path("/worktrees/sample/.zed/debug.json"),
+        0
+    );
+    assert_eq!(
+        fs.read_file_sync("/worktrees/sample/.zed/debug.json")
+            .expect("debug.json should still exist"),
+        original.as_bytes()
+    );
+}
+
+#[gpui::test]
+async fn debug_config_modal_blocks_unreadable_file_and_allows_a_missing_one(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    fs.insert_tree(&worktree_root, json!({ ".zed": { "debug.json": null } }))
+        .await;
+    let (_multi_workspace, workspace, _service, cx) = open_test_workspace(cx, fs.clone()).await;
+    workspace.update_in(cx, |workspace, window, cx| {
+        DebugConfigModal::show(workspace, window, cx);
+    });
+    let modal = wait_for_debug_config_modal(cx, &workspace).await;
+    modal.read_with(cx, |modal, _| {
+        let error = modal
+            .load_error_message()
+            .expect("a read failure must be reported");
+        assert!(
+            error.as_ref().contains("debug.json"),
+            "read error should identify the file: {error}"
+        );
+        assert_eq!(modal.entry_count(), 0);
+    });
+    modal.update_in(cx, |modal, window, cx| modal.save_for_test(window, cx));
+    cx.run_until_parked();
+    assert!(
+        workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<DebugConfigModal>(cx).is_some()
+        }),
+        "the modal must stay open after refusing to save"
+    );
+    assert_eq!(
+        fs.write_count_for_path("/worktrees/sample/.zed/debug.json"),
+        0
+    );
+
+    modal.update_in(cx, |modal, window, cx| {
+        modal.close_for_test(window, cx);
+    });
+    cx.run_until_parked();
+    // A different workspace whose debug.json is simply absent still opens with
+    // the empty template entry.
+    let missing_fs = FakeFs::new(cx.executor());
+    let missing_root = path!("/worktrees/missing-debug");
+    missing_fs
+        .insert_tree(&missing_root, json!({ ".zed": {} }))
+        .await;
+    let project = Project::test(missing_fs, [missing_root.as_ref()], cx).await;
+    let (missing_workspace_window, missing_cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
+    let missing_workspace = missing_workspace_window.read_with(missing_cx, |multi, _| {
+        multi.workspace().clone()
+    });
+    missing_workspace.update_in(missing_cx, |workspace, window, cx| {
+        DebugConfigModal::show(workspace, window, cx);
+    });
+    let modal = wait_for_debug_config_modal(missing_cx, &missing_workspace).await;
+    modal.read_with(missing_cx, |modal, _| {
+        assert!(modal.load_error_message().is_none());
+        assert_eq!(modal.entry_count(), 1);
+    });
+}
+
+#[gpui::test]
+async fn stale_script_and_module_results_do_not_overwrite_the_new_selection(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    let storage = ControlledStorage::new(fs.clone());
+
+    let scripts_content = serde_json::to_string(&json!([
+        {
+            "label": "alpha",
+            "type": "npm",
+            "package_json": "alpha/package.json",
+            "script": "dev"
+        },
+        {
+            "label": "beta",
+            "type": "npm",
+            "package_json": "beta/package.json",
+            "script": "build"
+        }
+    ]))
+    .expect("run.json should serialize");
+    let form = open_run_config_form_entity(
+        cx,
+        &workspace,
+        service.clone(),
+        storage.clone(),
+        &scripts_content,
+    );
+    form.update_in(cx, |form, window, cx| {
+        form.reload_scripts(window, cx);
+    });
+    cx.run_until_parked();
+    let alpha_load = storage.pending_load("alpha/package.json");
+    form.update(cx, |form, cx| form.select_entry(1, cx));
+    alpha_load.release(Ok(
+        r#"{"scripts":{"alpha-only":"echo alpha","other":"echo other"}}"#.to_string(),
+    ));
+    pump_background_tasks(cx).await;
+    form.read_with(cx, |form, _| {
+        assert!(
+            form.scripts_for_test().is_empty(),
+            "a late result for the previous configuration must be ignored"
+        );
+        assert!(form.scripts_error_for_test().is_none());
+    });
+
+    form.update_in(cx, |form, window, cx| {
+        form.reload_scripts(window, cx);
+    });
+    cx.run_until_parked();
+    let beta_load = storage.pending_load("beta/package.json");
+    beta_load.release(Ok(r#"{"scripts":{"build":"echo build"}}"#.to_string()));
+    wait_until(cx, |cx| {
+        form.read_with(cx, |form, _| {
+            form.scripts_for_test()
+                .iter()
+                .any(|script| script.as_ref() == "build")
+        })
+    })
+    .await;
+
+    // Two refreshes in the same configuration: only the newest generation may land.
+    form.update_in(cx, |form, window, cx| form.reload_scripts(window, cx));
+    cx.run_until_parked();
+    let older_beta_load = storage.pending_load("beta/package.json");
+    form.update_in(cx, |form, window, cx| form.reload_scripts(window, cx));
+    cx.run_until_parked();
+    let newer_beta_load = storage.pending_load("beta/package.json");
+    older_beta_load.release(Ok(r#"{"scripts":{"stale":"echo stale"}}"#.to_string()));
+    pump_background_tasks(cx).await;
+    form.read_with(cx, |form, _| {
+        let scripts: Vec<&str> = form
+            .scripts_for_test()
+            .iter()
+            .map(|script| script.as_ref())
+            .collect();
+        assert_eq!(scripts, vec!["build"]);
+    });
+    newer_beta_load.release(Ok(r#"{"scripts":{"fresh":"echo fresh"}}"#.to_string()));
+    wait_until(cx, |cx| {
+        form.read_with(cx, |form, _| {
+            form.scripts_for_test()
+                .iter()
+                .any(|script| script.as_ref() == "fresh")
+        })
+    })
+    .await;
+    form.read_with(cx, |form, _| {
+        let scripts: Vec<&str> = form
+            .scripts_for_test()
+            .iter()
+            .map(|script| script.as_ref())
+            .collect();
+        assert_eq!(scripts, vec!["fresh"]);
+    });
+    form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
+
+    let modules_content = serde_json::to_string(&json!([
+        {
+            "label": "alpha",
+            "type": "spring_boot",
+            "maven_root": "alpha-svc"
+        },
+        {
+            "label": "beta",
+            "type": "spring_boot",
+            "maven_root": "beta-svc"
+        }
+    ]))
+    .expect("run.json should serialize");
+    let form = open_run_config_form_entity(
+        cx,
+        &workspace,
+        service.clone(),
+        storage.clone(),
+        &modules_content,
+    );
+    form.update_in(cx, |form, window, cx| form.reload_modules(window, cx));
+    wait_until(cx, |cx| {
+        cx.run_until_parked();
+        storage.has_pending_scan("alpha-svc")
+    })
+    .await;
+    let alpha_scan = storage.pending_scan("alpha-svc");
+    form.update(cx, |form, cx| form.select_entry(1, cx));
+    alpha_scan.release(Ok(vec![SharedString::from("alpha-module")]));
+    pump_background_tasks(cx).await;
+    form.read_with(cx, |form, _| {
+        assert!(
+            form.modules_for_test().is_empty(),
+            "a late module scan for the previous configuration must be ignored"
+        );
+        assert!(form.modules_error_for_test().is_none());
+    });
+
+    form.update_in(cx, |form, window, cx| form.reload_modules(window, cx));
+    wait_until(cx, |cx| {
+        cx.run_until_parked();
+        storage.has_pending_scan("beta-svc")
+    })
+    .await;
+    let beta_scan = storage.pending_scan("beta-svc");
+    beta_scan.release(Ok(vec![SharedString::from("beta-module")]));
+    wait_until(cx, |cx| {
+        form.read_with(cx, |form, _| {
+            form.modules_for_test()
+                .iter()
+                .any(|module| module.as_ref() == "beta-module")
+        })
+    })
+    .await;
+    form.read_with(cx, |form, _| {
+        let modules: Vec<&str> = form
+            .modules_for_test()
+            .iter()
+            .map(|module| module.as_ref())
+            .collect();
+        assert_eq!(modules, vec!["beta-module"]);
+    });
+    form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn run_config_form_serializes_saves_while_a_write_is_in_flight(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let original = serde_json::to_string(&json!([
+        { "label": "alpha", "command": "echo" }
+    ]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({ ".zed": { "run.json": original.clone() } }),
+    )
+    .await;
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.configurations().len() == 1)
+    })
+    .await;
+    let storage = ControlledStorage::new(fs.clone());
+    let form = open_run_config_form_entity(
+        cx,
+        &workspace,
+        service.clone(),
+        storage.clone(),
+        &original,
+    );
+    form.update_in(cx, |form, window, cx| {
+        form.duplicate_selected(window, cx);
+        form.apply(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(form.read_with(cx, |form, _| form.is_saving()));
+    assert_eq!(storage.write_request_count(), 1);
+    assert!(
+        write_lane_is_registered_for_test(&service),
+        "the write lane must be registered while the save is in flight"
+    );
+
+    form.update_in(cx, |form, window, cx| {
+        form.apply(window, cx);
+        form.confirm(window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        storage.write_request_count(),
+        1,
+        "apply and confirm must not start another write while one is in flight"
+    );
+    assert!(form.read_with(cx, |form, _| form.is_saving()));
+    assert_eq!(
+        fs.write_count_for_path("/worktrees/sample/.zed/run.json"),
+        0
+    );
+
+    storage.pending_write(0).release(Ok(()));
+    wait_until(cx, |cx| {
+        form.read_with(cx, |form, _| !form.is_saving())
+    })
+    .await;
+    assert!(
+        !write_lane_is_registered_for_test(&service),
+        "the write lane must be removed after the completed save"
+    );
+    form.read_with(cx, |form, cx| {
+        assert!(!form.has_unsaved_changes(cx));
+    });
+    let content = fs
+        .read_file_sync("/worktrees/sample/.zed/run.json")
+        .expect("the first save should write run.json");
+    let values: Vec<serde_json::Value> =
+        serde_json::from_slice(&content).expect("saved run.json should be valid JSON");
+    assert_eq!(values.len(), 2);
+    assert_eq!(values[1]["label"], "alpha (2)");
+    assert_eq!(storage.write_request_count(), 1);
+
+    form.update_in(cx, |form, window, cx| {
+        form.duplicate_selected(window, cx);
+        form.confirm(window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(storage.write_request_count(), 2);
+    assert!(form.read_with(cx, |form, _| form.is_saving()));
+    assert!(write_lane_is_registered_for_test(&service));
+    storage.pending_write(1).release(Ok(()));
+    wait_until(cx, |cx| {
+        form.read_with(cx, |form, _| !form.is_saving())
+    })
+    .await;
+    assert!(
+        !write_lane_is_registered_for_test(&service),
+        "the second completed save must also release its write lane"
+    );
+    let content = fs
+        .read_file_sync("/worktrees/sample/.zed/run.json")
+        .expect("the second save should write run.json");
+    let values: Vec<serde_json::Value> =
+        serde_json::from_slice(&content).expect("saved run.json should be valid JSON");
+    assert_eq!(values.len(), 3);
+    form.read_with(cx, |form, cx| {
+        assert!(!form.has_unsaved_changes(cx));
+    });
+    form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn save_finishing_after_cancel_still_reloads_the_service(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let original = serde_json::to_string(&json!([
+        { "label": "alpha", "command": "echo" }
+    ]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({ ".zed": { "run.json": original.clone() } }),
+    )
+    .await;
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.configurations().len() == 1)
+    })
+    .await;
+    let storage = ControlledStorage::new(fs.clone());
+    let form = open_run_config_form_entity(
+        cx,
+        &workspace,
+        service.clone(),
+        storage.clone(),
+        &original,
+    );
+    form.update_in(cx, |form, window, cx| {
+        form.duplicate_selected(window, cx);
+        form.apply(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(form.read_with(cx, |form, _| form.is_saving()));
+    assert_eq!(storage.write_request_count(), 1);
+
+    form.update(cx, |form, cx| form.dismiss(cx));
+    drop(form);
+    cx.run_until_parked();
+
+    // Keep file-watcher events out of this assertion so it only passes when the
+    // save completion itself reloads the service through its strong handle.
+    fs.pause_events();
+    storage.pending_write(0).release(Ok(()));
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.configurations().len() == 2)
+    })
+    .await;
+    service.read_with(cx, |service, _| {
+        let labels: Vec<String> = service
+            .configurations()
+            .iter()
+            .map(|configuration| configuration.label().to_string())
+            .collect();
+        assert_eq!(labels, vec!["alpha", "alpha (2)"]);
+    });
+    let content = fs
+        .read_file_sync("/worktrees/sample/.zed/run.json")
+        .expect("the write should have completed");
+    let values: Vec<serde_json::Value> =
+        serde_json::from_slice(&content).expect("saved run.json should be valid JSON");
+    assert_eq!(values.len(), 2);
+}
+
+#[gpui::test]
+async fn run_config_placeholders_use_translated_text(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+    let _ = i18n::init("zh-CN");
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    fs.insert_tree(&worktree_root, json!({ ".zed": { "run.json": "[]" } }))
+        .await;
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show(workspace, service.clone(), window, cx);
+    });
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    form.update_in(cx, |form, window, cx| {
+        form.add_entry(RunType::Command, window, cx);
+    });
+    cx.run_until_parked();
+    let placeholders = form.update(cx, |form, cx| form.placeholder_texts_for_test(cx));
+    let expected = vec![
+        i18n::tr!("Name").to_string(),
+        i18n::tr!("Command").to_string(),
+        i18n::tr!("Arguments, one per line").to_string(),
+        i18n::tr!("Working Directory").to_string(),
+        i18n::tr!("KEY=VALUE, one per line").to_string(),
+        i18n::tr!("Debug scenario name (optional)").to_string(),
+        i18n::tr!("Command to run before launch (optional)").to_string(),
+        i18n::tr!("package.json").to_string(),
+        i18n::tr!("Script").to_string(),
+        i18n::tr!("Maven root, e.g. ext-platform-server").to_string(),
+        i18n::tr!("Module, e.g. jonter-admin").to_string(),
+        i18n::tr!("Main class (optional)").to_string(),
+        i18n::tr!("Profiles, comma separated").to_string(),
+        i18n::tr!("JVM options").to_string(),
+        i18n::tr!("Path to the packaged JAR").to_string(),
+    ];
+    assert_eq!(placeholders, expected);
+    assert_eq!(placeholders[0], "名称");
+    assert_eq!(placeholders[1], "命令");
+    form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn reload_scripts_clears_old_candidates_for_changed_key_and_on_failure(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    let storage = ControlledStorage::new(fs.clone());
+    let root = PathBuf::from("/worktrees/sample");
+    let path = root.join(".zed").join("run.json");
+    let content = serde_json::to_string(&json!([
+        {
+            "label": "alpha",
+            "type": "npm",
+            "package_json": "alpha/package.json",
+            "script": "alpha-dev"
+        },
+        {
+            "label": "beta",
+            "type": "npm",
+            "package_json": "beta/package.json",
+            "script": "build"
+        }
+    ]))
+    .expect("run.json should serialize");
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show_for_test(
+            workspace,
+            service.clone(),
+            storage.clone(),
+            path.clone(),
+            root.clone(),
+            content.clone(),
+            window,
+            cx,
+        );
+    });
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    cx.run_until_parked();
+    form.read_with(cx, |form, _| {
+        assert!(form.scripts_for_test().is_empty());
+    });
+    assert!(cx.debug_bounds("run-config-script-menu").is_none());
+
+    form.update_in(cx, |form, window, cx| form.reload_scripts(window, cx));
+    cx.run_until_parked();
+    let alpha_load = storage.pending_load("alpha/package.json");
+    alpha_load.release(Ok(
+        r#"{"scripts":{"alpha-dev":"echo alpha"}}"#.to_string(),
+    ));
+    wait_until(cx, |cx| {
+        let loaded = form.read_with(cx, |form, _| {
+            form.scripts_for_test()
+                .iter()
+                .any(|script| script.as_ref() == "alpha-dev")
+        });
+        loaded && cx.debug_bounds("run-config-script-menu").is_some()
+    })
+    .await;
+    form.read_with(cx, |form, _| {
+        assert!(form.scripts_error_for_test().is_none());
+    });
+
+    form.update(cx, |form, cx| form.select_entry(1, cx));
+    cx.run_until_parked();
+    form.read_with(cx, |form, cx| {
+        assert!(
+            form.scripts_for_test().is_empty(),
+            "switching to beta must clear alpha scripts"
+        );
+        assert!(form.scripts_error_for_test().is_none());
+        assert_eq!(
+            form.selected_script_and_module_text_for_test(cx).0,
+            "build"
+        );
+    });
+    assert!(
+        cx.debug_bounds("run-config-script-menu").is_none(),
+        "the candidate menu must not render for beta before its scripts are loaded"
+    );
+
+    form.update_in(cx, |form, window, cx| form.reload_scripts(window, cx));
+    cx.run_until_parked();
+    let beta_load = storage.pending_load("beta/package.json");
+    pump_background_tasks(cx).await;
+    form.read_with(cx, |form, cx| {
+        assert!(
+            form.scripts_for_test().is_empty(),
+            "a pending load must not resurrect alpha scripts"
+        );
+        assert!(form.scripts_error_for_test().is_none());
+        assert_eq!(
+            form.selected_script_and_module_text_for_test(cx).0,
+            "build"
+        );
+    });
+    assert!(
+        cx.debug_bounds("run-config-script-menu").is_none(),
+        "the candidate menu stays hidden while beta is loading"
+    );
+
+    beta_load.release(Err(anyhow::anyhow!("beta package.json is unreadable")));
+    wait_until(cx, |cx| {
+        form.read_with(cx, |form, _| form.scripts_error_for_test().is_some())
+    })
+    .await;
+    cx.run_until_parked();
+    form.read_with(cx, |form, cx| {
+        assert!(
+            form.scripts_for_test().is_empty(),
+            "a failed load must leave no alpha candidates behind"
+        );
+        assert!(form.scripts_error_for_test().is_some());
+        assert_eq!(
+            form.selected_script_and_module_text_for_test(cx).0,
+            "build",
+            "stale alpha candidates must never be selected into beta"
+        );
+    });
+    assert!(
+        cx.debug_bounds("run-config-script-menu").is_none(),
+        "the error state must hide the candidates menu"
+    );
+    form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn reload_modules_clears_old_candidates_for_changed_key_and_on_failure(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    let storage = ControlledStorage::new(fs.clone());
+    let root = PathBuf::from("/worktrees/sample");
+    let path = root.join(".zed").join("run.json");
+    let content = serde_json::to_string(&json!([
+        {
+            "label": "alpha",
+            "type": "spring_boot",
+            "maven_root": "alpha-svc",
+            "module": "alpha-existing"
+        },
+        {
+            "label": "beta",
+            "type": "spring_boot",
+            "maven_root": "beta-svc",
+            "module": "beta-existing"
+        }
+    ]))
+    .expect("run.json should serialize");
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show_for_test(
+            workspace,
+            service.clone(),
+            storage.clone(),
+            path.clone(),
+            root.clone(),
+            content.clone(),
+            window,
+            cx,
+        );
+    });
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    cx.run_until_parked();
+    form.read_with(cx, |form, _| {
+        assert!(form.modules_for_test().is_empty());
+    });
+    assert!(cx.debug_bounds("run-config-module-menu").is_none());
+
+    form.update_in(cx, |form, window, cx| form.reload_modules(window, cx));
+    wait_until(cx, |cx| {
+        cx.run_until_parked();
+        storage.has_pending_scan("alpha-svc")
+    })
+    .await;
+    let alpha_scan = storage.pending_scan("alpha-svc");
+    alpha_scan.release(Ok(vec![SharedString::from("alpha-module")]));
+    wait_until(cx, |cx| {
+        let loaded = form.read_with(cx, |form, _| {
+            form.modules_for_test()
+                .iter()
+                .any(|module| module.as_ref() == "alpha-module")
+        });
+        loaded && cx.debug_bounds("run-config-module-menu").is_some()
+    })
+    .await;
+    form.read_with(cx, |form, _| {
+        assert!(form.modules_error_for_test().is_none());
+    });
+
+    form.update(cx, |form, cx| form.select_entry(1, cx));
+    cx.run_until_parked();
+    form.read_with(cx, |form, cx| {
+        assert!(
+            form.modules_for_test().is_empty(),
+            "switching to beta must clear alpha modules"
+        );
+        assert!(form.modules_error_for_test().is_none());
+        assert_eq!(
+            form.selected_script_and_module_text_for_test(cx).1,
+            "beta-existing"
+        );
+    });
+    assert!(
+        cx.debug_bounds("run-config-module-menu").is_none(),
+        "the module menu must not render for beta before its modules are loaded"
+    );
+
+    form.update_in(cx, |form, window, cx| form.reload_modules(window, cx));
+    wait_until(cx, |cx| {
+        cx.run_until_parked();
+        storage.has_pending_scan("beta-svc")
+    })
+    .await;
+    let beta_scan = storage.pending_scan("beta-svc");
+    pump_background_tasks(cx).await;
+    form.read_with(cx, |form, cx| {
+        assert!(
+            form.modules_for_test().is_empty(),
+            "a pending scan must not resurrect alpha modules"
+        );
+        assert!(form.modules_error_for_test().is_none());
+        assert_eq!(
+            form.selected_script_and_module_text_for_test(cx).1,
+            "beta-existing"
+        );
+    });
+    assert!(
+        cx.debug_bounds("run-config-module-menu").is_none(),
+        "the module menu stays hidden while beta is scanning"
+    );
+
+    beta_scan.release(Err(anyhow::anyhow!("beta module scan failed")));
+    wait_until(cx, |cx| {
+        form.read_with(cx, |form, _| form.modules_error_for_test().is_some())
+    })
+    .await;
+    cx.run_until_parked();
+    form.read_with(cx, |form, cx| {
+        assert!(
+            form.modules_for_test().is_empty(),
+            "a failed scan must leave no alpha modules behind"
+        );
+        assert!(form.modules_error_for_test().is_some());
+        assert_eq!(
+            form.selected_script_and_module_text_for_test(cx).1,
+            "beta-existing",
+            "stale alpha modules must never be selected into beta"
+        );
+    });
+    assert!(
+        cx.debug_bounds("run-config-module-menu").is_none(),
+        "the error state must hide the module menu"
+    );
+    form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn reload_scripts_clears_cached_candidates_when_the_selected_key_changes_and_fails(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    let storage = ControlledStorage::new(fs.clone());
+    let root = PathBuf::from("/worktrees/sample");
+    let path = root.join(".zed").join("run.json");
+    let content = serde_json::to_string(&json!([{
+        "label": "alpha",
+        "type": "npm",
+        "package_json": "alpha/package.json",
+        "script": "alpha-dev"
+    }]))
+    .expect("run.json should serialize");
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show_for_test(
+            workspace,
+            service.clone(),
+            storage.clone(),
+            path.clone(),
+            root.clone(),
+            content.clone(),
+            window,
+            cx,
+        );
+    });
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    cx.run_until_parked();
+
+    form.update_in(cx, |form, window, cx| form.reload_scripts(window, cx));
+    cx.run_until_parked();
+    let alpha_load = storage.pending_load("alpha/package.json");
+    alpha_load.release(Ok(
+        r#"{"scripts":{"alpha-dev":"echo alpha","alpha-other":"echo other"}}"#.to_string(),
+    ));
+    wait_until(cx, |cx| {
+        let loaded = form.read_with(cx, |form, _| {
+            form.scripts_for_test()
+                .iter()
+                .any(|script| script.as_ref() == "alpha-dev")
+        });
+        loaded && cx.debug_bounds("run-config-script-menu").is_some()
+    })
+    .await;
+    assert!(storage.loads.lock().expect("loads lock").is_empty());
+
+    // Change the selected entry's non-empty package.json key without reloading
+    // yet: the cached alpha candidates no longer belong to this key.
+    form.update_in(cx, |form, window, cx| {
+        form.set_package_json_text_for_test("beta/package.json", window, cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("run-config-script-menu").is_none(),
+        "cached scripts for the old key must not offer a menu for the new key"
+    );
+
+    form.update_in(cx, |form, window, cx| form.reload_scripts(window, cx));
+    cx.run_until_parked();
+    let beta_load = storage.pending_load("beta/package.json");
+    form.read_with(cx, |form, cx| {
+        assert!(
+            form.scripts_for_test().is_empty(),
+            "starting a load for the new non-empty key must drop the cached alpha list"
+        );
+        assert!(form.scripts_error_for_test().is_none());
+        assert_eq!(
+            form.selected_script_and_module_text_for_test(cx).0,
+            "alpha-dev"
+        );
+    });
+    assert!(
+        cx.debug_bounds("run-config-script-menu").is_none(),
+        "no candidate menu may render while the new key is loading"
+    );
+    pump_background_tasks(cx).await;
+    form.read_with(cx, |form, _| {
+        assert!(form.scripts_for_test().is_empty());
+    });
+
+    beta_load.release(Err(anyhow::anyhow!("beta package.json is unreadable")));
+    wait_until(cx, |cx| {
+        form.read_with(cx, |form, _| form.scripts_error_for_test().is_some())
+    })
+    .await;
+    cx.run_until_parked();
+    form.read_with(cx, |form, cx| {
+        assert!(
+            form.scripts_for_test().is_empty(),
+            "a failed reload for the new key must stay empty"
+        );
+        assert!(form.scripts_error_for_test().is_some());
+        assert_eq!(
+            form.selected_script_and_module_text_for_test(cx).0,
+            "alpha-dev",
+            "old alpha candidates must never be written into the beta-keyed field"
+        );
+    });
+    assert!(
+        cx.debug_bounds("run-config-script-menu").is_none(),
+        "the failed reload must not resurrect the old candidates menu"
+    );
+    form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn reload_modules_clears_cached_candidates_when_the_selected_key_changes_and_fails(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    let storage = ControlledStorage::new(fs.clone());
+    let root = PathBuf::from("/worktrees/sample");
+    let path = root.join(".zed").join("run.json");
+    let content = serde_json::to_string(&json!([{
+        "label": "alpha",
+        "type": "spring_boot",
+        "maven_root": "alpha-svc",
+        "module": "alpha-existing"
+    }]))
+    .expect("run.json should serialize");
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show_for_test(
+            workspace,
+            service.clone(),
+            storage.clone(),
+            path.clone(),
+            root.clone(),
+            content.clone(),
+            window,
+            cx,
+        );
+    });
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    cx.run_until_parked();
+
+    form.update_in(cx, |form, window, cx| form.reload_modules(window, cx));
+    wait_until(cx, |cx| {
+        cx.run_until_parked();
+        storage.has_pending_scan("alpha-svc")
+    })
+    .await;
+    let alpha_scan = storage.pending_scan("alpha-svc");
+    alpha_scan.release(Ok(vec![SharedString::from("alpha-module")]));
+    wait_until(cx, |cx| {
+        let loaded = form.read_with(cx, |form, _| {
+            form.modules_for_test()
+                .iter()
+                .any(|module| module.as_ref() == "alpha-module")
+        });
+        loaded && cx.debug_bounds("run-config-module-menu").is_some()
+    })
+    .await;
+
+    // Change the selected entry's maven_root without reloading yet: the cached
+    // alpha modules no longer belong to this key.
+    form.update_in(cx, |form, window, cx| {
+        form.set_maven_root_text_for_test("beta-svc", window, cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("run-config-module-menu").is_none(),
+        "cached modules for the old maven_root must not offer a menu for the new one"
+    );
+
+    form.update_in(cx, |form, window, cx| form.reload_modules(window, cx));
+    wait_until(cx, |cx| {
+        cx.run_until_parked();
+        storage.has_pending_scan("beta-svc")
+    })
+    .await;
+    let beta_scan = storage.pending_scan("beta-svc");
+    pump_background_tasks(cx).await;
+    form.read_with(cx, |form, cx| {
+        assert!(
+            form.modules_for_test().is_empty(),
+            "starting a scan for the new key must drop the cached alpha modules"
+        );
+        assert!(form.modules_error_for_test().is_none());
+        assert_eq!(
+            form.selected_script_and_module_text_for_test(cx).1,
+            "alpha-existing"
+        );
+    });
+    assert!(
+        cx.debug_bounds("run-config-module-menu").is_none(),
+        "no module menu may render while the new key is scanning"
+    );
+
+    beta_scan.release(Err(anyhow::anyhow!("beta module scan failed")));
+    wait_until(cx, |cx| {
+        form.read_with(cx, |form, _| form.modules_error_for_test().is_some())
+    })
+    .await;
+    cx.run_until_parked();
+    form.read_with(cx, |form, cx| {
+        assert!(
+            form.modules_for_test().is_empty(),
+            "a failed scan for the new key must stay empty"
+        );
+        assert!(form.modules_error_for_test().is_some());
+        assert_eq!(
+            form.selected_script_and_module_text_for_test(cx).1,
+            "alpha-existing",
+            "old alpha modules must never be written into the beta-keyed field"
+        );
+    });
+    assert!(
+        cx.debug_bounds("run-config-module-menu").is_none(),
+        "the failed scan must not resurrect the old module menu"
+    );
+    form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn editing_and_adding_during_a_save_keeps_the_new_changes_and_the_form_open(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    let storage = ControlledStorage::new(fs.clone());
+    let root = PathBuf::from("/worktrees/sample");
+    let run_json_path = "/worktrees/sample/.zed/run.json";
+    let path = PathBuf::from(run_json_path);
+    let original = serde_json::to_string(&json!([
+        { "label": "alpha", "command": "echo" }
+    ]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &root,
+        json!({ ".zed": { "run.json": original.clone() } }),
+    )
+    .await;
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show_for_test(
+            workspace,
+            service.clone(),
+            storage.clone(),
+            path.clone(),
+            root.clone(),
+            original.clone(),
+            window,
+            cx,
+        );
+    });
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    cx.run_until_parked();
+
+    form.update_in(cx, |form, window, cx| {
+        form.set_env_text_for_test("FIRST=1", window, cx);
+        form.confirm(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(form.read_with(cx, |form, _| form.is_saving()));
+    form.read_with(cx, |form, cx| {
+        assert!(
+            form.selected_env_read_only_for_test(cx),
+            "editors must be read-only while the save is in flight"
+        );
+    });
+    // Normal form mutations are rejected while saving.
+    form.update_in(cx, |form, window, cx| {
+        form.add_entry(RunType::Command, window, cx);
+        form.duplicate_selected(window, cx);
+        form.delete_selected(cx);
+    });
+    cx.run_until_parked();
+    form.read_with(cx, |form, _| {
+        assert_eq!(form.entry_count(), 1);
+        assert!(form.is_saving());
+    });
+
+    // Simulate input and an add racing in after the save started (for example
+    // an already-queued edit event). The completion must not discard or close it.
+    form.update_in(cx, |form, window, cx| {
+        form.edit_env_during_save_for_test("LATE=1", window, cx);
+        form.append_entry_during_save_for_test(RunType::Command, window, cx);
+        form.set_label_and_command_for_test("beta-new", "echo beta", window, cx);
+    });
+    cx.run_until_parked();
+    form.read_with(cx, |form, cx| {
+        assert_eq!(form.entry_count(), 2);
+        assert_eq!(form.entry_labels_for_test(cx), vec!["alpha", "beta-new"]);
+        assert_eq!(form.entry_env_texts_for_test(cx), vec!["LATE=1", ""]);
+    });
+    assert_eq!(storage.write_request_count(), 1);
+    let first_write = storage.pending_write(0);
+    first_write.release(Ok(()));
+    wait_until(cx, |cx| {
+        form.read_with(cx, |form, _| !form.is_saving())
+    })
+    .await;
+    cx.run_until_parked();
+
+    let active = workspace
+        .read_with(cx, |workspace, cx| workspace.active_modal::<RunConfigForm>(cx))
+        .expect("late edits must keep the form open instead of dismissing it");
+    assert_eq!(active.entity_id(), form.entity_id());
+    form.read_with(cx, |form, cx| {
+        assert!(
+            form.has_unsaved_changes(cx),
+            "the edits made during the save must remain marked dirty"
+        );
+        assert_eq!(form.entry_count(), 2);
+        assert_eq!(form.entry_labels_for_test(cx), vec!["alpha", "beta-new"]);
+        assert_eq!(form.entry_env_texts_for_test(cx), vec!["LATE=1", ""]);
+        assert!(
+            !form.selected_env_read_only_for_test(cx),
+            "editors must become editable again once the write completes"
+        );
+    });
+    let first_saved: Vec<serde_json::Value> = serde_json::from_slice(
+        &fs.read_file_sync(run_json_path)
+            .expect("the first write should have landed"),
+    )
+    .expect("saved run.json should be valid JSON");
+    assert_eq!(
+        first_saved.len(),
+        1,
+        "the in-flight write only contains the snapshot captured before the late edits"
+    );
+    assert_eq!(first_saved[0]["label"], "alpha");
+    assert_eq!(first_saved[0]["env"]["FIRST"], "1");
+    assert!(first_saved[0]["env"].get("LATE").is_none());
+
+    // The preserved V2 edits can now be saved; this write closes the form once clean.
+    form.update_in(cx, |form, window, cx| form.confirm(window, cx));
+    wait_until(cx, |_| storage.write_request_count() == 2).await;
+    let second_write = storage.pending_write(1);
+    second_write.release(Ok(()));
+    wait_until(cx, |cx| {
+        workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<RunConfigForm>(cx).is_none()
+        })
+    })
+    .await;
+    let final_values: Vec<serde_json::Value> = serde_json::from_slice(
+        &fs.read_file_sync(run_json_path)
+            .expect("the second write should have landed"),
+    )
+    .expect("saved run.json should be valid JSON");
+    assert_eq!(final_values.len(), 2);
+    assert_eq!(final_values[0]["label"], "alpha");
+    assert_eq!(final_values[0]["env"]["LATE"], "1");
+    assert!(final_values[0]["env"].get("FIRST").is_none());
+    assert_eq!(final_values[1]["label"], "beta-new");
+    assert_eq!(final_values[1]["command"], "echo beta");
+}
+
+#[gpui::test]
+async fn cancel_and_immediate_reopen_serializes_writes_without_out_of_order_overwrite(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let run_json_path = "/worktrees/sample/.zed/run.json";
+    let original = serde_json::to_string(&json!([
+        { "label": "alpha", "command": "echo" }
+    ]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({ ".zed": { "run.json": original.clone() } }),
+    )
+    .await;
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.configurations().len() == 1)
+    })
+    .await;
+    let storage = ControlledStorage::new(fs.clone());
+    let root = PathBuf::from("/worktrees/sample");
+    let path = PathBuf::from(run_json_path);
+
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show_for_test(
+            workspace,
+            service.clone(),
+            storage.clone(),
+            path.clone(),
+            root.clone(),
+            original.clone(),
+            window,
+            cx,
+        );
+    });
+    let first_form = wait_for_run_config_form(cx, &workspace).await;
+    first_form.update_in(cx, |form, window, cx| {
+        form.duplicate_selected(window, cx);
+        form.confirm(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(first_form.read_with(cx, |form, _| form.is_saving()));
+    assert_eq!(storage.write_request_count(), 1);
+    assert!(write_lane_is_registered_for_test(&service));
+    let first_write = storage.pending_write(0);
+
+    // Cancel while the first write is still gated, then reopen immediately.
+    first_form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
+    assert!(
+        workspace
+            .read_with(cx, |workspace, cx| workspace.active_modal::<RunConfigForm>(cx))
+            .is_none(),
+        "cancel should dismiss the first form"
+    );
+    drop(first_form);
+    cx.run_until_parked();
+
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show_for_test(
+            workspace,
+            service.clone(),
+            storage.clone(),
+            path.clone(),
+            root.clone(),
+            original.clone(),
+            window,
+            cx,
+        );
+    });
+    let second_form = wait_for_run_config_form(cx, &workspace).await;
+    assert!(!second_form.read_with(cx, |form, _| form.is_saving()));
+    second_form.update_in(cx, |form, window, cx| {
+        form.set_label_and_command_for_test("beta-v2", "echo v2", window, cx);
+        form.confirm(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(second_form.read_with(cx, |form, _| form.is_saving()));
+    pump_background_tasks(cx).await;
+    assert_eq!(
+        storage.write_request_count(),
+        1,
+        "the reopened form's save must wait behind the in-flight write instead of starting concurrently"
+    );
+    assert_eq!(fs.write_count_for_path(run_json_path), 0);
+
+    // Let the cancelled form's write finish first; only then may the new save start.
+    first_write.release(Ok(()));
+    wait_until(cx, |_| storage.write_request_count() == 2).await;
+    assert!(
+        write_lane_is_registered_for_test(&service),
+        "the queued replacement save still owns its lane turn"
+    );
+    let second_write = storage.pending_write(1);
+    wait_until(cx, |_| fs.write_count_for_path(run_json_path) == 1 && {
+        let first_landed: Vec<serde_json::Value> = serde_json::from_slice(
+            &fs.read_file_sync(run_json_path)
+                .expect("first write should be readable"),
+        )
+        .expect("first write should be valid JSON");
+        first_landed.len() == 2
+    })
+    .await;
+    second_form.read_with(cx, |form, _| {
+        assert!(
+            form.is_saving(),
+            "the reopened form is still waiting for its own write"
+        );
+    });
+    assert!(
+        workspace
+            .read_with(cx, |workspace, cx| workspace.active_modal::<RunConfigForm>(cx))
+            .is_some(),
+        "the old form's completion must not dismiss the reopened form"
+    );
+
+    second_write.release(Ok(()));
+    wait_until(cx, |cx| {
+        workspace.read_with(cx, |workspace, cx| {
+            workspace.active_modal::<RunConfigForm>(cx).is_none()
+        })
+    })
+    .await;
+    assert!(
+        !write_lane_is_registered_for_test(&service),
+        "the lane entry must be removed once the replacement save finishes"
+    );
+    let final_values: Vec<serde_json::Value> = serde_json::from_slice(
+        &fs.read_file_sync(run_json_path)
+            .expect("final write should be readable"),
+    )
+    .expect("final run.json should be valid JSON");
+    assert_eq!(
+        final_values.len(),
+        1,
+        "the newer form's snapshot must overwrite the cancelled form's older write"
+    );
+    assert_eq!(final_values[0]["label"], "beta-v2");
+    assert_eq!(final_values[0]["command"], "echo v2");
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| {
+            let labels: Vec<String> = service
+                .configurations()
+                .iter()
+                .map(|configuration| configuration.label().to_string())
+                .collect();
+            labels == vec!["beta-v2"]
+        })
+    })
+    .await;
+}
+
+#[gpui::test]
+async fn write_lane_is_removed_after_a_failed_save_and_a_successful_retry(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let run_json_path = "/worktrees/sample/.zed/run.json";
+    let original = serde_json::to_string(&json!([
+        { "label": "alpha", "command": "echo" }
+    ]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({ ".zed": { "run.json": original.clone() } }),
+    )
+    .await;
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.configurations().len() == 1)
+    })
+    .await;
+    let storage = ControlledStorage::new(fs.clone());
+    let form = open_run_config_form_entity(
+        cx,
+        &workspace,
+        service.clone(),
+        storage.clone(),
+        &original,
+    );
+    form.update_in(cx, |form, window, cx| {
+        form.set_env_text_for_test("V=1", window, cx);
+        form.confirm(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(form.read_with(cx, |form, _| form.is_saving()));
+    assert!(write_lane_is_registered_for_test(&service));
+    let failed_write = storage.pending_write(0);
+    failed_write.release(Err(anyhow::anyhow!("disk full")));
+    wait_until(cx, |cx| {
+        form.read_with(cx, |form, _| !form.is_saving())
+    })
+    .await;
+    cx.run_until_parked();
+    form.read_with(cx, |form, cx| {
+        assert!(form.displayed_error().is_some());
+        assert!(
+            form.has_unsaved_changes(cx),
+            "a failed write must keep the form dirty for retry"
+        );
+    });
+    assert!(
+        !write_lane_is_registered_for_test(&service),
+        "a failed write must remove its lane entry"
+    );
+    assert_eq!(fs.write_count_for_path(run_json_path), 0);
+
+    form.update_in(cx, |form, window, cx| form.confirm(window, cx));
+    wait_until(cx, |_| storage.write_request_count() == 2).await;
+    assert!(
+        write_lane_is_registered_for_test(&service),
+        "the retry must register a fresh lane entry"
+    );
+    let retry_write = storage.pending_write(1);
+    retry_write.release(Ok(()));
+    wait_until(cx, |cx| {
+        form.read_with(cx, |form, _| !form.is_saving())
+    })
+    .await;
+    assert!(
+        !write_lane_is_registered_for_test(&service),
+        "the successful retry must also remove its lane entry"
+    );
+    let saved: Vec<serde_json::Value> = serde_json::from_slice(
+        &fs.read_file_sync(run_json_path)
+            .expect("the retry should have written run.json"),
+    )
+    .expect("saved run.json should be valid JSON");
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["env"]["V"], "1");
+    form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
 }

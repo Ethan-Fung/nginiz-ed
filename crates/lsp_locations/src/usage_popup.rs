@@ -9,8 +9,8 @@ use editor::{
 use fuzzy::StringMatchCandidate;
 use gpui::{
     Action as _, AnyElement, App, AppContext, AsyncWindowContext, ClickEvent, Context,
-    DismissEvent, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement,
-    SharedString, Styled, Subscription, Task, WeakEntity, Window, div, prelude::*,
+    DismissEvent, Div, Entity, EntityId, EventEmitter, FocusHandle, Focusable, Global, IntoElement,
+    ParentElement, SharedString, Styled, Subscription, Task, WeakEntity, Window, div, prelude::*,
 };
 use language::{Buffer, BufferSnapshot, Capability, SymbolKind};
 use picker::{
@@ -18,7 +18,8 @@ use picker::{
     PreviewSource, PreviewUpdate,
 };
 use project::{
-    DocumentSymbol, Location, LocationLink, Project, ProjectPath, lsp_store::BufferSemanticTokens,
+    DocumentSymbol, Location, LocationLink, Project, ProjectPath, ReferencesWithErrors,
+    lsp_store::BufferSemanticTokens,
 };
 use settings::{FindAllReferencesLocation, Settings as _};
 use text::{Anchor as BufferAnchor, Point as BufferPoint};
@@ -55,7 +56,6 @@ struct UsageSymbolInfo {
 struct UsageData {
     title: SharedString,
     files: Vec<UsageFile>,
-    total_usages: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -191,6 +191,122 @@ impl UsageSymbolType {
     }
 }
 
+struct UsageTaskSlot {
+    generation: u64,
+    task: Task<()>,
+}
+
+#[derive(Default)]
+struct UsageQueryState {
+    next_generation: u64,
+    latest: HashMap<EntityId, u64>,
+    tasks: HashMap<EntityId, UsageTaskSlot>,
+    editors: HashMap<EntityId, WeakEntity<Editor>>,
+}
+
+impl Global for UsageQueryState {}
+
+impl UsageQueryState {
+    fn begin_query(&mut self, editor: &Entity<Editor>) -> (u64, Vec<Task<()>>) {
+        let mut retired_tasks = self.prune_released_editors();
+        let editor_id = editor.entity_id();
+        self.next_generation = self.next_generation.wrapping_add(1);
+        if self.next_generation == 0 {
+            self.next_generation = 1;
+        }
+        self.latest.insert(editor_id, self.next_generation);
+        self.editors.insert(editor_id, editor.downgrade());
+        if let Some(previous) = self.tasks.remove(&editor_id) {
+            retired_tasks.push(previous.task);
+        }
+        (self.next_generation, retired_tasks)
+    }
+
+    fn attach_task(&mut self, editor_id: EntityId, generation: u64, task: Task<()>) {
+        if self.latest.get(&editor_id).copied() == Some(generation) {
+            self.tasks
+                .insert(editor_id, UsageTaskSlot { generation, task });
+        } else {
+            // The query was superseded before its task was registered.
+            drop(task);
+        }
+    }
+
+    fn finish_query(&mut self, editor_id: EntityId, generation: u64) -> Option<Task<()>> {
+        if self.latest.get(&editor_id).copied() != Some(generation) {
+            return None;
+        }
+        if self
+            .tasks
+            .get(&editor_id)
+            .is_none_or(|slot| slot.generation != generation)
+        {
+            return None;
+        }
+        self.latest.remove(&editor_id);
+        self.editors.remove(&editor_id);
+        self.tasks.remove(&editor_id).map(|slot| slot.task)
+    }
+
+    fn retire_editors(&mut self, editor_ids: impl IntoIterator<Item = EntityId>) -> Vec<Task<()>> {
+        let mut retired_tasks = Vec::new();
+        for editor_id in editor_ids {
+            self.latest.remove(&editor_id);
+            self.editors.remove(&editor_id);
+            if let Some(slot) = self.tasks.remove(&editor_id) {
+                retired_tasks.push(slot.task);
+            }
+        }
+        retired_tasks
+    }
+
+    fn prune_released_editors(&mut self) -> Vec<Task<()>> {
+        let released_editor_ids = self
+            .editors
+            .iter()
+            .filter(|(_, editor)| editor.upgrade().is_none())
+            .map(|(&editor_id, _)| editor_id)
+            .collect::<Vec<_>>();
+        self.retire_editors(released_editor_ids)
+    }
+}
+
+fn is_current_usage_query(
+    editor_id: EntityId,
+    generation: u64,
+    cx: &mut AsyncWindowContext,
+) -> bool {
+    cx.update(|_, cx| {
+        cx.default_global::<UsageQueryState>()
+            .latest
+            .get(&editor_id)
+            .copied()
+            == Some(generation)
+    })
+    .unwrap_or(false)
+}
+
+fn close_usage_popup(workspace: &mut workspace::Workspace, window: &mut Window, cx: &mut App) {
+    if workspace.active_modal::<UsagePopup>(cx).is_some() {
+        workspace.hide_modal(window, cx);
+    }
+}
+
+fn clear_usage_tooltip(editor: &WeakEntity<Editor>, cx: &mut AsyncWindowContext) {
+    editor
+        .update(cx, |editor, cx| editor.clear_usage_tooltip(cx))
+        .log_err();
+}
+
+fn combine_reference_errors(context: &str, errors: Vec<anyhow::Error>) -> anyhow::Error {
+    let messages = errors
+        .into_iter()
+        .map(|error| format!("{error:#}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    anyhow::anyhow!("{context}: {messages}")
+}
+
 /// Entry point for `FindAllReferences`. Returns `false` when the editor cannot
 /// handle the action and the normal editor handler should run.
 pub(crate) fn find_usages(editor: &WeakEntity<Editor>, window: &mut Window, cx: &mut App) -> bool {
@@ -215,133 +331,262 @@ pub(crate) fn find_usages(editor: &WeakEntity<Editor>, window: &mut Window, cx: 
         return false;
     };
 
-    let references = project.update(cx, |project, cx| project.references(&buffer, head, cx));
-    let definitions = project.update(cx, |project, cx| project.definitions(&buffer, head, cx));
-    let document_symbols = project.update(cx, |project, cx| project.document_symbols(&buffer, cx));
-    let semantic_tokens = project.read(cx).lsp_store().update(cx, |lsp_store, cx| {
-        lsp_store.semantic_tokens(buffer.clone(), cx)
+    let editor_id = editor.entity_id();
+    let buffer_version = buffer.read(cx).version();
+    let (generation, retired_tasks) = cx.default_global::<UsageQueryState>().begin_query(&editor);
+    drop(retired_tasks);
+
+    let references = project.update(cx, |project, cx| {
+        project.references_with_errors(&buffer, head, cx)
     });
     let show_in_multibuffer = EditorSettings::get_global(cx).find_all_references_location
         == FindAllReferencesLocation::MultiBuffer;
     let workspace = workspace.downgrade();
     let editor = editor.downgrade();
 
-    editor
+    let task = editor
         .update(cx, |_, cx| {
             cx.spawn_in(window, async move |editor, cx| {
-                let (references, definitions, document_symbols, semantic_tokens) =
-                    futures::join!(references, definitions, document_symbols, semantic_tokens);
-
-                let references = match references {
-                    Ok(Some(references)) => references,
-                    Ok(None) => Vec::new(),
-                    Err(error) => {
-                        workspace
-                            .update(cx, |workspace, cx| workspace.show_error(error, cx))
-                            .ok();
+                async {
+                    let is_latest = |cx: &mut AsyncWindowContext| {
+                        is_current_usage_query(editor_id, generation, cx)
+                            && cx
+                                .update(|_, cx| buffer.read(cx).version() == buffer_version)
+                                .unwrap_or(false)
+                    };
+                    let references = match references.await {
+                        Ok(Some(references)) => references,
+                        Ok(None) => ReferencesWithErrors::default(),
+                        Err(error) => {
+                            if is_latest(cx) {
+                                clear_usage_tooltip(&editor, cx);
+                                workspace
+                                    .update_in(cx, |workspace, window, cx| {
+                                        close_usage_popup(workspace, window, cx);
+                                        workspace.show_error(error, cx);
+                                    })
+                                    .log_err();
+                            }
+                            return;
+                        }
+                    };
+                    if !is_latest(cx) {
                         return;
                     }
-                };
-                if references.is_empty() {
-                    show_no_usages(editor, tooltip_anchor, cx);
-                    return;
-                }
+                    clear_usage_tooltip(&editor, cx);
+                    let ReferencesWithErrors {
+                        locations: reference_locations,
+                        errors: reference_errors,
+                    } = references;
+                    if reference_locations.is_empty() && !reference_errors.is_empty() {
+                        let error =
+                            combine_reference_errors("Failed to find references", reference_errors);
+                        workspace
+                            .update_in(cx, |workspace, window, cx| {
+                                close_usage_popup(workspace, window, cx);
+                                workspace.show_error(error, cx);
+                            })
+                            .log_err();
+                        return;
+                    }
+                    if reference_locations.is_empty() {
+                        workspace
+                            .update_in(cx, |workspace, window, cx| {
+                                close_usage_popup(workspace, window, cx);
+                            })
+                            .log_err();
+                        show_no_usages(editor, tooltip_anchor, cx);
+                        return;
+                    }
+                    if !reference_errors.is_empty() {
+                        let error = combine_reference_errors(
+                            "Some language servers failed to return references",
+                            reference_errors,
+                        );
+                        workspace
+                            .update(cx, |workspace, cx| workspace.show_error(error, cx))
+                            .log_err();
+                    }
 
-                let definitions = match definitions {
-                    Ok(definitions) => definitions.unwrap_or_default(),
-                    Err(error) => {
-                        log::error!("Failed to query definitions for usages: {error:#}");
-                        Vec::new()
+                    let definitions = project
+                        .update(cx, |project, cx| project.definitions(&buffer, head, cx))
+                        .await;
+                    let definitions = match definitions {
+                        Ok(definitions) => definitions.unwrap_or_default(),
+                        Err(error) => {
+                            log::error!("Failed to query definitions for usages: {error:#}");
+                            Vec::new()
+                        }
+                    };
+                    if !is_latest(cx) {
+                        return;
                     }
-                };
-                let document_symbols = match document_symbols {
-                    Ok(symbols) => Some(symbols),
-                    Err(error) => {
-                        log::error!("Failed to query document symbols for usages: {error:#}");
-                        None
-                    }
-                };
-                let semantic_tokens = match semantic_tokens {
-                    Ok(tokens) => Some(tokens),
-                    Err(error) => {
-                        log::error!("Failed to query semantic tokens for usages: {error:#}");
-                        None
-                    }
-                };
 
-                let symbol = cx.update(|_, cx| {
-                    resolve_symbol_info(
-                        &project,
-                        &buffer,
-                        head,
-                        semantic_tokens.as_ref(),
-                        document_symbols.as_deref(),
-                        cx,
-                    )
-                });
-                let Ok(symbol) = symbol else {
-                    return;
-                };
-                let data =
-                    cx.update(|_, cx| build_usage_data(&references, &definitions, symbol, cx));
-                let Ok(data) = data else {
-                    return;
-                };
-                if data.total_usages == 0 {
-                    show_no_usages(editor, tooltip_anchor, cx);
-                    return;
-                }
-                if data.total_usages == 1 {
-                    if let Some(location) = data
-                        .files
-                        .iter()
-                        .flat_map(|file| file.usages.iter())
-                        .next()
-                        .map(|usage| Location {
-                            buffer: usage.buffer.clone(),
-                            range: usage.anchor_range.clone(),
-                        })
-                    {
+                    let Ok(files) = cx
+                        .update(|_, cx| build_usage_files(&reference_locations, &definitions, cx))
+                    else {
+                        return;
+                    };
+                    let total_usages: usize = files.iter().map(|file| file.usages.len()).sum();
+                    if total_usages == 0 {
+                        workspace
+                            .update_in(cx, |workspace, window, cx| {
+                                close_usage_popup(workspace, window, cx);
+                            })
+                            .log_err();
+                        show_no_usages(editor, tooltip_anchor, cx);
+                        return;
+                    }
+                    if total_usages == 1 {
+                        if let Some(location) = files
+                            .iter()
+                            .flat_map(|file| file.usages.iter())
+                            .next()
+                            .map(|usage| Location {
+                                buffer: usage.buffer.clone(),
+                                range: usage.anchor_range.clone(),
+                            })
+                        {
+                            workspace
+                                .update_in(cx, |workspace, window, cx| {
+                                    close_usage_popup(workspace, window, cx);
+                                })
+                                .log_err();
+                            editor
+                                .update_in(cx, |editor, window, cx| {
+                                    editor
+                                        .open_location(location, false, window, cx)
+                                        .detach_and_log_err(cx);
+                                })
+                                .log_err();
+                        }
+                        return;
+                    }
+
+                    if show_in_multibuffer {
+                        workspace
+                            .update_in(cx, |workspace, window, cx| {
+                                close_usage_popup(workspace, window, cx);
+                            })
+                            .log_err();
                         editor
                             .update_in(cx, |editor, window, cx| {
-                                editor
-                                    .open_location(location, false, window, cx)
-                                    .detach_and_log_err(cx);
+                                if let Some(task) = editor.find_all_references(
+                                    &FindAllReferences::default(),
+                                    window,
+                                    cx,
+                                ) {
+                                    task.detach_and_log_err(cx);
+                                }
                             })
-                            .ok();
+                            .log_err();
+                        return;
                     }
-                    return;
-                }
 
-                if show_in_multibuffer {
-                    editor
-                        .update_in(cx, |editor, window, cx| {
-                            if let Some(task) = editor.find_all_references(
-                                &FindAllReferences::default(),
-                                window,
-                                cx,
-                            ) {
-                                task.detach_and_log_err(cx);
-                            }
+                    let semantic_tokens = cx.update(|_, cx| {
+                        project.read(cx).lsp_store().update(cx, |lsp_store, cx| {
+                            lsp_store.semantic_tokens(buffer.clone(), cx)
                         })
-                        .ok();
-                    return;
-                }
-
-                workspace
-                    .update_in(cx, |workspace, window, cx| {
-                        if let Some(popup) = workspace.active_modal::<UsagePopup>(cx) {
-                            popup.update(cx, |_, cx| cx.emit(DismissEvent));
+                    });
+                    let semantic_tokens = match semantic_tokens {
+                        Ok(task) => match task.await {
+                            Ok(tokens) => Some(tokens),
+                            Err(error) => {
+                                log::error!(
+                                    "Failed to query semantic tokens for usages: {error:#}"
+                                );
+                                None
+                            }
+                        },
+                        Err(error) => {
+                            log::error!(
+                                "Failed to start semantic tokens query for usages: {error:#}"
+                            );
+                            None
                         }
-                        workspace.toggle_modal(window, cx, move |window, cx| {
-                            UsagePopup::new(project, editor, data, window, cx)
-                        });
+                    };
+                    if !is_latest(cx) {
+                        return;
+                    }
+                    let symbol_from_tokens = if let Some(tokens) = semantic_tokens.as_ref() {
+                        cx.update(|_, cx| {
+                            resolve_symbol_info_from_tokens(&project, &buffer, head, tokens, cx)
+                        })
+                        .map_err(|error| {
+                            log::error!(
+                                "Failed to start resolving symbol info from tokens: {error:#}"
+                            );
+                        })
+                        .ok()
+                        .flatten()
+                    } else {
+                        None
+                    };
+                    let symbol = if let Some(symbol) = symbol_from_tokens {
+                        symbol
+                    } else {
+                        let document_symbols = project
+                            .update(cx, |project, cx| project.document_symbols(&buffer, cx))
+                            .await;
+                        let document_symbols = match document_symbols {
+                            Ok(symbols) => Some(symbols),
+                            Err(error) => {
+                                log::error!(
+                                    "Failed to query document symbols for usages: {error:#}"
+                                );
+                                None
+                            }
+                        };
+                        if !is_latest(cx) {
+                            return;
+                        }
+                        let Ok(symbol) = cx.update(|_, cx| {
+                            document_symbols
+                                .as_deref()
+                                .and_then(|symbols| {
+                                    resolve_symbol_info_from_document_symbols(
+                                        &buffer, head, symbols, cx,
+                                    )
+                                })
+                                .unwrap_or_else(|| fallback_symbol_info(&buffer, head, cx))
+                        }) else {
+                            return;
+                        };
+                        symbol
+                    };
+
+                    if !is_latest(cx) {
+                        return;
+                    }
+                    let data = UsageData {
+                        title: usage_title(&symbol),
+                        files,
+                    };
+                    workspace
+                        .update_in(cx, |workspace, window, cx| {
+                            close_usage_popup(workspace, window, cx);
+                            workspace.toggle_modal(window, cx, move |window, cx| {
+                                UsagePopup::new(project, editor, data, window, cx)
+                            });
+                        })
+                        .log_err();
+                }
+                .await;
+                let finished_task = cx
+                    .update(|_, cx| {
+                        cx.default_global::<UsageQueryState>()
+                            .finish_query(editor_id, generation)
                     })
-                    .ok();
+                    .log_err()
+                    .flatten();
+                drop(finished_task);
             })
-            .detach();
         })
         .log_err();
+    if let Some(task) = task {
+        cx.default_global::<UsageQueryState>()
+            .attach_task(editor_id, generation, task);
+    }
     true
 }
 
@@ -353,57 +598,60 @@ fn show_no_usages(editor: WeakEntity<Editor>, anchor: Anchor, cx: &mut AsyncWind
         .ok();
 }
 
-fn resolve_symbol_info(
+fn resolve_symbol_info_from_tokens(
     project: &Entity<Project>,
     buffer: &Entity<Buffer>,
     head: BufferAnchor,
-    tokens: Option<&BufferSemanticTokens>,
-    document_symbols: Option<&[DocumentSymbol]>,
+    tokens: &BufferSemanticTokens,
     cx: &mut App,
-) -> UsageSymbolInfo {
+) -> Option<UsageSymbolInfo> {
     let buffer = buffer.read(cx);
     let snapshot = buffer.snapshot();
     let head_offset: usize = snapshot.summary_for_anchor(&head);
-
-    if let Some(tokens) = tokens
-        && let Some(tokens_by_server) = &tokens.tokens
-    {
-        let language_name = buffer.language().map(|language| language.name());
-        for (server_id, server_tokens) in tokens_by_server {
-            for token in server_tokens.iter() {
-                let start: usize = snapshot.summary_for_anchor(&token.range.start);
-                let end: usize = snapshot.summary_for_anchor(&token.range.end);
-                if start <= head_offset && head_offset < end {
-                    let type_name = project.read(cx).lsp_store().update(cx, |lsp_store, cx| {
-                        lsp_store
-                            .get_or_create_token_stylizer(*server_id, language_name.as_ref(), cx)
-                            .and_then(|stylizer| {
-                                stylizer.token_type_name(token.token_type).cloned()
-                            })
+    let tokens_by_server = tokens.tokens.as_ref()?;
+    let language_name = buffer.language().map(|language| language.name());
+    for (server_id, server_tokens) in tokens_by_server {
+        for token in server_tokens.iter() {
+            let start: usize = snapshot.summary_for_anchor(&token.range.start);
+            let end: usize = snapshot.summary_for_anchor(&token.range.end);
+            if start <= head_offset && head_offset < end {
+                let type_name = project.read(cx).lsp_store().update(cx, |lsp_store, cx| {
+                    lsp_store
+                        .get_or_create_token_stylizer(*server_id, language_name.as_ref(), cx)
+                        .and_then(|stylizer| stylizer.token_type_name(token.token_type).cloned())
+                });
+                if let Some(type_name) = type_name
+                    && let Some(kind) = UsageSymbolType::from_semantic_token(type_name.as_ref())
+                {
+                    let name = snapshot.text_for_range(start..end).collect::<String>();
+                    return Some(UsageSymbolInfo {
+                        name: name.into(),
+                        kind,
                     });
-                    if let Some(type_name) = type_name
-                        && let Some(kind) = UsageSymbolType::from_semantic_token(type_name.as_ref())
-                    {
-                        let name = snapshot.text_for_range(start..end).collect::<String>();
-                        return UsageSymbolInfo {
-                            name: name.into(),
-                            kind,
-                        };
-                    }
                 }
             }
         }
     }
+    None
+}
 
-    if let Some(document_symbols) = document_symbols
-        && let Some(symbol) = find_document_symbol_at(document_symbols, &snapshot, head_offset)
-    {
-        return UsageSymbolInfo {
-            name: symbol.name.clone().into(),
-            kind: UsageSymbolType::from_symbol_kind(symbol.kind),
-        };
-    }
+fn resolve_symbol_info_from_document_symbols(
+    buffer: &Entity<Buffer>,
+    head: BufferAnchor,
+    document_symbols: &[DocumentSymbol],
+    cx: &App,
+) -> Option<UsageSymbolInfo> {
+    let snapshot = buffer.read(cx).snapshot();
+    let head_offset: usize = snapshot.summary_for_anchor(&head);
+    let symbol = find_document_symbol_at(document_symbols, &snapshot, head_offset)?;
+    Some(UsageSymbolInfo {
+        name: symbol.name.clone().into(),
+        kind: UsageSymbolType::from_symbol_kind(symbol.kind),
+    })
+}
 
+fn fallback_symbol_info(buffer: &Entity<Buffer>, head: BufferAnchor, cx: &App) -> UsageSymbolInfo {
+    let snapshot = buffer.read(cx).snapshot();
     let (word_range, _) = snapshot.surrounding_word(head, None);
     let name = snapshot.text_for_range(word_range).collect::<String>();
     UsageSymbolInfo {
@@ -436,12 +684,21 @@ fn find_document_symbol_at<'a>(
     None
 }
 
-fn build_usage_data(
+fn usage_title(symbol: &UsageSymbolInfo) -> SharedString {
+    format!(
+        "{} {} {}",
+        symbol.kind.label(),
+        symbol.name,
+        i18n::tr!("Usages")
+    )
+    .into()
+}
+
+fn build_usage_files(
     references: &[Location],
     definitions: &[LocationLink],
-    symbol: UsageSymbolInfo,
     cx: &App,
-) -> UsageData {
+) -> Vec<UsageFile> {
     let mut declaration_ranges: HashMap<gpui::EntityId, Vec<Range<usize>>> = HashMap::default();
     for definition in definitions {
         let snapshot = definition.target.buffer.read(cx).snapshot();
@@ -502,19 +759,7 @@ fn build_usage_data(
             .sort_by_key(|usage| (usage.offset_range.start, usage.offset_range.end));
     }
     files.sort_by(|left, right| left.path.cmp(&right.path));
-    let total_usages = files.iter().map(|file| file.usages.len()).sum();
-    let title = format!(
-        "{} {} {}",
-        symbol.kind.label(),
-        symbol.name,
-        i18n::tr!("Usages")
-    )
-    .into();
-    UsageData {
-        title,
-        files,
-        total_usages,
-    }
+    files
 }
 
 struct UsagePopupState {
@@ -685,10 +930,20 @@ impl PickerDelegate for UsagePopupDelegate {
         cx: &mut Context<Picker<Self>>,
     ) {
         self.selected_index = index;
+        let file_index = self.matches.get(index).copied();
         let mut state = self.state.borrow_mut();
-        state.selected_file = self.matches.get(index).copied();
-        state.current_usage = 0;
+        // Re-selecting the current file (clicking the row again, or wrapping
+        // around a single-file list) must not move the preview away from the
+        // usage the user already navigated to.
+        if state.selected_file != file_index {
+            state.selected_file = file_index;
+            state.current_usage = 0;
+        }
         cx.notify();
+    }
+
+    fn wraps_selection(&self) -> bool {
+        false
     }
 
     fn select_on_hover(&self) -> bool {
@@ -1126,4 +1381,910 @@ fn scroll_preview_to_current(
     preview_editor.update(cx, |editor, cx| {
         editor.set_scroll_position(gpui::Point::new(centered_x, y), window, cx);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use editor::test::editor_lsp_test_context::EditorLspTestContext;
+    use futures::StreamExt as _;
+    use futures::channel::{mpsc, oneshot};
+    use gpui::{TestAppContext, UpdateGlobal as _};
+    use indoc::indoc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    const SOURCE: &str = indoc! {r#"
+        fn main() {
+            let aˇbc = 123;
+            let xyz = abc;
+            let total = abc + xyz;
+        }
+    "#};
+
+    const ABC_REFERENCES: &[(u32, u32, u32)] = &[(1, 8, 11), (2, 14, 17), (3, 16, 19)];
+    const XYZ_REFERENCES: &[(u32, u32, u32)] = &[(2, 8, 11), (3, 22, 25)];
+
+    fn references(uri: lsp::Uri, ranges: &[(u32, u32, u32)]) -> Vec<lsp::Location> {
+        ranges
+            .iter()
+            .map(|&(row, start, end)| lsp::Location {
+                uri: uri.clone(),
+                range: lsp::Range::new(
+                    lsp::Position::new(row, start),
+                    lsp::Position::new(row, end),
+                ),
+            })
+            .collect()
+    }
+
+    fn references_capability() -> lsp::ServerCapabilities {
+        lsp::ServerCapabilities {
+            references_provider: Some(lsp::OneOf::Left(true)),
+            ..Default::default()
+        }
+    }
+
+    async fn usage_cx(
+        capabilities: lsp::ServerCapabilities,
+        cx: &mut TestAppContext,
+    ) -> EditorLspTestContext {
+        cx.update(crate::init);
+        EditorLspTestContext::new_rust(capabilities, cx).await
+    }
+
+    fn trigger_find_all_references(cx: &mut EditorLspTestContext) {
+        let editor = cx.editor.clone();
+        cx.update(|window, cx| {
+            assert!(
+                find_usages(&editor.downgrade(), window, cx),
+                "the editor should accept the usage query"
+            );
+        });
+        cx.run_until_parked();
+    }
+
+    fn active_popup(cx: &mut EditorLspTestContext) -> Option<Entity<UsagePopup>> {
+        let workspace = cx.workspace.clone();
+        cx.update(|_window, cx| workspace.read(cx).active_modal::<UsagePopup>(cx))
+    }
+
+    fn notification_count(cx: &mut EditorLspTestContext) -> usize {
+        cx.update_workspace(|workspace, _window, _cx| workspace.notification_views().len())
+    }
+
+    fn tooltip_text(cx: &mut EditorLspTestContext) -> Option<SharedString> {
+        cx.editor(|editor, _, _| editor.usage_tooltip_text())
+    }
+
+    fn set_references_handler(cx: &EditorLspTestContext, ranges: &'static [(u32, u32, u32)]) {
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(move |params, _| {
+                let uri = params.text_document_position.text_document.uri;
+                async move { Ok(Some(references(uri, ranges))) }
+            });
+    }
+
+    fn press_next_usage_row(
+        cx: &mut EditorLspTestContext,
+        picker: &Entity<Picker<UsagePopupDelegate>>,
+    ) {
+        cx.update(|window, cx| {
+            picker.update(cx, |picker, cx| picker.select_next_item(window, cx));
+        });
+        cx.run_until_parked();
+    }
+
+    fn press_previous_usage_row(
+        cx: &mut EditorLspTestContext,
+        picker: &Entity<Picker<UsagePopupDelegate>>,
+    ) {
+        cx.update(|window, cx| {
+            picker.update(cx, |picker, cx| picker.select_previous_item(window, cx));
+        });
+        cx.run_until_parked();
+    }
+
+    fn make_buffer(cx: &mut EditorLspTestContext, text: &str) -> Entity<Buffer> {
+        let text = text.to_owned();
+        cx.update(|_, cx| cx.new(|cx| Buffer::local(text, cx)))
+    }
+
+    fn usage_at(buffer: &Entity<Buffer>, start: usize, end: usize, cx: &mut App) -> UsageLocation {
+        let snapshot = buffer.read(cx).snapshot();
+        UsageLocation {
+            buffer: buffer.clone(),
+            anchor_range: snapshot.anchor_after(start)..snapshot.anchor_before(end),
+            offset_range: start..end,
+        }
+    }
+
+    fn usage_file(path: &str, buffer: Entity<Buffer>, usages: Vec<UsageLocation>) -> UsageFile {
+        UsageFile {
+            path: ProjectPath {
+                worktree_id: project::WorktreeId::from_proto(0),
+                path: util::rel_path::RelPath::from_unix_str(path)
+                    .expect("valid relative path")
+                    .into(),
+            },
+            buffer,
+            usages,
+        }
+    }
+
+    fn open_synthetic_usage_popup(
+        cx: &mut EditorLspTestContext,
+        title: &str,
+        files: Vec<UsageFile>,
+    ) {
+        let editor = cx.editor.clone();
+        let project = cx.update(|_, cx| {
+            editor
+                .read(cx)
+                .project()
+                .expect("test editor should belong to a project")
+                .clone()
+        });
+        let data = UsageData {
+            title: title.into(),
+            files,
+        };
+        let workspace = cx.workspace.clone();
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.toggle_modal(window, cx, |window, cx| {
+                    UsagePopup::new(project, editor.downgrade(), data, window, cx)
+                });
+            });
+        });
+        cx.run_until_parked();
+    }
+
+    fn popup_summary(
+        popup: &Entity<UsagePopup>,
+        cx: &mut EditorLspTestContext,
+    ) -> (SharedString, Vec<Vec<Range<usize>>>) {
+        cx.update(|_, cx| {
+            let popup = popup.read(cx);
+            let title = popup.picker.read(cx).delegate.title.clone();
+            let state = popup.state.borrow();
+            let offsets = state
+                .files
+                .iter()
+                .map(|file| {
+                    file.usages
+                        .iter()
+                        .map(|usage| usage.offset_range.clone())
+                        .collect()
+                })
+                .collect();
+            (title, offsets)
+        })
+    }
+
+    #[test]
+    fn test_usage_query_state_reclaims_only_matching_completed_slots() {
+        let mut state = UsageQueryState::default();
+        let first_editor = EntityId::from(1u64);
+        let second_editor = EntityId::from(2u64);
+        state.latest.insert(first_editor, 5);
+        state.tasks.insert(
+            first_editor,
+            UsageTaskSlot {
+                generation: 5,
+                task: Task::ready(()),
+            },
+        );
+        state.latest.insert(second_editor, 7);
+        state.tasks.insert(
+            second_editor,
+            UsageTaskSlot {
+                generation: 7,
+                task: Task::ready(()),
+            },
+        );
+
+        // A stale task from an older generation must not remove the newer task slot.
+        assert!(state.finish_query(first_editor, 4).is_none());
+        assert_eq!(state.latest.get(&first_editor), Some(&5));
+        assert_eq!(
+            state.tasks.get(&first_editor).map(|slot| slot.generation),
+            Some(5)
+        );
+
+        // A mismatched task token must not release the slot either.
+        state.latest.insert(first_editor, 6);
+        assert!(state.finish_query(first_editor, 6).is_none());
+        assert_eq!(state.latest.get(&first_editor), Some(&6));
+        assert_eq!(
+            state.tasks.get(&first_editor).map(|slot| slot.generation),
+            Some(5)
+        );
+
+        // Only the matching latest generation and task token release their own slot.
+        state.latest.insert(first_editor, 5);
+        let finished = state.finish_query(first_editor, 5);
+        assert!(finished.is_some());
+        drop(finished);
+        assert!(!state.latest.contains_key(&first_editor));
+        assert!(!state.tasks.contains_key(&first_editor));
+        assert!(!state.editors.contains_key(&first_editor));
+
+        // An older completion attempt must leave a newer task registered.
+        state.latest.insert(first_editor, 9);
+        state.tasks.insert(
+            first_editor,
+            UsageTaskSlot {
+                generation: 9,
+                task: Task::ready(()),
+            },
+        );
+        assert!(state.finish_query(first_editor, 5).is_none());
+        assert_eq!(state.latest.get(&first_editor), Some(&9));
+        assert_eq!(
+            state.tasks.get(&first_editor).map(|slot| slot.generation),
+            Some(9)
+        );
+        let finished = state.finish_query(first_editor, 9);
+        assert!(finished.is_some());
+        drop(finished);
+        assert!(!state.latest.contains_key(&first_editor));
+        assert!(!state.tasks.contains_key(&first_editor));
+        assert_eq!(state.latest.get(&second_editor), Some(&7));
+        assert!(state.tasks.contains_key(&second_editor));
+    }
+
+    #[test]
+    fn test_usage_query_state_retires_released_editor_slots() {
+        let mut state = UsageQueryState::default();
+        let released_editor = EntityId::from(11u64);
+        let live_editor = EntityId::from(12u64);
+        for (editor_id, generation) in [(released_editor, 1), (live_editor, 2)] {
+            state.latest.insert(editor_id, generation);
+            state.tasks.insert(
+                editor_id,
+                UsageTaskSlot {
+                    generation,
+                    task: Task::ready(()),
+                },
+            );
+        }
+
+        let retired = state.retire_editors([released_editor]);
+        assert_eq!(retired.len(), 1);
+        drop(retired);
+        assert!(!state.latest.contains_key(&released_editor));
+        assert!(!state.tasks.contains_key(&released_editor));
+        assert_eq!(state.latest.get(&live_editor), Some(&2));
+        assert_eq!(
+            state.tasks.get(&live_editor).map(|slot| slot.generation),
+            Some(2)
+        );
+
+        // A late completion from the released generation cannot remove a newer slot
+        // registered under the same key.
+        state.latest.insert(released_editor, 3);
+        state.tasks.insert(
+            released_editor,
+            UsageTaskSlot {
+                generation: 3,
+                task: Task::ready(()),
+            },
+        );
+        assert!(state.finish_query(released_editor, 1).is_none());
+        assert_eq!(state.latest.get(&released_editor), Some(&3));
+        assert_eq!(
+            state
+                .tasks
+                .get(&released_editor)
+                .map(|slot| slot.generation),
+            Some(3)
+        );
+    }
+
+    fn query_registry_sizes(cx: &mut EditorLspTestContext) -> (usize, usize, usize) {
+        cx.update(|_, cx| {
+            let state = cx.default_global::<UsageQueryState>();
+            (state.latest.len(), state.tasks.len(), state.editors.len())
+        })
+    }
+
+    #[gpui::test]
+    async fn test_completed_usage_queries_release_query_registry_slots(cx: &mut TestAppContext) {
+        let mut cx = usage_cx(references_capability(), cx).await;
+        cx.set_state(SOURCE);
+        set_references_handler(&cx, ABC_REFERENCES);
+        assert_eq!(query_registry_sizes(&mut cx), (0, 0, 0));
+
+        trigger_find_all_references(&mut cx);
+        assert!(active_popup(&mut cx).is_some());
+        assert_eq!(
+            query_registry_sizes(&mut cx),
+            (0, 0, 0),
+            "a completed query should release its registry slot"
+        );
+
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(async move |_params, _| {
+                Err::<Option<Vec<lsp::Location>>, anyhow::Error>(anyhow::anyhow!(
+                    "test references failure"
+                ))
+            });
+        trigger_find_all_references(&mut cx);
+        assert!(active_popup(&mut cx).is_none());
+        assert_eq!(
+            query_registry_sizes(&mut cx),
+            (0, 0, 0),
+            "a failed query should release its registry slot"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_usage_popup_selection_stops_at_file_boundaries(cx: &mut TestAppContext) {
+        let mut cx = usage_cx(references_capability(), cx).await;
+        let buffer_a = make_buffer(&mut cx, "alpha value\n");
+        let buffer_b = make_buffer(&mut cx, "beta value\nbeta other\n");
+        let files = cx.update(|_, cx| {
+            let usage_a = usage_at(&buffer_a, 0, 5, cx);
+            let usage_b_first = usage_at(&buffer_b, 0, 4, cx);
+            let usage_b_second = usage_at(&buffer_b, 11, 15, cx);
+            vec![
+                usage_file("A.java", buffer_a.clone(), vec![usage_a]),
+                usage_file(
+                    "B.java",
+                    buffer_b.clone(),
+                    vec![usage_b_first, usage_b_second],
+                ),
+            ]
+        });
+        open_synthetic_usage_popup(&mut cx, "Symbol sample Usages", files);
+        let popup = active_popup(&mut cx).expect("usage popup should be open");
+        let picker = cx.update(|_, cx| popup.read(cx).picker.clone());
+        let selection = |cx: &mut EditorLspTestContext| {
+            cx.update(|_, cx| {
+                let popup = popup.read(cx);
+                let state = popup.state.borrow();
+                (
+                    popup.picker.read(cx).delegate.selected_index(),
+                    state.selected_file,
+                    state.current_usage,
+                )
+            })
+        };
+        assert_eq!(selection(&mut cx), (0, Some(0), 0));
+
+        press_previous_usage_row(&mut cx, &picker);
+        assert_eq!(
+            selection(&mut cx),
+            (0, Some(0), 0),
+            "up on the first file should stay on the first file"
+        );
+        press_next_usage_row(&mut cx, &picker);
+        assert_eq!(selection(&mut cx), (1, Some(1), 0));
+        press_next_usage_row(&mut cx, &picker);
+        assert_eq!(
+            selection(&mut cx),
+            (1, Some(1), 0),
+            "down on the last file should stay on the last file"
+        );
+        press_previous_usage_row(&mut cx, &picker);
+        assert_eq!(selection(&mut cx), (0, Some(0), 0));
+    }
+
+    #[gpui::test]
+    async fn test_reselecting_current_file_preserves_selected_usage(cx: &mut TestAppContext) {
+        let plain_source = SOURCE.replace('ˇ', "");
+        let mut cx = usage_cx(references_capability(), cx).await;
+        cx.set_state(SOURCE);
+        set_references_handler(&cx, ABC_REFERENCES);
+        trigger_find_all_references(&mut cx);
+
+        let popup = active_popup(&mut cx).expect("multiple usages should open the popup");
+        let picker = cx.update(|_, cx| popup.read(cx).picker.clone());
+        let current_usage = |cx: &mut EditorLspTestContext| {
+            cx.update(|_, cx| popup.read(cx).state.borrow().current_usage)
+        };
+        assert_eq!(current_usage(&mut cx), 0);
+        assert_eq!(
+            popup_summary(&popup, &mut cx).1,
+            vec![
+                plain_source
+                    .match_indices("abc")
+                    .map(|(start, _)| start..start + 3)
+                    .collect::<Vec<_>>()
+            ]
+        );
+
+        cx.update(|window, cx| {
+            window.dispatch_action(NextUsage.boxed_clone(), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            current_usage(&mut cx),
+            1,
+            "NextUsage should move to the second usage of the file"
+        );
+
+        // A single-file list must not reset the current usage when arrows are pressed.
+        press_previous_usage_row(&mut cx, &picker);
+        assert_eq!(current_usage(&mut cx), 1);
+        press_next_usage_row(&mut cx, &picker);
+        assert_eq!(current_usage(&mut cx), 1);
+
+        // Clicking an already selected row and confirming is what a double-click does.
+        cx.update(|window, cx| {
+            picker.update(cx, |picker, cx| {
+                picker.set_selected_index(0, None, true, window, cx);
+            });
+        });
+        assert_eq!(
+            current_usage(&mut cx),
+            1,
+            "re-selecting the same file must preserve the current usage"
+        );
+        let second_start = plain_source
+            .match_indices("abc")
+            .nth(1)
+            .expect("second usage")
+            .0;
+        let selected_offset = cx.update(|_, cx| {
+            popup
+                .read(cx)
+                .picker
+                .read(cx)
+                .delegate
+                .selected_usage()
+                .expect("selected usage")
+                .offset_range
+        });
+        assert_eq!(selected_offset, second_start..second_start + 3);
+
+        cx.update(|window, cx| {
+            picker.update(cx, |picker, cx| picker.confirm_selected(window, cx));
+        });
+        cx.run_until_parked();
+        assert!(
+            active_popup(&mut cx).is_none(),
+            "confirm should close the popup"
+        );
+        cx.assert_editor_state(indoc! {r#"
+            fn main() {
+                let abc = 123;
+                let xyz = «abcˇ»;
+                let total = abc + xyz;
+            }
+        "#});
+    }
+
+    #[gpui::test]
+    async fn test_find_all_references_replaces_open_popup_with_new_results(
+        cx: &mut TestAppContext,
+    ) {
+        let plain_source = SOURCE.replace('ˇ', "");
+        let on_xyz = plain_source.replace("let xyz = abc;", "let «xyzˇ» = abc;");
+        let mut cx = usage_cx(references_capability(), cx).await;
+        cx.set_state(SOURCE);
+        let request_index = Arc::new(AtomicUsize::new(0));
+        let next_request_index = request_index.clone();
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(move |params, _| {
+                let index = next_request_index.fetch_add(1, Ordering::SeqCst);
+                let uri = params.text_document_position.text_document.uri;
+                async move {
+                    let ranges = if index == 0 {
+                        ABC_REFERENCES
+                    } else {
+                        XYZ_REFERENCES
+                    };
+                    Ok(Some(references(uri, ranges)))
+                }
+            });
+
+        trigger_find_all_references(&mut cx);
+        let old_popup = active_popup(&mut cx).expect("first query should open the popup");
+        let (old_title, old_offsets) = popup_summary(&old_popup, &mut cx);
+        assert_eq!(old_title.as_ref(), "Symbol abc Usages");
+        assert_eq!(
+            old_offsets,
+            vec![
+                plain_source
+                    .match_indices("abc")
+                    .map(|(start, _)| start..start + 3)
+                    .collect::<Vec<_>>()
+            ]
+        );
+
+        cx.set_selections_state(&on_xyz);
+        trigger_find_all_references(&mut cx);
+        let new_popup = active_popup(&mut cx).expect("the second query should leave a popup open");
+        assert_ne!(new_popup.entity_id(), old_popup.entity_id());
+        let (new_title, new_offsets) = popup_summary(&new_popup, &mut cx);
+        assert_eq!(new_title.as_ref(), "Symbol xyz Usages");
+        assert_eq!(
+            new_offsets,
+            vec![
+                plain_source
+                    .match_indices("xyz")
+                    .map(|(start, _)| start..start + 3)
+                    .collect::<Vec<_>>()
+            ]
+        );
+    }
+
+    #[gpui::test]
+    async fn test_single_zero_and_error_results_close_open_popup(cx: &mut TestAppContext) {
+        let mut cx = usage_cx(references_capability(), cx).await;
+        cx.set_state(SOURCE);
+
+        set_references_handler(&cx, ABC_REFERENCES);
+        trigger_find_all_references(&mut cx);
+        assert!(active_popup(&mut cx).is_some());
+        set_references_handler(&cx, &[(2, 14, 17)]);
+        trigger_find_all_references(&mut cx);
+        assert!(
+            active_popup(&mut cx).is_none(),
+            "a single usage should close the previous popup before navigating"
+        );
+        cx.assert_editor_state(indoc! {r#"
+            fn main() {
+                let abc = 123;
+                let xyz = «abcˇ»;
+                let total = abc + xyz;
+            }
+        "#});
+
+        cx.set_selections_state(SOURCE);
+        set_references_handler(&cx, ABC_REFERENCES);
+        trigger_find_all_references(&mut cx);
+        assert!(active_popup(&mut cx).is_some());
+        set_references_handler(&cx, &[]);
+        trigger_find_all_references(&mut cx);
+        assert!(
+            active_popup(&mut cx).is_none(),
+            "zero usages should close the previous popup"
+        );
+        assert_eq!(tooltip_text(&mut cx).as_deref(), Some("No usages"));
+        assert_eq!(notification_count(&mut cx), 0);
+
+        cx.set_selections_state(SOURCE);
+        set_references_handler(&cx, ABC_REFERENCES);
+        trigger_find_all_references(&mut cx);
+        assert!(active_popup(&mut cx).is_some());
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(async move |_params, _| {
+                Err::<Option<Vec<lsp::Location>>, anyhow::Error>(anyhow::anyhow!(
+                    "test references failure"
+                ))
+            });
+        trigger_find_all_references(&mut cx);
+        assert!(
+            active_popup(&mut cx).is_none(),
+            "a failed query should close the previous popup"
+        );
+        assert_eq!(tooltip_text(&mut cx), None);
+        assert_eq!(notification_count(&mut cx), 1);
+    }
+
+    #[gpui::test]
+    async fn test_references_error_is_reported_instead_of_no_usages(cx: &mut TestAppContext) {
+        let mut cx = usage_cx(references_capability(), cx).await;
+        cx.set_state(SOURCE);
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(async move |_params, _| {
+                Err::<Option<Vec<lsp::Location>>, anyhow::Error>(anyhow::anyhow!(
+                    "test references failure"
+                ))
+            });
+
+        trigger_find_all_references(&mut cx);
+
+        assert!(
+            active_popup(&mut cx).is_none(),
+            "errors must not open a popup"
+        );
+        assert_eq!(
+            tooltip_text(&mut cx),
+            None,
+            "an error must not be reported as No usages"
+        );
+        assert_eq!(
+            notification_count(&mut cx),
+            1,
+            "the language server error should surface as a workspace error"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_slow_references_do_not_override_newer_query(cx: &mut TestAppContext) {
+        let plain_source = SOURCE.replace('ˇ', "");
+        let on_xyz = plain_source.replace("let xyz = abc;", "let «xyzˇ» = abc;");
+        let mut cx = usage_cx(references_capability(), cx).await;
+        cx.set_state(SOURCE);
+
+        type ReferencesResult = anyhow::Result<Option<Vec<lsp::Location>>>;
+        let (response_senders, mut response_receivers) =
+            mpsc::unbounded::<oneshot::Sender<ReferencesResult>>();
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(move |_params, _| {
+                let response_senders = response_senders.clone();
+                async move {
+                    let (sender, receiver) = oneshot::channel::<ReferencesResult>();
+                    if response_senders.unbounded_send(sender).is_err() {
+                        return Ok(None);
+                    }
+                    match receiver.await {
+                        Ok(result) => result,
+                        Err(_) => Ok(None),
+                    }
+                }
+            });
+
+        trigger_find_all_references(&mut cx);
+        let slow_responder = response_receivers
+            .next()
+            .await
+            .expect("slow references request should reach the server");
+
+        cx.set_selections_state(&on_xyz);
+        trigger_find_all_references(&mut cx);
+        let fast_responder = response_receivers
+            .next()
+            .await
+            .expect("new references request should reach the server");
+        let buffer_uri = cx.buffer_lsp_url.clone();
+        fast_responder
+            .send(Ok(Some(references(buffer_uri.clone(), XYZ_REFERENCES))))
+            .expect("send fast references");
+        cx.run_until_parked();
+        let popup = active_popup(&mut cx).expect("the fast query should open the popup");
+        assert_eq!(
+            popup_summary(&popup, &mut cx).0.as_ref(),
+            "Symbol xyz Usages"
+        );
+
+        match slow_responder.send(Ok(Some(references(buffer_uri, ABC_REFERENCES)))) {
+            Ok(()) => {}
+            Err(_) => {
+                // Dropping the superseded task closes its response channel before the server replies.
+            }
+        }
+        cx.run_until_parked();
+
+        let current_popup = active_popup(&mut cx).expect("popup should still be open");
+        assert_eq!(current_popup.entity_id(), popup.entity_id());
+        assert_eq!(
+            popup_summary(&current_popup, &mut cx).0.as_ref(),
+            "Symbol xyz Usages",
+            "a stale response must not replace the newer result"
+        );
+        assert_eq!(notification_count(&mut cx), 0);
+        assert_eq!(tooltip_text(&mut cx), None);
+    }
+
+    #[gpui::test]
+    async fn test_references_timeout_is_reported_as_error(cx: &mut TestAppContext) {
+        let mut cx = usage_cx(references_capability(), cx).await;
+        cx.update(|_, cx| {
+            settings::SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, &|settings: &mut settings::SettingsContent| {
+                    settings.global_lsp_settings = Some(settings::GlobalLspSettingsContent {
+                        request_timeout: Some(1),
+                        ..Default::default()
+                    });
+                });
+            });
+        });
+        cx.set_state(SOURCE);
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(async move |_params, _| {
+                std::future::pending::<anyhow::Result<Option<Vec<lsp::Location>>>>().await
+            });
+
+        trigger_find_all_references(&mut cx);
+        assert_eq!(notification_count(&mut cx), 0);
+        assert_eq!(tooltip_text(&mut cx), None);
+
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+
+        assert!(active_popup(&mut cx).is_none());
+        assert_eq!(
+            tooltip_text(&mut cx),
+            None,
+            "a timed out request must not be reported as No usages"
+        );
+        assert_eq!(
+            notification_count(&mut cx),
+            1,
+            "a timed out request should surface the LSP error"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_empty_or_failed_references_do_not_wait_for_auxiliary_requests(
+        cx: &mut TestAppContext,
+    ) {
+        let capabilities = lsp::ServerCapabilities {
+            references_provider: Some(lsp::OneOf::Left(true)),
+            definition_provider: Some(lsp::OneOf::Left(true)),
+            document_symbol_provider: Some(lsp::OneOf::Left(true)),
+            ..Default::default()
+        };
+        let mut cx = usage_cx(capabilities, cx).await;
+        cx.set_state(SOURCE);
+
+        let definitions_requests = Arc::new(AtomicUsize::new(0));
+        let document_symbol_requests = Arc::new(AtomicUsize::new(0));
+        let definitions_counter = definitions_requests.clone();
+        cx.lsp
+            .set_request_handler::<lsp::request::GotoDefinition, _, _>(move |_params, _| {
+                definitions_counter.fetch_add(1, Ordering::SeqCst);
+                std::future::pending::<anyhow::Result<Option<lsp::GotoDefinitionResponse>>>()
+            });
+        let symbols_counter = document_symbol_requests.clone();
+        cx.lsp
+            .set_request_handler::<lsp::request::DocumentSymbolRequest, _, _>(move |_params, _| {
+                symbols_counter.fetch_add(1, Ordering::SeqCst);
+                std::future::pending::<anyhow::Result<Option<lsp::DocumentSymbolResponse>>>()
+            });
+
+        type ReferencesResult = anyhow::Result<Option<Vec<lsp::Location>>>;
+        let (response_senders, mut response_receivers) =
+            mpsc::unbounded::<oneshot::Sender<ReferencesResult>>();
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(move |_params, _| {
+                let response_senders = response_senders.clone();
+                async move {
+                    let (sender, receiver) = oneshot::channel::<ReferencesResult>();
+                    if response_senders.unbounded_send(sender).is_err() {
+                        return Ok(None);
+                    }
+                    match receiver.await {
+                        Ok(result) => result,
+                        Err(_) => Ok(None),
+                    }
+                }
+            });
+
+        trigger_find_all_references(&mut cx);
+        let empty_responder = response_receivers
+            .next()
+            .await
+            .expect("references request should reach the server");
+        assert_eq!(definitions_requests.load(Ordering::SeqCst), 0);
+        assert_eq!(document_symbol_requests.load(Ordering::SeqCst), 0);
+        empty_responder
+            .send(Ok(Some(Vec::new())))
+            .expect("send empty references");
+        cx.run_until_parked();
+        assert_eq!(tooltip_text(&mut cx).as_deref(), Some("No usages"));
+        assert!(active_popup(&mut cx).is_none());
+        assert_eq!(definitions_requests.load(Ordering::SeqCst), 0);
+        assert_eq!(document_symbol_requests.load(Ordering::SeqCst), 0);
+
+        trigger_find_all_references(&mut cx);
+        let error_responder = response_receivers
+            .next()
+            .await
+            .expect("second references request should reach the server");
+        assert_eq!(definitions_requests.load(Ordering::SeqCst), 0);
+        assert_eq!(document_symbol_requests.load(Ordering::SeqCst), 0);
+        error_responder
+            .send(Err(anyhow::anyhow!("test references failure")))
+            .expect("send references error");
+        cx.run_until_parked();
+        assert!(active_popup(&mut cx).is_none());
+        assert_eq!(
+            tooltip_text(&mut cx),
+            None,
+            "the previous No usages hint must not survive a failed query"
+        );
+        assert_eq!(notification_count(&mut cx), 1);
+        assert_eq!(definitions_requests.load(Ordering::SeqCst), 0);
+        assert_eq!(document_symbol_requests.load(Ordering::SeqCst), 0);
+    }
+
+    #[gpui::test]
+    async fn test_editing_the_buffer_invalidates_a_pending_usage_query(cx: &mut TestAppContext) {
+        let mut cx = usage_cx(references_capability(), cx).await;
+        cx.set_state(SOURCE);
+
+        type ReferencesResult = anyhow::Result<Option<Vec<lsp::Location>>>;
+        let (response_senders, mut response_receivers) =
+            mpsc::unbounded::<oneshot::Sender<ReferencesResult>>();
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(move |_params, _| {
+                let response_senders = response_senders.clone();
+                async move {
+                    let (sender, receiver) = oneshot::channel::<ReferencesResult>();
+                    if response_senders.unbounded_send(sender).is_err() {
+                        return Ok(None);
+                    }
+                    match receiver.await {
+                        Ok(result) => result,
+                        Err(_) => Ok(None),
+                    }
+                }
+            });
+
+        trigger_find_all_references(&mut cx);
+        let stale_responder = response_receivers
+            .next()
+            .await
+            .expect("references request should reach the server");
+        cx.update_editor(|editor, window, cx| {
+            editor.insert("// edited\n", window, cx);
+        });
+        let buffer_uri = cx.buffer_lsp_url.clone();
+        stale_responder
+            .send(Ok(Some(references(buffer_uri, ABC_REFERENCES))))
+            .expect("send stale references");
+        cx.run_until_parked();
+
+        assert!(
+            active_popup(&mut cx).is_none(),
+            "a response for an edited buffer must not open a popup"
+        );
+        assert_eq!(tooltip_text(&mut cx), None);
+        assert_eq!(notification_count(&mut cx), 0);
+    }
+
+    #[allow(deprecated)]
+    fn document_symbol(
+        name: &str,
+        kind: lsp::SymbolKind,
+        start: lsp::Position,
+        end: lsp::Position,
+    ) -> lsp::DocumentSymbol {
+        lsp::DocumentSymbol {
+            name: name.to_string(),
+            detail: None,
+            kind,
+            tags: None,
+            deprecated: None,
+            range: lsp::Range::new(start, end),
+            selection_range: lsp::Range::new(start, end),
+            children: None,
+        }
+    }
+
+    #[gpui::test]
+    async fn test_usage_popup_resolves_symbol_kind_from_document_symbols_on_demand(
+        cx: &mut TestAppContext,
+    ) {
+        let capabilities = lsp::ServerCapabilities {
+            references_provider: Some(lsp::OneOf::Left(true)),
+            document_symbol_provider: Some(lsp::OneOf::Left(true)),
+            ..Default::default()
+        };
+        let mut cx = usage_cx(capabilities, cx).await;
+        cx.set_state(SOURCE);
+        set_references_handler(&cx, ABC_REFERENCES);
+        let document_symbol_requests = Arc::new(AtomicUsize::new(0));
+        let symbols_counter = document_symbol_requests.clone();
+        cx.lsp
+            .set_request_handler::<lsp::request::DocumentSymbolRequest, _, _>(move |_params, _| {
+                symbols_counter.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    Ok(Some(lsp::DocumentSymbolResponse::Nested(vec![
+                        document_symbol(
+                            "abc",
+                            lsp::SymbolKind::VARIABLE,
+                            lsp::Position::new(1, 8),
+                            lsp::Position::new(1, 11),
+                        ),
+                    ])))
+                }
+            });
+
+        trigger_find_all_references(&mut cx);
+
+        let popup = active_popup(&mut cx).expect("multiple usages should open the popup");
+        assert_eq!(
+            popup_summary(&popup, &mut cx).0.as_ref(),
+            "Variable abc Usages"
+        );
+        assert_eq!(document_symbol_requests.load(Ordering::SeqCst), 1);
+        assert_eq!(notification_count(&mut cx), 0);
+    }
 }

@@ -1219,7 +1219,11 @@ impl SettingsPageItem {
                     .when(bottom_border, |this| this.child(Divider::horizontal()))
                     .into_any_element()
             }
-            SettingsPageItem::SubPageLink(sub_page_link) => v_flex()
+            SettingsPageItem::SubPageLink(sub_page_link) => {
+                let (display_title, display_description) =
+                    sub_page_link_display_texts(sub_page_link);
+                let configure_label = tr!("Configure");
+                v_flex()
                 .group("setting-item")
                 .px_8()
                 .child(
@@ -1234,9 +1238,9 @@ impl SettingsPageItem {
                                 .relative()
                                 .w_full()
                                 .max_w_1_2()
-                                .child(Label::new(sub_page_link.title.clone()))
+                                .child(Label::new(display_title.clone()))
                                 .when_some(
-                                    sub_page_link.description.as_ref(),
+                                    display_description.as_ref(),
                                     |this, description| {
                                         this.child(
                                             Label::new(description.clone())
@@ -1249,9 +1253,9 @@ impl SettingsPageItem {
                         .child(
                             Button::new(
                                 ("sub-page".into(), sub_page_link.title.clone()),
-                                "Configure",
+                                configure_label.clone(),
                             )
-                            .aria_label(format!("Configure {}", sub_page_link.title))
+                            .aria_label(format!("{configure_label} {display_title}"))
                             .tab_index(0_isize)
                             .end_icon(
                                 Icon::new(IconName::ChevronRight)
@@ -1297,7 +1301,8 @@ impl SettingsPageItem {
                         )),
                 )
                 .when(bottom_border, |this| this.child(Divider::horizontal()))
-                .into_any_element(),
+                .into_any_element()
+            }
             SettingsPageItem::DynamicItem(DynamicItem {
                 discriminant: discriminant_setting_item,
                 pick_discriminant,
@@ -1355,7 +1360,10 @@ impl SettingsPageItem {
 
                 return content.into_any_element();
             }
-            SettingsPageItem::ActionLink(action_link) => v_flex()
+            SettingsPageItem::ActionLink(action_link) => {
+                let (display_title, display_description, display_button_text) =
+                    action_link_display_texts(action_link);
+                v_flex()
                 .group("setting-item")
                 .px_8()
                 .child(
@@ -1370,9 +1378,9 @@ impl SettingsPageItem {
                                 .relative()
                                 .w_full()
                                 .max_w_1_2()
-                                .child(Label::new(action_link.title.clone()))
+                                .child(Label::new(display_title.clone()))
                                 .when_some(
-                                    action_link.description.as_ref(),
+                                    display_description.as_ref(),
                                     |this, description| {
                                         this.child(
                                             Label::new(description.clone())
@@ -1385,7 +1393,7 @@ impl SettingsPageItem {
                         .child(
                             Button::new(
                                 ("action-link".into(), action_link.title.clone()),
-                                action_link.button_text.clone(),
+                                display_button_text,
                             )
                             .tab_index(0_isize)
                             .end_icon(
@@ -1404,7 +1412,8 @@ impl SettingsPageItem {
                         ),
                 )
                 .when(bottom_border, |this| this.child(Divider::horizontal()))
-                .into_any_element(),
+                .into_any_element()
+            }
         }
     }
 }
@@ -1418,6 +1427,59 @@ fn settings_text(source: &str) -> SharedString {
     translate_runtime_in("settings", source)
         .or_else(|| translate_runtime(source))
         .unwrap_or_else(|| source.into())
+}
+
+fn sub_page_link_display_texts(
+    sub_page_link: &SubPageLink,
+) -> (SharedString, Option<SharedString>) {
+    (
+        settings_text(sub_page_link.title.as_ref()),
+        sub_page_link
+            .description
+            .as_deref()
+            .map(settings_text),
+    )
+}
+
+fn action_link_display_texts(
+    action_link: &ActionLink,
+) -> (SharedString, Option<SharedString>, SharedString) {
+    (
+        settings_text(action_link.title.as_ref()),
+        action_link
+            .description
+            .as_deref()
+            .map(settings_text),
+        settings_text(action_link.button_text.as_ref()),
+    )
+}
+
+/// Original English terms plus their localized forms, so settings search keeps
+/// matching both English names and Chinese translations.
+fn link_search_terms(
+    page_title: &str,
+    header: &str,
+    title: &str,
+    description: Option<&str>,
+    button_text: Option<&str>,
+) -> Vec<SharedString> {
+    let mut terms = vec![
+        SharedString::from(page_title),
+        SharedString::from(header),
+        SharedString::from(title),
+        settings_text(page_title),
+        settings_text(header),
+        settings_text(title),
+    ];
+    if let Some(description) = description {
+        terms.push(SharedString::from(description));
+        terms.push(settings_text(description));
+    }
+    if let Some(button_text) = button_text {
+        terms.push(SharedString::from(button_text));
+        terms.push(settings_text(button_text));
+    }
+    terms
 }
 
 /// Settings dropdown labels come from `strum::VariantNames` and keep their own
@@ -2544,35 +2606,42 @@ impl SettingsWindow {
                     }
                     SettingsPageItem::SubPageLink(sub_page_link) => {
                         json_path = sub_page_link.json_path;
-                        let mut parts = vec![page.title, header_str, sub_page_link.title.as_ref()];
+                        let terms = link_search_terms(
+                            page.title,
+                            header_str,
+                            sub_page_link.title.as_ref(),
+                            sub_page_link.description.as_deref(),
+                            None,
+                        );
+                        let mut parts = terms.iter().map(SharedString::as_ref).collect::<Vec<_>>();
                         parts.extend(sub_page_link.search_aliases);
                         documents.push(SearchDocument {
                             id: key_index,
                             words: split_into_words(&parts),
                         });
-                        push_candidates(
-                            &mut fuzzy_match_candidates,
-                            key_index,
-                            sub_page_link.title.as_ref(),
-                        );
+                        for term in &terms {
+                            push_candidates(&mut fuzzy_match_candidates, key_index, term.as_ref());
+                        }
                         for alias in sub_page_link.search_aliases {
                             push_candidates(&mut fuzzy_match_candidates, key_index, alias);
                         }
                     }
                     SettingsPageItem::ActionLink(action_link) => {
+                        let terms = link_search_terms(
+                            page.title,
+                            header_str,
+                            action_link.title.as_ref(),
+                            action_link.description.as_deref(),
+                            Some(action_link.button_text.as_ref()),
+                        );
+                        let parts = terms.iter().map(SharedString::as_ref).collect::<Vec<_>>();
                         documents.push(SearchDocument {
                             id: key_index,
-                            words: split_into_words(&[
-                                page.title,
-                                header_str,
-                                action_link.title.as_ref(),
-                            ]),
+                            words: split_into_words(&parts),
                         });
-                        push_candidates(
-                            &mut fuzzy_match_candidates,
-                            key_index,
-                            action_link.title.as_ref(),
-                        );
+                        for term in &terms {
+                            push_candidates(&mut fuzzy_match_candidates, key_index, term.as_ref());
+                        }
                     }
                 }
                 push_candidates(&mut fuzzy_match_candidates, key_index, page.title);
@@ -8232,7 +8301,14 @@ mod project_settings_update_tests {
 
 #[cfg(test)]
 mod dropdown_i18n_tests {
-    use super::{dropdown_labels, settings_enum_text, settings_text};
+    use std::sync::Arc;
+
+    use gpui::SharedString;
+
+    use super::{
+        ActionLink, USER, action_link_display_texts, dropdown_labels, link_search_terms,
+        settings_enum_text, settings_text,
+    };
 
     fn assert_dropdown_labels<T: strum::VariantNames>(expected: &[&str]) {
         let labels = dropdown_labels::<T>(true);
@@ -8324,5 +8400,61 @@ mod dropdown_i18n_tests {
 
         assert_eq!(settings_text("Cursor").as_ref(), "光标");
         assert_eq!(settings_enum_text("Cursor").as_ref(), "Cursor");
+    }
+
+    #[test]
+    fn action_link_copy_and_search_terms_are_localized_in_chinese() {
+        i18n::init("zh-CN");
+
+        let keymap_link = ActionLink {
+            title: SharedString::from("Edit Keybindings"),
+            description: Some(SharedString::from(
+                "Customize keybindings in the keymap editor.",
+            )),
+            button_text: SharedString::from("Open Keymap"),
+            on_click: Arc::new(|_, _, _| {}),
+            files: USER,
+        };
+        let (title, description, button_text) = action_link_display_texts(&keymap_link);
+        assert_eq!(title.as_ref(), "编辑键位映射");
+        assert_eq!(
+            description.as_deref(),
+            Some("在键位映射编辑器中自定义键位绑定。")
+        );
+        assert_eq!(button_text.as_ref(), "打开键位映射");
+
+        let audio_link = ActionLink {
+            title: SharedString::from("Test Audio"),
+            description: Some(SharedString::from("Test your microphone and speaker setup")),
+            button_text: SharedString::from("Test Audio"),
+            on_click: Arc::new(|_, _, _| {}),
+            files: USER,
+        };
+        let (title, description, button_text) = action_link_display_texts(&audio_link);
+        assert_eq!(title.as_ref(), "测试音频");
+        assert_eq!(description.as_deref(), Some("测试麦克风和扬声器设置"));
+        assert_eq!(button_text.as_ref(), "测试音频");
+
+        let terms = link_search_terms(
+            "Keymap",
+            "Keybindings",
+            keymap_link.title.as_ref(),
+            keymap_link.description.as_deref(),
+            Some(keymap_link.button_text.as_ref()),
+        );
+        let terms: Vec<&str> = terms.iter().map(SharedString::as_ref).collect();
+        for expected in [
+            "Edit Keybindings",
+            "编辑键位映射",
+            "Customize keybindings in the keymap editor.",
+            "在键位映射编辑器中自定义键位绑定。",
+            "Open Keymap",
+            "打开键位映射",
+        ] {
+            assert!(
+                terms.contains(&expected),
+                "missing search term {expected:?} in {terms:?}"
+            );
+        }
     }
 }

@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, CursorStyle, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Size, Styled,
-    Window, canvas, div, point, px, size,
+    AnyElement, App, CursorStyle, DispatchPhase, Hsla, InteractiveElement, IntoElement,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, RenderOnce,
+    ScrollDelta, ScrollEvent, SharedString, Size, Styled, Window, canvas, div, point, px, size,
 };
 use ui::prelude::*;
 
@@ -129,6 +129,7 @@ impl RenderOnce for ZoomableImage {
                         .top(state.pan.y)
                         .w(content_width)
                         .h(content_height)
+                        .debug_selector(|| "zoomable-image-content".to_string())
                         .when_some(background, |this, color| this.bg(color))
                         .child(child),
                 )
@@ -153,10 +154,9 @@ impl RenderOnce for ZoomableImage {
         let scroll_notify = on_notify.clone();
         let mouse_down_states = states.clone();
         let mouse_down_notify = on_notify.clone();
-        let mouse_move_states = states.clone();
-        let mouse_move_notify = on_notify.clone();
-        let mouse_up_states = states.clone();
-        let mouse_up_link = on_link_click.clone();
+        let drag_notify = on_notify.clone();
+        let drag_link = on_link_click.clone();
+        let canvas_prepaint_states = states.clone();
         let canvas_states = states;
 
         viewport
@@ -207,18 +207,22 @@ impl RenderOnce for ZoomableImage {
                 cx.stop_propagation();
             })
             .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
-                if !can_pan {
-                    return;
-                }
-
                 if event.click_count >= 2 {
                     let mut state_map = mouse_down_states.borrow_mut();
-                    if let Some(state) = state_map.get_mut(&key) {
-                        state.reset();
+                    let Some(state) = state_map.get_mut(&key) else {
+                        return;
+                    };
+                    if state.zoom == 1.0 && state.pan == Point::default() {
+                        return;
                     }
+                    state.reset();
                     drop(state_map);
                     mouse_down_notify(cx);
                     cx.stop_propagation();
+                    return;
+                }
+
+                if !can_pan {
                     return;
                 }
 
@@ -229,47 +233,11 @@ impl RenderOnce for ZoomableImage {
                 drop(state_map);
                 cx.stop_propagation();
             })
-            .on_mouse_move(move |event, _window, cx| {
-                if !event.dragging() {
-                    return;
-                }
-
-                let mut state_map = mouse_move_states.borrow_mut();
-                let Some(state) = state_map.get_mut(&key) else {
-                    return;
-                };
-                let Some(base) = state.base_size else {
-                    return;
-                };
-                let Some(delta) = state.drag_to(event.position) else {
-                    return;
-                };
-                state.pan = point(state.pan.x + delta.x, state.pan.y + delta.y);
-                clamp_pan(state, base);
-                drop(state_map);
-
-                mouse_move_notify(cx);
-                cx.stop_propagation();
-            })
-            .on_mouse_up(MouseButton::Left, move |_event, window, cx| {
-                let moved = mouse_up_states
-                    .borrow_mut()
-                    .get_mut(&key)
-                    .and_then(ImageZoomState::finish_drag);
-                let Some(moved) = moved else {
-                    return;
-                };
-                cx.stop_propagation();
-
-                if !moved && let Some(link_click) = mouse_up_link.as_ref() {
-                    link_click(window, cx);
-                }
-            })
             .child(
                 canvas(
                     move |bounds, _window, _cx| {
                         if !is_scaled {
-                            let mut state_map = canvas_states.borrow_mut();
+                            let mut state_map = canvas_prepaint_states.borrow_mut();
                             let state = state_map.entry(key).or_default();
                             if state.base_size != Some(bounds.size) {
                                 state.base_size = Some(bounds.size);
@@ -277,7 +245,61 @@ impl RenderOnce for ZoomableImage {
                             }
                         }
                     },
-                    |_, _, _, _| {},
+                    move |viewport_bounds, _, window, _cx| {
+                        let move_states = canvas_states.clone();
+                        let move_notify = drag_notify.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+                            if phase != DispatchPhase::Bubble {
+                                return;
+                            }
+
+                            let mut state_map = move_states.borrow_mut();
+                            let Some(state) = state_map.get_mut(&key) else {
+                                return;
+                            };
+                            if state.drag.is_none() {
+                                return;
+                            }
+                            if event.pressed_button != Some(MouseButton::Left) {
+                                state.finish_drag();
+                                return;
+                            }
+                            let Some(base) = state.base_size else {
+                                return;
+                            };
+                            let Some(delta) = state.drag_to(event.position) else {
+                                return;
+                            };
+                            state.pan = point(state.pan.x + delta.x, state.pan.y + delta.y);
+                            clamp_pan(state, base);
+                            drop(state_map);
+
+                            move_notify(cx);
+                            cx.stop_propagation();
+                        });
+
+                        let up_states = canvas_states;
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                            if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                                return;
+                            }
+                            let moved = up_states
+                                .borrow_mut()
+                                .get_mut(&key)
+                                .and_then(ImageZoomState::finish_drag);
+                            let Some(moved) = moved else {
+                                return;
+                            };
+                            cx.stop_propagation();
+
+                            if !moved
+                                && viewport_bounds.contains(&event.position)
+                                && let Some(link_click) = drag_link.as_ref()
+                            {
+                                link_click(window, cx);
+                            }
+                        });
+                    },
                 )
                 .absolute()
                 .top_0()
@@ -326,7 +348,7 @@ mod interaction_tests {
         ScrollSource, StatefulInteractiveElement, Styled, TestAppContext, TouchPhase,
         VisualTestContext, Window, div, img, point, px, size,
     };
-    use markdown::{Markdown, MarkdownElement, MarkdownStyle};
+    use markdown::{Markdown, MarkdownElement, MarkdownOptions, MarkdownStyle};
     use util::ResultExt;
 
     use super::*;
@@ -717,6 +739,190 @@ mod interaction_tests {
     }
 
     #[gpui::test]
+    fn zoom_drag_continues_outside_the_viewport_and_ends_on_release(cx: &mut TestAppContext) {
+        let (cx, states) = add_interaction_view(2.0, cx);
+        states.borrow_mut().get_mut(&7).expect("image state").pan = point(px(-50.), px(-50.));
+
+        cx.simulate_event(MouseDownEvent {
+            position: point(px(50.), px(50.)),
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        for position in [point(px(160.), px(50.)), point(px(160.), px(80.))] {
+            cx.simulate_event(MouseMoveEvent {
+                position,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            });
+            cx.run_until_parked();
+        }
+
+        {
+            let state_map = states.borrow();
+            let state = state_map.get(&7).expect("image state");
+            assert_eq!(
+                state.pan,
+                point(px(0.), px(-20.)),
+                "dragging outside the viewport must keep panning the image"
+            );
+            assert!(
+                state.drag.is_some(),
+                "the drag should stay active until the button is released"
+            );
+        }
+
+        cx.simulate_event(MouseUpEvent {
+            position: point(px(160.), px(80.)),
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+        cx.run_until_parked();
+        {
+            let state_map = states.borrow();
+            let state = state_map.get(&7).expect("image state");
+            assert!(
+                state.drag.is_none(),
+                "releasing outside the viewport must finish the drag"
+            );
+        }
+
+        let pan_after_release = states.borrow().get(&7).expect("image state").pan;
+        cx.simulate_event(MouseDownEvent {
+            position: point(px(160.), px(160.)),
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseMoveEvent {
+            position: point(px(180.), px(170.)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        cx.simulate_event(MouseUpEvent {
+            position: point(px(180.), px(170.)),
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+        cx.run_until_parked();
+        let state = states.borrow().get(&7).copied().expect("image state");
+        assert_eq!(
+            state.pan, pan_after_release,
+            "a later drag elsewhere must not move the image after releasing outside"
+        );
+        assert!(state.drag.is_none());
+    }
+
+    #[gpui::test]
+    fn zoom_drag_ends_when_the_pressed_button_is_lost(cx: &mut TestAppContext) {
+        let (cx, states) = add_interaction_view(2.0, cx);
+        states.borrow_mut().get_mut(&7).expect("image state").pan = point(px(-50.), px(-50.));
+
+        cx.simulate_event(MouseDownEvent {
+            position: point(px(50.), px(50.)),
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseMoveEvent {
+            position: point(px(60.), px(60.)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            states.borrow().get(&7).expect("image state").pan,
+            point(px(-40.), px(-40.))
+        );
+
+        cx.simulate_event(MouseMoveEvent {
+            position: point(px(80.), px(80.)),
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        });
+        cx.run_until_parked();
+        {
+            let state_map = states.borrow();
+            let state = state_map.get(&7).expect("image state");
+            assert!(
+                state.drag.is_none(),
+                "a move without a pressed button must end the drag"
+            );
+            assert_eq!(state.pan, point(px(-40.), px(-40.)));
+        }
+
+        cx.simulate_event(MouseMoveEvent {
+            position: point(px(90.), px(90.)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            states.borrow().get(&7).expect("image state").pan,
+            point(px(-40.), px(-40.)),
+            "later pointer movement must not resume a drag whose button state was lost"
+        );
+    }
+
+    #[gpui::test]
+    fn double_click_resets_zoomed_out_images(cx: &mut TestAppContext) {
+        for zoom in [0.5, 0.1] {
+            let (visual_cx, states) = add_interaction_view(zoom, cx);
+            visual_cx.simulate_event(MouseDownEvent {
+                position: point(px(50.), px(50.)),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 2,
+                first_mouse: false,
+            });
+            visual_cx.simulate_event(MouseUpEvent {
+                position: point(px(50.), px(50.)),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 2,
+            });
+            visual_cx.run_until_parked();
+
+            let state = states.borrow().get(&7).copied().expect("image state");
+            assert_eq!(
+                state.zoom, 1.0,
+                "double click should reset a {zoom}x image to 100%"
+            );
+            assert_eq!(state.pan, Point::default());
+            assert!(state.drag.is_none());
+        }
+    }
+
+    #[gpui::test]
+    fn double_click_resets_an_offset_image_at_default_zoom(cx: &mut TestAppContext) {
+        let (cx, states) = add_interaction_view(1.0, cx);
+        states.borrow_mut().get_mut(&7).expect("image state").pan = point(px(-10.), px(-5.));
+        states.borrow_mut().get_mut(&7).expect("image state").zoom = 1.0;
+
+        cx.simulate_event(MouseDownEvent {
+            position: point(px(50.), px(50.)),
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.run_until_parked();
+
+        let state = states.borrow().get(&7).copied().expect("image state");
+        assert_eq!(state.zoom, 1.0);
+        assert_eq!(
+            state.pan,
+            Point::default(),
+            "an offset image should reset even when its zoom is already 100%"
+        );
+    }
+
+    #[gpui::test]
     fn zoom_wheel_step_is_smooth(cx: &mut TestAppContext) {
         let (cx, states) = add_interaction_view(1.0, cx);
 
@@ -737,12 +943,15 @@ mod interaction_tests {
         markdown: Entity<Markdown>,
         states: ImageZoomStates,
         image: Arc<RenderImage>,
+        background: Option<Hsla>,
     }
 
     impl Render for HighZoomMarkdownView {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             let states = self.states.clone();
+            let scale_states = states.clone();
             let image = self.image.clone();
+            let background = self.background;
 
             div().w(px(600.)).child(
                 MarkdownElement::new(self.markdown.clone(), MarkdownStyle::default())
@@ -756,7 +965,7 @@ mod interaction_tests {
                         ZoomableImage {
                             key: context.source_offset,
                             state,
-                            background: None,
+                            background,
                             child,
                             states: states.clone(),
                             on_notify: Rc::new(|_cx: &mut App| {}),
@@ -764,6 +973,13 @@ mod interaction_tests {
                             on_link_click: None,
                         }
                         .into_any_element()
+                    })
+                    .image_scale(move |source_offset| {
+                        scale_states
+                            .borrow()
+                            .get(&source_offset)
+                            .map(|state| state.zoom)
+                            .unwrap_or(1.0)
                     }),
             )
         }
@@ -803,6 +1019,7 @@ mod interaction_tests {
             markdown: cx.new(|cx| Markdown::new("![](diagram.svg)".into(), None, None, cx)),
             states: states.clone(),
             image,
+            background: None,
         });
         cx.run_until_parked();
 
@@ -841,6 +1058,7 @@ mod interaction_tests {
             markdown: cx.new(|cx| Markdown::new("![](diagram.svg)".into(), None, None, cx)),
             states: states.clone(),
             image,
+            background: None,
         });
         cx.run_until_parked();
 
@@ -851,5 +1069,248 @@ mod interaction_tests {
             image.size.width < px(200.),
             "a small wrapped image should not stretch to the preview width: image {image:?}"
         );
+    }
+
+    fn add_html_markdown_zoom_view<'a>(
+        source: &'static str,
+        image: Arc<RenderImage>,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<HighZoomMarkdownView>,
+        ImageZoomStates,
+        &'a mut VisualTestContext,
+    ) {
+        cx.update(|cx| {
+            if !cx.has_global::<settings::SettingsStore>() {
+                settings::init(cx);
+            }
+            if !cx.has_global::<theme::GlobalTheme>() {
+                theme_settings::init(theme::LoadThemes::JustBase, cx);
+            }
+        });
+        let states: ImageZoomStates = Rc::new(RefCell::new(HashMap::default()));
+        let (view, cx) = cx.add_window_view(|_, cx| HighZoomMarkdownView {
+            markdown: cx.new(|cx| {
+                Markdown::new_with_options(
+                    source.into(),
+                    None,
+                    None,
+                    MarkdownOptions {
+                        parse_html: true,
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            }),
+            states: states.clone(),
+            image,
+            background: Some(gpui::white()),
+        });
+        cx.run_until_parked();
+        (view, states, cx)
+    }
+
+    #[gpui::test]
+    fn html_images_with_explicit_pixel_dimensions_scale_with_zoom(cx: &mut TestAppContext) {
+        let image = cx.update(|cx| {
+            cx.svg_renderer()
+                .render_single_frame(
+                    br#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"></svg>"#,
+                    1.0,
+                )
+                .expect("test svg should render")
+        });
+
+        for (source, case) in [
+            (r#"<img src="diagram.svg" width="240">"#, "width only"),
+            (r#"<img src="diagram.svg" height="120">"#, "height only"),
+            (
+                r#"<img src="diagram.svg" width="240" height="120">"#,
+                "width and height",
+            ),
+        ] {
+            let (view, states, cx) = add_html_markdown_zoom_view(source, image.clone(), cx);
+            let key = {
+                let state_map = states.borrow();
+                assert_eq!(state_map.len(), 1, "{case}: expected one image zoom state");
+                let (&key, state) = state_map.iter().next().expect("image zoom state");
+                assert_eq!(
+                    state.base_size,
+                    Some(size(px(240.), px(120.))),
+                    "{case}: explicit pixel dimensions should define the base size"
+                );
+                key
+            };
+            let image_bounds = cx
+                .debug_bounds("markdown_image_0")
+                .expect("image should be rendered");
+            assert_eq!(
+                image_bounds.size,
+                size(px(240.), px(120.)),
+                "{case}: explicit dimensions at 100% must stay unchanged"
+            );
+
+            for (zoom, pan, expected_size) in [
+                (2.0, point(px(0.), px(0.)), size(px(480.), px(240.))),
+                (0.5, point(px(60.), px(30.)), size(px(120.), px(60.))),
+            ] {
+                {
+                    let mut state_map = states.borrow_mut();
+                    let state = state_map.get_mut(&key).expect("image zoom state");
+                    state.zoom = zoom;
+                    state.pan = pan;
+                }
+                view.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+
+                let background_bounds = cx
+                    .debug_bounds("zoomable-image-content")
+                    .expect("zoomed content box should be rendered");
+                let image_bounds = cx
+                    .debug_bounds("markdown_image_0")
+                    .expect("zoomed image should be rendered");
+                assert_eq!(
+                    image_bounds.size, expected_size,
+                    "{case} at {zoom}x: the image should scale with the zoom content box"
+                );
+                assert_eq!(
+                    background_bounds, image_bounds,
+                    "{case} at {zoom}x: the SVG background box should align with the image"
+                );
+            }
+
+            states
+                .borrow_mut()
+                .get_mut(&key)
+                .expect("image zoom state")
+                .reset();
+            view.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            let image_bounds = cx
+                .debug_bounds("markdown_image_0")
+                .expect("reset image should be rendered");
+            assert_eq!(
+                image_bounds.size,
+                size(px(240.), px(120.)),
+                "{case}: resetting zoom should restore the explicit dimensions"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn percentage_dimensions_follow_the_zoom_content_box(cx: &mut TestAppContext) {
+        let image = cx.update(|cx| {
+            cx.svg_renderer()
+                .render_single_frame(
+                    br#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"></svg>"#,
+                    1.0,
+                )
+                .expect("test svg should render")
+        });
+        for (source, base_size) in [
+            (
+                r#"<img src="diagram.svg" height="50%">"#,
+                size(px(200.), px(100.)),
+            ),
+            (
+                r#"<img src="diagram.svg" width="50%">"#,
+                size(px(200.), px(100.)),
+            ),
+            (
+                r#"<img src="diagram.svg" width="240" height="50%">"#,
+                size(px(240.), px(120.)),
+            ),
+            (
+                r#"<img src="diagram.svg" width="50%" height="120">"#,
+                size(px(240.), px(120.)),
+            ),
+            (
+                r#"<img src="diagram.svg" height="100%">"#,
+                size(px(200.), px(100.)),
+            ),
+            (
+                r#"<img src="diagram.svg" width="50%" height="50%">"#,
+                size(px(200.), px(100.)),
+            ),
+        ] {
+            let (view, states, cx) = add_html_markdown_zoom_view(source, image.clone(), cx);
+            let key = {
+                let state_map = states.borrow();
+                assert_eq!(
+                    state_map.len(),
+                    1,
+                    "{source}: expected one image zoom state"
+                );
+                let (&key, state) = state_map.iter().next().expect("image zoom state");
+                assert_eq!(
+                    state.base_size,
+                    Some(base_size),
+                    "{source}: percentage images should use their intrinsic layout as the base size"
+                );
+                key
+            };
+            let image_bounds = cx
+                .debug_bounds("markdown_image_0")
+                .expect("image should be rendered");
+            assert_eq!(
+                image_bounds.size, base_size,
+                "{source}: intrinsic dimensions at 100% must stay unchanged"
+            );
+
+            for (zoom, pan, expected_size) in [
+                (
+                    2.0,
+                    point(px(0.), px(0.)),
+                    size(base_size.width * 2.0, base_size.height * 2.0),
+                ),
+                (
+                    0.5,
+                    point(
+                        (base_size.width - base_size.width * 0.5) / 2.0,
+                        (base_size.height - base_size.height * 0.5) / 2.0,
+                    ),
+                    size(base_size.width * 0.5, base_size.height * 0.5),
+                ),
+            ] {
+                {
+                    let mut map = states.borrow_mut();
+                    let state = map.get_mut(&key).unwrap();
+                    state.zoom = zoom;
+                    state.pan = pan;
+                }
+                view.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+
+                let background_bounds = cx
+                    .debug_bounds("zoomable-image-content")
+                    .expect("zoomed content box should be rendered");
+                let image_bounds = cx
+                    .debug_bounds("markdown_image_0")
+                    .expect("zoomed image should be rendered");
+                assert_eq!(
+                    image_bounds.size, expected_size,
+                    "{source} at {zoom}x: percentage images should scale with the zoom content box"
+                );
+                assert_eq!(
+                    background_bounds, image_bounds,
+                    "{source} at {zoom}x: the SVG background box should align with the image"
+                );
+            }
+
+            states
+                .borrow_mut()
+                .get_mut(&key)
+                .expect("image zoom state")
+                .reset();
+            view.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            let image_bounds = cx
+                .debug_bounds("markdown_image_0")
+                .expect("reset image should be rendered");
+            assert_eq!(
+                image_bounds.size, base_size,
+                "{source}: resetting zoom should restore the base dimensions"
+            );
+        }
     }
 }

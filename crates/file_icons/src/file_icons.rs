@@ -100,16 +100,21 @@ impl FileIcons {
     }
 
     pub fn get_icon_for_type(&self, typ: &str, cx: &App) -> Option<SharedString> {
-        fn get_icon_for_type(icon_theme: &Arc<IconTheme>, typ: &str) -> Option<SharedString> {
-            icon_theme
-                .file_icons
-                .get(typ)
-                .map(|icon_definition| icon_definition.path.clone())
+        let icon_theme = GlobalTheme::icon_theme(cx);
+        if let Some(icon_definition) = icon_theme.file_icons.get(typ) {
+            return Some(icon_definition.path.clone());
         }
 
-        get_icon_for_type(GlobalTheme::icon_theme(cx), typ).or_else(|| {
-            Self::default_icon_theme(cx).and_then(|icon_theme| get_icon_for_type(&icon_theme, typ))
-        })
+        // The built-in theme keeps the historical `None` result for unknown
+        // types so callers can fall back to their own dedicated icons. Only an
+        // external theme may fall back to its own default file icon.
+        if icon_theme.name.as_ref() == theme::DEFAULT_ICON_THEME_NAME {
+            return None;
+        }
+        icon_theme
+            .file_icons
+            .get("default")
+            .map(|icon_definition| icon_definition.path.clone())
     }
 
     pub fn get_folder_icon(expanded: bool, path: &Path, cx: &App) -> Option<SharedString> {
@@ -374,6 +379,182 @@ mod tests {
                     "unexpected icon for {file}"
                 );
             }
+        });
+    }
+
+    #[gpui::test]
+    fn test_default_icon_theme_unknown_types_stay_unresolved(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            theme::init(theme::LoadThemes::JustBase, cx);
+        });
+
+        cx.update(|cx| {
+            for typ in ["bash", "jupyter", "sh", "unknown-language"] {
+                assert_eq!(
+                    FileIcons::get(cx).get_icon_for_type(typ, cx),
+                    None,
+                    "the built-in theme must let callers provide their own {typ} fallback"
+                );
+            }
+            assert_eq!(
+                FileIcons::get(cx).get_icon_for_type("rust", cx),
+                Some("icons/color/file_icons/rust.svg".into())
+            );
+            assert_eq!(
+                FileIcons::get(cx).get_icon_for_type("default", cx),
+                Some("icons/color/file_icons/default.svg".into())
+            );
+        });
+    }
+
+    const EXTERNAL_TEST_ICON_THEMES: &[u8] = br#"{
+        "name": "External Test Family",
+        "author": "Test",
+        "themes": [
+            {
+                "name": "External Json Only",
+                "appearance": "dark",
+                "directory_icons": {
+                    "collapsed": "folders/folder.svg",
+                    "expanded": "folders/folder_open.svg"
+                },
+                "file_icons": {
+                    "default": { "path": "files/default.svg" },
+                    "json": { "path": "files/json.svg" },
+                    "rust": { "path": "files/rust.svg" }
+                }
+            },
+            {
+                "name": "External Minimal",
+                "appearance": "dark",
+                "file_icons": {
+                    "json": { "path": "files/json.svg" }
+                }
+            }
+        ]
+    }"#;
+
+    fn external_icon_path(relative: &str) -> SharedString {
+        Path::new("external/icons")
+            .join(relative)
+            .to_string_lossy()
+            .into_owned()
+            .into()
+    }
+
+    #[gpui::test]
+    fn test_external_icon_theme_does_not_fall_back_to_colored_default_icons(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            theme::init(theme::LoadThemes::JustBase, cx);
+        });
+        let registry = cx.update(|cx| ThemeRegistry::global(cx));
+        registry
+            .load_icon_theme(
+                Path::new("external/icon_themes/theme.json"),
+                Path::new("external/icons"),
+                EXTERNAL_TEST_ICON_THEMES.to_vec(),
+            )
+            .expect("external icon theme fixture should load");
+        let external = registry
+            .get_icon_theme("External Json Only")
+            .expect("external theme should be registered");
+        let json_icon = external_icon_path("files/json.svg");
+        let rust_icon = external_icon_path("files/rust.svg");
+        let default_icon = external_icon_path("files/default.svg");
+        let generic_folder = external_icon_path("folders/folder.svg");
+
+        cx.update(|cx| {
+            GlobalTheme::update_icon_theme(cx, external.clone());
+
+            for file in [
+                "package.json",
+                "pom.xml",
+                "build.ps1",
+                "app.properties",
+                "spec.pdf",
+                "data.xml",
+                "archive.zip",
+                "notes.txt",
+                "Makefile",
+                "tsconfig.json",
+                "unknown.extension",
+            ] {
+                let icon = FileIcons::get_icon(Path::new(file), cx)
+                    .unwrap_or_else(|| panic!("external theme should resolve {file}"));
+                assert!(
+                    !icon.starts_with("icons/color/"),
+                    "external theme must not resolve {file} to built-in colored icon {icon}"
+                );
+            }
+
+            assert_eq!(
+                FileIcons::get_icon(Path::new("package.json"), cx),
+                Some(json_icon.clone()),
+                "package.json should use the external theme's own json icon"
+            );
+            assert_eq!(
+                FileIcons::get_icon(Path::new("data.jsonc"), cx),
+                Some(json_icon.clone())
+            );
+            assert_eq!(
+                FileIcons::get_icon(Path::new("main.rs"), cx),
+                Some(rust_icon.clone()),
+                "defined external icon keys may use inherited default suffix associations"
+            );
+            assert_eq!(
+                FileIcons::get(cx).get_icon_for_type("unknown-language", cx),
+                Some(default_icon.clone()),
+                "an external theme should fall back to its own default icon for unknown types"
+            );
+            for file in [
+                "pom.xml",
+                "build.ps1",
+                "app.properties",
+                "spec.pdf",
+                "archive.zip",
+                "Makefile",
+                "unknown.extension",
+            ] {
+                assert_eq!(
+                    FileIcons::get_icon(Path::new(file), cx),
+                    Some(default_icon.clone()),
+                    "{file} should only use the external theme's default icon"
+                );
+            }
+            assert_eq!(
+                FileIcons::get_folder_icon(false, Path::new("src"), cx),
+                Some(generic_folder.clone()),
+                "named folders should fall back to the external theme's generic folder"
+            );
+            assert_eq!(
+                FileIcons::get_folder_icon(true, Path::new("src"), cx),
+                Some(external_icon_path("folders/folder_open.svg")),
+            );
+        });
+
+        let minimal = registry
+            .get_icon_theme("External Minimal")
+            .expect("minimal external theme should be registered");
+        cx.update(|cx| {
+            GlobalTheme::update_icon_theme(cx, minimal);
+            assert_eq!(
+                FileIcons::get_icon(Path::new("package.json"), cx),
+                Some(json_icon.clone())
+            );
+            for file in ["main.rs", "pom.xml", "unknown.extension"] {
+                let icon = FileIcons::get_icon(Path::new(file), cx);
+                assert!(
+                    icon.is_none(),
+                    "{file} must not fall back to built-in colored icons when the external theme lacks the key: {icon:?}"
+                );
+            }
+            assert_eq!(
+                FileIcons::get(cx).get_icon_for_type("unknown-language", cx),
+                None,
+                "an external theme without a default icon must not borrow the built-in default"
+            );
         });
     }
 }

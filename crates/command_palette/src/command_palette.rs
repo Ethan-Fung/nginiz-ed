@@ -2,7 +2,7 @@ mod command_palette_settings;
 mod persistence;
 
 use std::{
-    cmp::{self, Reverse},
+    cmp::{self, Ordering, Reverse},
     collections::{HashMap, VecDeque},
     sync::Arc,
     time::Duration,
@@ -615,71 +615,26 @@ impl PickerDelegate for CommandPaletteDelegate {
                 }
                 commands.sort_by_key(|command| (Reverse(command.usage), command.name.clone()));
 
-                let match_options = || fuzzy_nucleo::StringMatchOptions {
-                    max_results: fuzzy_nucleo::MaxResults::limit::<10_000>(),
-                    ..Default::default()
-                };
-
-                let candidates = commands
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, command)| StringMatchCandidate::new(ix, &command.name))
-                    .collect::<Vec<_>>();
-
-                let mut matches = fuzzy_nucleo::match_strings_async(
-                    &candidates,
-                    &query,
-                    match_options(),
-                    executor.clone(),
-                )
-                .await;
-
-                // English search aliases: a Chinese query never matches them, so
-                // only run the second pass for ASCII queries.
-                if !query.is_empty() && query.is_ascii() {
-                    let english_candidates = commands
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, command)| command.search_name != command.name)
-                        .map(|(ix, command)| StringMatchCandidate::new(ix, &command.search_name))
-                        .collect::<Vec<_>>();
-
-                    if !english_candidates.is_empty() {
-                        let english_matches = fuzzy_nucleo::match_strings_async(
-                            &english_candidates,
-                            &query,
-                            match_options(),
-                            executor,
-                        )
-                        .await;
-
-                        for english_match in english_matches {
-                            match matches.iter_mut().find(|existing| {
-                                existing.candidate_id == english_match.candidate_id
-                            }) {
-                                Some(existing) if english_match.score > existing.score => {
-                                    existing.score = english_match.score;
-                                    existing.positions = english_match.positions;
-                                    existing.string = english_match.string;
-                                }
-                                Some(_) => {}
-                                None => matches.push(english_match),
-                            }
-                        }
-                    }
-                }
-
                 let used_commands = commands
                     .iter()
                     .take_while(|command| command.usage.is_some())
                     .count();
-                matches.sort_by_key(|string_match| {
-                    if string_match.candidate_id < used_commands {
-                        string_match.candidate_id
-                    } else {
-                        usize::MAX
-                    }
-                });
+                let names = commands
+                    .iter()
+                    .map(|command| command.name.clone())
+                    .collect::<Vec<_>>();
+                let search_names = commands
+                    .iter()
+                    .map(|command| command.search_name.clone())
+                    .collect::<Vec<_>>();
+                let matches = find_command_matches(
+                    names,
+                    search_names,
+                    &query,
+                    used_commands,
+                    &executor,
+                )
+                .await;
 
                 let intercept_result = if is_zed_link {
                     CommandInterceptResult {
@@ -845,7 +800,7 @@ impl PickerDelegate for CommandPaletteDelegate {
                                 .when(command.usage.is_some(), |this| {
                                     this.child(Self::render_history_button(
                                         ix,
-                                        command.name.clone(),
+                                        command.search_name.clone(),
                                         cx,
                                     ))
                                 }),
@@ -906,6 +861,99 @@ impl PickerDelegate for CommandPaletteDelegate {
                 .into_any(),
         )
     }
+}
+
+fn merge_english_matches(matches: &mut Vec<StringMatch>, english_matches: Vec<StringMatch>) {
+    for english_match in english_matches {
+        match matches
+            .iter_mut()
+            .find(|existing| existing.candidate_id == english_match.candidate_id)
+        {
+            Some(existing) if english_match.score > existing.score => {
+                existing.score = english_match.score;
+                existing.positions = english_match.positions;
+                existing.string = english_match.string;
+            }
+            Some(_) => {}
+            None => matches.push(english_match),
+        }
+    }
+}
+
+/// Ranks matches after the Chinese display name and English alias passes have
+/// been merged. Used commands stay in a stable prefix in recency order; the
+/// remaining commands are ordered by their best score with a deterministic
+/// candidate-id tie-break.
+fn rank_command_matches(
+    matches: &mut Vec<StringMatch>,
+    english_matches: Vec<StringMatch>,
+    used_commands: usize,
+) {
+    merge_english_matches(matches, english_matches);
+    matches.sort_by(|left, right| {
+        let left_used = left.candidate_id < used_commands;
+        let right_used = right.candidate_id < used_commands;
+        match (left_used, right_used) {
+            (true, true) => left.candidate_id.cmp(&right.candidate_id),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (false, false) => right
+                .score
+                .total_cmp(&left.score)
+                .then_with(|| left.candidate_id.cmp(&right.candidate_id)),
+        }
+    });
+}
+
+async fn find_command_matches(
+    names: Vec<SharedString>,
+    search_names: Vec<SharedString>,
+    query: &str,
+    used_commands: usize,
+    executor: &gpui::BackgroundExecutor,
+) -> Vec<StringMatch> {
+    let match_options = || fuzzy_nucleo::StringMatchOptions {
+        max_results: fuzzy_nucleo::MaxResults::limit::<10_000>(),
+        ..Default::default()
+    };
+
+    let candidates = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| StringMatchCandidate::new(index, name))
+        .collect::<Vec<_>>();
+
+    let mut matches = fuzzy_nucleo::match_strings_async(
+        &candidates,
+        query,
+        match_options(),
+        executor.clone(),
+    )
+    .await;
+
+    // English search aliases: a Chinese query never matches them, so only run
+    // the second pass for ASCII queries.
+    let mut english_matches = Vec::new();
+    if !query.is_empty() && query.is_ascii() {
+        let mut english_candidates = Vec::new();
+        for (index, search_name) in search_names.iter().enumerate() {
+            if search_name != &names[index] {
+                english_candidates.push(StringMatchCandidate::new(index, search_name));
+            }
+        }
+        if !english_candidates.is_empty() {
+            english_matches = fuzzy_nucleo::match_strings_async(
+                &english_candidates,
+                query,
+                match_options(),
+                executor.clone(),
+            )
+            .await;
+        }
+    }
+
+    rank_command_matches(&mut matches, english_matches, used_commands);
+    matches
 }
 
 pub fn humanize_action_name(name: &str) -> String {
@@ -1888,5 +1936,82 @@ mod tests {
         palette.read_with(cx, |palette, cx| {
             assert_eq!(palette.query(cx), "");
         });
+    }
+
+    #[test]
+    fn rank_command_matches_merges_scores_and_keeps_used_prefix() {
+        fn matched(candidate_id: usize, string: &str, score: f64) -> StringMatch {
+            StringMatch {
+                candidate_id,
+                score,
+                positions: vec![0],
+                string: SharedString::from(string),
+            }
+        }
+
+        let mut matches = vec![
+            matched(1, "used older", 500.0),
+            matched(2, "中文低分命中", 40.0),
+            matched(3, "中文九十", 90.0),
+            matched(0, "used recent", 10.0),
+            matched(4, "中文九十并列", 90.0),
+        ];
+        let english_matches = vec![
+            matched(5, "git: alias only", 110.0),
+            matched(2, "git: best alias", 130.0),
+            matched(3, "git: lower than chinese", 20.0),
+        ];
+
+        rank_command_matches(&mut matches, english_matches, 2);
+
+        let order: Vec<usize> = matches.iter().map(|entry| entry.candidate_id).collect();
+        assert_eq!(order, vec![0, 1, 2, 5, 3, 4]);
+        assert_eq!(matches[2].score, 130.0);
+        assert_eq!(matches[2].string, "git: best alias");
+        assert_eq!(matches[2].positions, vec![0]);
+        assert_eq!(matches[3].score, 110.0);
+        assert_eq!(matches[3].string, "git: alias only");
+        assert_eq!(matches[4].score, 90.0);
+        assert_eq!(matches[4].string, "中文九十");
+        assert_eq!(matches[5].score, 90.0);
+    }
+
+    #[gpui::test]
+    async fn localized_command_matches_rank_english_alias_by_final_score(
+        cx: &mut TestAppContext,
+    ) {
+        let commands = vec![
+            Command {
+                name: SharedString::from("很长的中文名称g包含i零散t字母"),
+                search_name: SharedString::from("editor: scattered"),
+                action: Toggle.boxed_clone(),
+                usage: None,
+            },
+            Command {
+                name: SharedString::from("编辑器：前往行"),
+                search_name: SharedString::from("git: jump to line"),
+                action: Toggle.boxed_clone(),
+                usage: None,
+            },
+        ];
+        let executor = cx.background_executor.clone();
+        let names = commands
+            .iter()
+            .map(|command| command.name.clone())
+            .collect();
+        let search_names = commands
+            .iter()
+            .map(|command| command.search_name.clone())
+            .collect();
+        let matches = find_command_matches(names, search_names, "git", 0, &executor).await;
+
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0].candidate_id, 1);
+        assert_eq!(matches[0].string, "git: jump to line");
+        assert_eq!(matches[1].candidate_id, 0);
+        assert!(
+            matches[0].score > matches[1].score,
+            "strong English alias should outrank the weak Chinese-name match: {matches:?}"
+        );
     }
 }

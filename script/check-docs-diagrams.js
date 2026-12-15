@@ -23,6 +23,8 @@ const path = require("node:path");
 const repoRoot = path.resolve(__dirname, "..");
 const docsRoot = path.join(repoRoot, "e-stack-docs");
 const render = process.argv.includes("--render");
+const javaToolFailurePattern =
+  /Unable to access jarfile|Invalid or corrupt jarfile|Could not find or load main class|UnsupportedClassVersionError|Could not create the Java Virtual Machine|Error occurred during initialization of VM|OutOfMemoryError|Exception in thread "main"/i;
 
 if (!fs.existsSync(docsRoot)) {
   console.error(`找不到文档树：${docsRoot}`);
@@ -56,13 +58,49 @@ if (render) {
     const check = spawnSync(java, ["-jar", jar, "--check-syntax", "--stop-on-error", puml], {
       encoding: "utf8",
     });
+    if (check.error || check.signal || check.status === null) {
+      const diagnostic = [check.error?.message, check.signal ? `signal=${check.signal}` : null]
+        .filter(Boolean)
+        .join("; ");
+      const output = [check.stderr, check.stdout]
+        .filter((part) => typeof part === "string" && part.trim())
+        .join("\n");
+      console.error(
+        `无法判定：无法执行 PlantUML 语法校验（java=${java}，${diagnostic || "没有退出状态"}）：${path.relative(repoRoot, puml)}` +
+          (output ? `\n${output}` : ""),
+      );
+      process.exit(2);
+    }
     if (check.status !== 0) {
-      problems.push(`语法校验失败（exit ${check.status}）：${path.relative(repoRoot, puml)}\n${check.stderr || check.stdout}`);
+      const output = [check.stderr, check.stdout]
+        .filter((part) => typeof part === "string" && part.trim())
+        .join("\n");
+      if (check.status !== 1 || javaToolFailurePattern.test(output)) {
+        console.error(
+          `无法判定：PlantUML 语法校验异常退出（exit ${check.status}）：${path.relative(repoRoot, puml)}` +
+            (output ? `\n${output}` : ""),
+        );
+        process.exit(2);
+      }
+      problems.push(`语法校验失败（exit ${check.status}）：${path.relative(repoRoot, puml)}` + (output ? `\n${output}` : ""));
       continue;
     }
-    execFileSync(java, ["-jar", jar, "-tsvg", "--no-error-image", puml, "-o", path.dirname(puml)], {
-      stdio: "pipe",
-    });
+    try {
+      execFileSync(java, ["-jar", jar, "-tsvg", "--no-error-image", puml, "-o", path.dirname(puml)], {
+        stdio: "pipe",
+      });
+    } catch (error) {
+      const stderr = typeof error.stderr === "string" ? error.stderr.trim() : "";
+      const stdout = typeof error.stdout === "string" ? error.stdout.trim() : "";
+      const detail = [stderr, stdout].filter(Boolean).join("\n");
+      const exit = error.status === undefined || error.status === null ? "null" : error.status;
+      const reason = error.signal ? `signal=${error.signal}` : error.message;
+      console.error(
+        `无法判定：PlantUML 渲染异常（exit ${exit}，${reason}）：${path.relative(repoRoot, puml)}` +
+          (detail ? `\n${detail}` : ""),
+      );
+      process.exit(2);
+    }
   }
 }
 

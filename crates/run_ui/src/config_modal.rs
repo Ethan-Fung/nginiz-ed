@@ -1,11 +1,13 @@
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use editor::{Editor, EditorEvent};
 use gpui::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    App, Context, DismissEvent, Entity, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement,
     ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
     Styled, Subscription, Window, div, px,
 };
@@ -26,22 +28,173 @@ use crate::run_icons::{
     type_icon, type_icon_path,
 };
 
+pub(crate) type ConfigIo<T> =
+    Pin<Box<dyn Future<Output = anyhow::Result<T>> + Send + 'static>>;
+
+/// The asynchronous file operations the configuration dialog depends on. It is
+/// a narrow seam so tests can hold reads, scans and writes in flight; production
+/// always goes through the project filesystem.
+pub(crate) trait ConfigStorage: Send + Sync + 'static {
+    fn load(&self, path: PathBuf) -> ConfigIo<String>;
+    fn write(&self, path: PathBuf, content: Vec<u8>) -> ConfigIo<()>;
+    fn scan_modules(&self, root: PathBuf, maven_root: String) -> ConfigIo<Vec<SharedString>>;
+}
+
+struct FsStorage {
+    fs: Arc<dyn Fs>,
+}
+
+impl ConfigStorage for FsStorage {
+    fn load(&self, path: PathBuf) -> ConfigIo<String> {
+        let fs = self.fs.clone();
+        Box::pin(async move { fs.load(&path).await })
+    }
+
+    fn write(&self, path: PathBuf, content: Vec<u8>) -> ConfigIo<()> {
+        let fs = self.fs.clone();
+        Box::pin(async move { fs.write(&path, &content).await })
+    }
+
+    fn scan_modules(&self, root: PathBuf, maven_root: String) -> ConfigIo<Vec<SharedString>> {
+        Box::pin(async move { Ok(scan_maven_modules(&root, &maven_root)) })
+    }
+}
+
+struct WriteTurn {
+    state: Mutex<WriteTurnState>,
+}
+
+struct WriteTurnState {
+    completed: bool,
+    wakers: Vec<std::task::Waker>,
+}
+
+impl WriteTurn {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(WriteTurnState {
+                completed: false,
+                wakers: Vec::new(),
+            }),
+        })
+    }
+
+    fn complete(&self) {
+        let wakers = {
+            let mut state = self.state.lock().expect("write queue turn lock");
+            if state.completed {
+                return;
+            }
+            state.completed = true;
+            std::mem::take(&mut state.wakers)
+        };
+        for waker in wakers {
+            waker.wake();
+        }
+    }
+
+    fn wait(self: &Arc<Self>) -> WriteTurnFuture {
+        WriteTurnFuture {
+            turn: Arc::clone(self),
+        }
+    }
+}
+
+struct WriteTurnFuture {
+    turn: Arc<WriteTurn>,
+}
+
+impl Future for WriteTurnFuture {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+        let mut state = self.turn.state.lock().expect("write queue turn lock");
+        if state.completed {
+            std::task::Poll::Ready(())
+        } else {
+            state.wakers.push(cx.waker().clone());
+            std::task::Poll::Pending
+        }
+    }
+}
+
+struct WriteTurnGuard {
+    lane: WriteLane,
+    turn: Arc<WriteTurn>,
+}
+
+impl Drop for WriteTurnGuard {
+    fn drop(&mut self) {
+        self.turn.complete();
+        let Some(lanes) = WRITE_LANES.get() else {
+            return;
+        };
+        let mut lanes = lanes.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if lanes
+            .get(&self.lane)
+            .is_some_and(|current| Arc::ptr_eq(current, &self.turn))
+        {
+            lanes.remove(&self.lane);
+        }
+    }
+}
+
+pub(crate) type WriteLane = (std::thread::ThreadId, EntityId);
+
+static WRITE_LANES: OnceLock<Mutex<HashMap<WriteLane, Arc<WriteTurn>>>> = OnceLock::new();
+
+/// Chains each save behind the previous save for the same workspace. A form
+/// that was cancelled can be reopened while its old write is still running,
+/// and the replacement's save must not race or get overwritten by it.
+fn enqueue_write_turn(lane: WriteLane) -> (Option<Arc<WriteTurn>>, WriteTurnGuard) {
+    let new_turn = WriteTurn::new();
+    let lanes = WRITE_LANES.get_or_init(|| Mutex::new(HashMap::new()));
+    let previous = {
+        let mut lanes = lanes.lock().expect("write lanes lock");
+        lanes.insert(lane, Arc::clone(&new_turn))
+    };
+    (
+        previous,
+        WriteTurnGuard {
+            lane,
+            turn: new_turn,
+        },
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn write_lane_is_registered_for_test(service: &Entity<RunService>) -> bool {
+    let lane = (std::thread::current().id(), service.entity_id());
+    WRITE_LANES.get().is_some_and(|lanes| {
+        lanes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(&lane)
+    })
+}
+
 pub struct RunConfigForm {
     load_error: Option<SharedString>,
     entries: Vec<RunConfigEntry>,
     selected: usize,
-    baseline: Value,
+    baseline: FormSnapshot,
     debug_labels: Vec<SharedString>,
     scripts: Vec<SharedString>,
+    scripts_key: String,
     scripts_error: Option<SharedString>,
     scripts_cache: HashMap<String, Vec<SharedString>>,
+    scripts_generation: u64,
     modules: Vec<SharedString>,
+    modules_key: String,
     modules_error: Option<SharedString>,
     modules_cache: HashMap<String, Vec<SharedString>>,
+    modules_generation: u64,
     root: PathBuf,
     error: Option<SharedString>,
+    saving: bool,
+    save_generation: u64,
     path: PathBuf,
-    fs: Arc<dyn Fs>,
+    storage: Arc<dyn ConfigStorage>,
     service: Entity<RunService>,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -76,6 +229,22 @@ struct RunConfigEntry {    kind: RunType,
     build_before_run: bool,
     allow_concurrent_runs: bool,
     raw: Map<String, Value>,
+}
+
+#[derive(Clone, PartialEq)]
+struct EntrySnapshot {
+    editors: Vec<String>,
+    kind: RunType,
+    package_manager: NpmPackageManager,
+    launch_mode: LaunchMode,
+    build_before_run: bool,
+    allow_concurrent_runs: bool,
+    raw: Map<String, Value>,
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct FormSnapshot {
+    entries: Vec<EntrySnapshot>,
 }
 
 const KNOWN_KEYS: [&str; 20] = [
@@ -168,77 +337,101 @@ impl RunConfigEntry {
 
         Self {
             kind,
-            label: editor(text_field(value, "label"), "Name", false, window, cx),
-            command: editor(text_field(value, "command"), "Command", false, window, cx),
+            label: editor(
+                text_field(value, "label"),
+                i18n::tr!("Name"),
+                false,
+                window,
+                cx,
+            ),
+            command: editor(
+                text_field(value, "command"),
+                i18n::tr!("Command"),
+                false,
+                window,
+                cx,
+            ),
             args: editor(
                 args_text(value),
-                "Arguments, one per line",
+                i18n::tr!("Arguments, one per line"),
                 true,
                 window,
                 cx,
             ),
-            cwd: editor(text_field(value, "cwd"), "Working Directory", false, window, cx),
+            cwd: editor(
+                text_field(value, "cwd"),
+                i18n::tr!("Working Directory"),
+                false,
+                window,
+                cx,
+            ),
             env: editor(
                 env_text(value),
-                "KEY=VALUE, one per line",
+                i18n::tr!("KEY=VALUE, one per line"),
                 true,
                 window,
                 cx,
             ),
             debug: editor(
                 text_field(value, "debug"),
-                "Debug scenario name (optional)",
+                i18n::tr!("Debug scenario name (optional)"),
                 false,
                 window,
                 cx,
             ),
             before: editor(
                 text_field(value, "before"),
-                "Command to run before launch (optional)",
+                i18n::tr!("Command to run before launch (optional)"),
                 false,
                 window,
                 cx,
             ),
             package_json: editor(
                 text_field(value, "package_json"),
-                "package.json",
+                i18n::tr!("package.json"),
                 false,
                 window,
                 cx,
             ),
             package_manager,
-            script: editor(text_field(value, "script"), "Script", false, window, cx),
+            script: editor(
+                text_field(value, "script"),
+                i18n::tr!("Script"),
+                false,
+                window,
+                cx,
+            ),
             maven_root: editor(
                 text_field(value, "maven_root"),
-                "Maven root, e.g. ext-platform-server",
+                i18n::tr!("Maven root, e.g. ext-platform-server"),
                 false,
                 window,
                 cx,
             ),
             module: editor(
                 text_field(value, "module"),
-                "Module, e.g. jonter-admin",
+                i18n::tr!("Module, e.g. jonter-admin"),
                 false,
                 window,
                 cx,
             ),
             main_class: editor(
                 text_field(value, "main_class"),
-                "Main class (optional)",
+                i18n::tr!("Main class (optional)"),
                 false,
                 window,
                 cx,
             ),
             profiles: editor(
                 text_field(value, "profiles"),
-                "Profiles, comma separated",
+                i18n::tr!("Profiles, comma separated"),
                 false,
                 window,
                 cx,
             ),
             jvm_options: editor(
                 text_field(value, "jvm_options"),
-                "JVM options",
+                i18n::tr!("JVM options"),
                 false,
                 window,
                 cx,
@@ -246,7 +439,7 @@ impl RunConfigEntry {
             launch_mode,
             jar_path: editor(
                 text_field(value, "jar_path"),
-                "Path to the packaged JAR",
+                i18n::tr!("Path to the packaged JAR"),
                 false,
                 window,
                 cx,
@@ -275,6 +468,22 @@ impl RunConfigEntry {
             &self.jvm_options,
             &self.jar_path,
         ]
+    }
+
+    fn snapshot(&self, cx: &App) -> EntrySnapshot {
+        EntrySnapshot {
+            editors: self
+                .editors()
+                .into_iter()
+                .map(|editor| editor.read(cx).text(cx))
+                .collect(),
+            kind: self.kind,
+            package_manager: self.package_manager,
+            launch_mode: self.launch_mode,
+            build_before_run: self.build_before_run,
+            allow_concurrent_runs: self.allow_concurrent_runs,
+            raw: self.raw.clone(),
+        }
     }
 
     fn to_value(&self, cx: &App) -> anyhow::Result<Value> {
@@ -651,6 +860,7 @@ fn labeled_pick_field(
     editor: Entity<Editor>,
     pick_id: &'static str,
     icon: IconName,
+    disabled: bool,
     on_pick: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
@@ -676,6 +886,7 @@ fn labeled_pick_field(
                 )
                 .child(
                     IconButton::new(pick_id, icon)
+                        .disabled(disabled)
                         .tooltip(Tooltip::text(i18n::tr!("Browse")))
                         .on_click(on_pick),
                 ),
@@ -726,9 +937,9 @@ fn path_for_config(root: &std::path::Path, path: &std::path::Path) -> String {
 struct RunConfigFormInit {
     path: PathBuf,
     root: PathBuf,
-    fs: Arc<dyn Fs>,
+    storage: Arc<dyn ConfigStorage>,
     service: Entity<RunService>,
-    content: String,
+    content: Result<String, SharedString>,
     debug_content: Option<String>,
     scripts_cache: HashMap<String, Vec<SharedString>>,
     modules_cache: HashMap<String, Vec<SharedString>>,
@@ -754,38 +965,48 @@ impl RunConfigForm {
         let path = root.join(".zed").join(crate::model::RUN_CONFIG_FILE);
         let debug_path = root.join(".zed").join("debug.json");
         cx.spawn_in(window, async move |workspace, cx| {
-            let content = fs.load(&path).await.unwrap_or_else(|_| "[]".to_string());
+            let content: Result<String, SharedString> = match fs.load(&path).await {
+                Ok(content) => Ok(content),
+                Err(error) if crate::is_not_found_error(&error) => Ok(String::new()),
+                Err(error) => Err(i18n::tr!(
+                    "Failed to read run configurations from {path}: {error}",
+                    path = path.display(),
+                    error = error
+                )),
+            };
             let debug_content = fs.load(&debug_path).await.ok();
             let mut scripts_cache = HashMap::default();
             let mut modules_cache = HashMap::default();
-            if let Ok(values) = serde_json::from_str::<Vec<Value>>(&content) {
-                for value in &values {
-                    if let Some(package_json) = npm_package_json(value) {
-                        if let Entry::Vacant(slot) = scripts_cache.entry(package_json) {
-                            let package_json = slot.key().clone();
-                            let package_path = root.join(&package_json);
-                            if let Ok(package_content) = fs.load(&package_path).await {
-                                slot.insert(parse_scripts(&package_content));
+            if let Ok(content) = &content {
+                if let Ok(values) = serde_json::from_str::<Vec<Value>>(content) {
+                    for value in &values {
+                        if let Some(package_json) = npm_package_json(value) {
+                            if let Entry::Vacant(slot) = scripts_cache.entry(package_json) {
+                                let package_json = slot.key().clone();
+                                let package_path = root.join(&package_json);
+                                if let Ok(package_content) = fs.load(&package_path).await {
+                                    slot.insert(parse_scripts(&package_content));
+                                }
                             }
                         }
-                    }
-                    if value.get("type").and_then(Value::as_str)
-                        == Some(RunType::SpringBoot.as_str())
-                    {
-                        let maven_root = value
-                            .get("maven_root")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string();
-                        if let Entry::Vacant(slot) = modules_cache.entry(maven_root) {
-                            let scan_root = root.clone();
-                            let scan_maven_root = slot.key().clone();
-                            let modules = cx
-                                .background_spawn(async move {
-                                    scan_maven_modules(&scan_root, &scan_maven_root)
-                                })
-                                .await;
-                            slot.insert(modules);
+                        if value.get("type").and_then(Value::as_str)
+                            == Some(RunType::SpringBoot.as_str())
+                        {
+                            let maven_root = value
+                                .get("maven_root")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string();
+                            if let Entry::Vacant(slot) = modules_cache.entry(maven_root) {
+                                let scan_root = root.clone();
+                                let scan_maven_root = slot.key().clone();
+                                let modules = cx
+                                    .background_spawn(async move {
+                                        scan_maven_modules(&scan_root, &scan_maven_root)
+                                    })
+                                    .await;
+                                slot.insert(modules);
+                            }
                         }
                     }
                 }
@@ -797,7 +1018,7 @@ impl RunConfigForm {
                             RunConfigFormInit {
                                 path: path.clone(),
                                 root: root.clone(),
-                                fs: fs.clone(),
+                                storage: Arc::new(FsStorage { fs: fs.clone() }),
                                 service: service.clone(),
                                 content: content.clone(),
                                 debug_content: debug_content.clone(),
@@ -822,17 +1043,16 @@ impl RunConfigForm {
         let RunConfigFormInit {
             path,
             root,
-            fs,
+            storage,
             service,
             content,
             debug_content,
             scripts_cache,
             modules_cache,
         } = init;
-        let (values, load_error) = if content.trim().is_empty() {
-            (Vec::new(), None)
-        } else {
-            match serde_json::from_str::<Vec<Value>>(&content) {
+        let (values, load_error) = match content {
+            Ok(content) if content.trim().is_empty() => (Vec::new(), None),
+            Ok(content) => match serde_json::from_str::<Vec<Value>>(&content) {
                 Ok(values) => (values, None),
                 Err(error) => (
                     Vec::new(),
@@ -841,12 +1061,17 @@ impl RunConfigForm {
                         error = error
                     )),
                 ),
-            }
+            },
+            Err(error) => (Vec::new(), Some(error)),
         };
-        let entries = values
-            .iter()
-            .map(|value| RunConfigEntry::new(value, window, cx))
-            .collect::<Vec<_>>();
+        let entries = if load_error.is_some() {
+            Vec::new()
+        } else {
+            values
+                .iter()
+                .map(|value| RunConfigEntry::new(value, window, cx))
+                .collect::<Vec<_>>()
+        };
         let debug_labels = debug_content
             .and_then(|content| serde_json::from_str::<Vec<task::DebugScenario>>(&content).ok())
             .map(|scenarios| {
@@ -860,36 +1085,43 @@ impl RunConfigForm {
             load_error,
             entries,
             selected: 0,
-            baseline: Value::Array(Vec::new()),
+            baseline: FormSnapshot::default(),
             debug_labels,
             scripts: Vec::new(),
+            scripts_key: String::new(),
             scripts_error: None,
             scripts_cache,
+            scripts_generation: 0,
             modules: Vec::new(),
+            modules_key: String::new(),
             modules_error: None,
             modules_cache,
+            modules_generation: 0,
             root,
             error: None,
+            saving: false,
+            save_generation: 0,
             path,
-            fs,
+            storage,
             service,
             focus_handle: cx.focus_handle(),
             _subscriptions: Vec::new(),
         };
         this.refresh_scripts_from_cache(cx);
         this.refresh_modules_from_cache(cx);
-        this.baseline = this.current_values(cx);
+        this.baseline = this.snapshot(cx);
         this.subscribe_editor_changes(cx);
         this
     }
 
-    fn current_values(&self, cx: &App) -> Value {
-        Value::Array(
-            self.entries
+    fn snapshot(&self, cx: &App) -> FormSnapshot {
+        FormSnapshot {
+            entries: self
+                .entries
                 .iter()
-                .map(|entry| entry.to_value_lenient(cx))
+                .map(|entry| entry.snapshot(cx))
                 .collect(),
-        )
+        }
     }
 
     fn subscribe_editor_changes(&mut self, cx: &mut Context<Self>) {
@@ -906,7 +1138,7 @@ impl RunConfigForm {
     }
 
     pub(crate) fn has_unsaved_changes(&self, cx: &App) -> bool {
-        self.current_values(cx) != self.baseline
+        self.snapshot(cx) != self.baseline
     }
 
     fn refresh_modules_from_cache(&mut self, cx: &App) {
@@ -916,25 +1148,58 @@ impl RunConfigForm {
             .map(|entry| entry.maven_root.read(cx).text(cx).trim().to_string())
             .unwrap_or_default();
         self.modules = self.modules_cache.get(&key).cloned().unwrap_or_default();
+        self.modules_key = key;
     }
 
-    fn reload_modules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reload_modules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
         let Some(entry) = self.entries.get(self.selected) else {
             return;
         };
         let key = entry.maven_root.read(cx).text(cx).trim().to_string();
+        let index = self.selected;
+        self.modules_generation = self.modules_generation.wrapping_add(1);
+        let generation = self.modules_generation;
         let scan_root = self.root.clone();
-        let key_for_update = key.clone();
+        let storage = self.storage.clone();
+        let key_for_scan = key.clone();
         self.modules_error = None;
+        self.refresh_modules_from_cache(cx);
+        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let modules = cx
-                .background_spawn(async move { scan_maven_modules(&scan_root, &key_for_update) })
+            let scanned = cx
+                .background_spawn(async move {
+                    storage.scan_modules(scan_root, key_for_scan).await
+                })
                 .await;
-            let key_for_update = key.clone();
             this.update_in(cx, |this, _window, cx| {
-                this.modules_cache.insert(key_for_update, modules.clone());
-                this.modules = modules;
-                this.modules_error = None;
+                let is_current = generation == this.modules_generation
+                    && this.selected == index
+                    && this.entries.get(index).is_some_and(|entry| {
+                        entry.maven_root.read(cx).text(cx).trim() == key.as_str()
+                    });
+                if !is_current {
+                    return;
+                }
+                match scanned {
+                    Ok(modules) => {
+                        this.modules_cache.insert(key.clone(), modules.clone());
+                        this.modules = modules;
+                        this.modules_key = key.clone();
+                        this.modules_error = None;
+                    }
+                    Err(error) => {
+                        this.modules_cache.remove(&key);
+                        this.modules = Vec::new();
+                        this.modules_key = key.clone();
+                        this.modules_error = Some(i18n::tr!(
+                            "Failed to scan Maven modules: {error}",
+                            error = error
+                        ));
+                    }
+                }
                 cx.notify();
             })
             .log_err();
@@ -949,6 +1214,9 @@ impl RunConfigForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.saving {
+            return;
+        }
         let (files, directories, prompt) = match target {
             PickerTarget::MavenRoot => (false, true, i18n::tr!("Select Maven root")),
             PickerTarget::JarPath => (true, false, i18n::tr!("Select JAR file")),
@@ -980,6 +1248,9 @@ impl RunConfigForm {
                 _ => path_for_config(&root, &path),
             };
             this.update_in(cx, |this, window, cx| {
+                if this.saving {
+                    return;
+                }
                 let Some(entry) = this.entries.get_mut(index) else {
                     return;
                 };
@@ -992,10 +1263,12 @@ impl RunConfigForm {
                 editor.update(cx, |editor, cx| {
                     editor.set_text(value, window, cx);
                 });
-                match target {
-                    PickerTarget::MavenRoot => this.reload_modules(window, cx),
-                    PickerTarget::PackageJson => this.reload_scripts(window, cx),
-                    _ => {}
+                if index == this.selected {
+                    match target {
+                        PickerTarget::MavenRoot => this.reload_modules(window, cx),
+                        PickerTarget::PackageJson => this.reload_scripts(window, cx),
+                        _ => {}
+                    }
                 }
                 cx.notify();
             })
@@ -1011,6 +1284,58 @@ impl RunConfigForm {
             .map(|entry| entry.package_json.read(cx).text(cx).trim().to_string())
             .unwrap_or_default();
         self.scripts = self.scripts_cache.get(&key).cloned().unwrap_or_default();
+        self.scripts_key = key;
+    }
+
+    fn scripts_menu_candidates(
+        &self,
+        entry: &RunConfigEntry,
+        cx: &App,
+    ) -> Option<Vec<SharedString>> {
+        if self.saving || self.scripts_error.is_some() || self.scripts.is_empty() {
+            return None;
+        }
+        let key = entry.package_json.read(cx).text(cx).trim().to_string();
+        (key == self.scripts_key).then(|| self.scripts.clone())
+    }
+
+    fn modules_menu_candidates(
+        &self,
+        entry: &RunConfigEntry,
+        cx: &App,
+    ) -> Option<Vec<SharedString>> {
+        if self.saving || self.modules_error.is_some() || self.modules.is_empty() {
+            return None;
+        }
+        let key = entry.maven_root.read(cx).text(cx).trim().to_string();
+        (key == self.modules_key).then(|| self.modules.clone())
+    }
+
+    fn invalidate_async_lookups(&mut self) {
+        self.scripts_generation = self.scripts_generation.wrapping_add(1);
+        self.modules_generation = self.modules_generation.wrapping_add(1);
+        self.scripts_error = None;
+        self.modules_error = None;
+    }
+
+    fn set_editors_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
+        for entry in &self.entries {
+            for editor in entry.editors() {
+                let editor = editor.clone();
+                editor.update(cx, |editor, _cx| editor.set_read_only(read_only));
+            }
+        }
+    }
+
+    pub(crate) fn select_entry(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.saving || index >= self.entries.len() || index == self.selected {
+            return;
+        }
+        self.selected = index;
+        self.invalidate_async_lookups();
+        self.refresh_scripts_from_cache(cx);
+        self.refresh_modules_from_cache(cx);
+        cx.notify();
     }
 
     pub(crate) fn add_entry(
@@ -1019,6 +1344,13 @@ impl RunConfigForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.saving {
+            return;
+        }
+        self.push_new_entry(kind, window, cx);
+    }
+
+    fn push_new_entry(&mut self, kind: RunType, window: &mut Window, cx: &mut Context<Self>) {
         let mut value = json!({});
         match kind {
             RunType::Command => {}
@@ -1035,7 +1367,9 @@ impl RunConfigForm {
         }
         self.entries.push(RunConfigEntry::new(&value, window, cx));
         self.selected = self.entries.len() - 1;
+        self.invalidate_async_lookups();
         self.refresh_scripts_from_cache(cx);
+        self.refresh_modules_from_cache(cx);
         self.error = None;
         if kind == RunType::Npm {
             self.reload_scripts(window, cx);
@@ -1044,7 +1378,7 @@ impl RunConfigForm {
     }
 
     pub(crate) fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        if self.entries.is_empty() {
+        if self.saving || self.entries.is_empty() {
             return;
         }
         let index = self.selected.min(self.entries.len() - 1);
@@ -1056,6 +1390,7 @@ impl RunConfigForm {
         let next = next_selection_after_delete(&kinds, index);
         self.entries.remove(index);
         self.selected = next;
+        self.invalidate_async_lookups();
         self.refresh_scripts_from_cache(cx);
         self.refresh_modules_from_cache(cx);
         self.error = None;
@@ -1063,6 +1398,9 @@ impl RunConfigForm {
     }
 
     pub(crate) fn duplicate_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
         let Some(entry) = self.entries.get(self.selected) else {
             return;
         };
@@ -1086,6 +1424,7 @@ impl RunConfigForm {
         let index = self.selected.min(self.entries.len() - 1) + 1;
         self.entries.insert(index, copy);
         self.selected = index;
+        self.invalidate_async_lookups();
         self.refresh_scripts_from_cache(cx);
         self.refresh_modules_from_cache(cx);
         self.error = None;
@@ -1101,6 +1440,14 @@ impl RunConfigForm {
     }
 
     pub(crate) fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(load_error) = self.load_error.clone() {
+            self.error = Some(load_error);
+            cx.notify();
+            return;
+        }
+        if self.saving {
+            return;
+        }
         if self.has_unsaved_changes(cx) {
             self.save(window, cx, true);
         } else {
@@ -1108,29 +1455,48 @@ impl RunConfigForm {
         }
     }
 
-    fn reload_scripts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reload_scripts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
         let Some(entry) = self.entries.get(self.selected) else {
             return;
         };
         let key = entry.package_json.read(cx).text(cx).trim().to_string();
+        let index = self.selected;
+        self.scripts_generation = self.scripts_generation.wrapping_add(1);
+        let generation = self.scripts_generation;
+        self.scripts_error = None;
+        self.refresh_scripts_from_cache(cx);
+        cx.notify();
         if key.is_empty() {
             return;
         }
         let path = self.root.join(&key);
-        let fs = self.fs.clone();
-        self.scripts_error = None;
+        let storage = self.storage.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let loaded = fs.load(&path).await;
-            let key_for_update = key.clone();
+            let loaded = storage.load(path).await;
             this.update_in(cx, |this, _window, cx| {
+                let is_current = generation == this.scripts_generation
+                    && this.selected == index
+                    && this.entries.get(index).is_some_and(|entry| {
+                        entry.package_json.read(cx).text(cx).trim() == key.as_str()
+                    });
+                if !is_current {
+                    return;
+                }
                 match loaded {
                     Ok(content) => {
                         let scripts = parse_scripts(&content);
-                        this.scripts_cache.insert(key_for_update, scripts.clone());
+                        this.scripts_cache.insert(key.clone(), scripts.clone());
                         this.scripts = scripts;
+                        this.scripts_key = key.clone();
                         this.scripts_error = None;
                     }
                     Err(error) => {
+                        this.scripts_cache.remove(&key);
+                        this.scripts = Vec::new();
+                        this.scripts_key = key.clone();
                         this.scripts_error = Some(i18n::tr!(
                             "Failed to read package.json: {error}",
                             error = error
@@ -1145,11 +1511,12 @@ impl RunConfigForm {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>, close_after: bool) {
-        if self.load_error.is_some() {
-            self.error = Some(i18n::tr!(
-                "The file is not valid JSON; fix the file before saving"
-            ));
+        if let Some(load_error) = self.load_error.clone() {
+            self.error = Some(load_error);
             cx.notify();
+            return;
+        }
+        if self.saving {
             return;
         }
         let mut values = Vec::new();
@@ -1184,32 +1551,294 @@ impl RunConfigForm {
             cx.notify();
             return;
         }
-        let baseline = Value::Array(values);
-        let content = serde_json::to_string_pretty(&baseline).unwrap_or_else(|_| "[]".to_string());
-        let fs = self.fs.clone();
+        let saved_snapshot = self.snapshot(cx);
+        let values = Value::Array(values);
+        let content = serde_json::to_string_pretty(&values).unwrap_or_else(|_| "[]".to_string());
+        let storage = self.storage.clone();
         let path = self.path.clone();
         let service = self.service.clone();
+        let write_lane = (std::thread::current().id(), service.entity_id());
+        let (previous_write, write_turn) = enqueue_write_turn(write_lane);
         self.error = None;
+        self.saving = true;
+        self.set_editors_read_only(true, cx);
+        self.save_generation = self.save_generation.wrapping_add(1);
+        let generation = self.save_generation;
+        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let result = fs.write(&path, content.as_bytes()).await;
-            this.update_in(cx, |this, _window, cx| match result {
-                Ok(()) => {
-                    this.baseline = baseline;
-                    service.update(cx, |service, cx| service.reload(cx));
-                    if close_after {
-                        cx.emit(DismissEvent);
-                    } else {
+            if let Some(previous_write) = previous_write {
+                previous_write.wait().await;
+            }
+            let result = storage.write(path, content.into_bytes()).await;
+            drop(write_turn);
+            let succeeded = result.is_ok();
+            let save_error = result
+                .err()
+                .map(|error| i18n::tr!("Failed to save: {error}", error = error));
+            this.update_in(cx, |this, _window, cx| {
+                if this.save_generation != generation {
+                    return;
+                }
+                this.saving = false;
+                this.set_editors_read_only(false, cx);
+                match save_error {
+                    Some(error) => {
+                        this.error = Some(error);
                         cx.notify();
                     }
-                }
-                Err(error) => {
-                    this.error = Some(i18n::tr!("Failed to save: {error}", error = error));
-                    cx.notify();
+                    None => {
+                        let modified_during_save = this.snapshot(cx) != saved_snapshot;
+                        this.baseline = saved_snapshot;
+                        if close_after && !modified_during_save {
+                            cx.emit(DismissEvent);
+                        } else {
+                            cx.notify();
+                        }
+                    }
                 }
             })
             .log_err();
+            // Reload through the service's own strong handle: the write may
+            // finish after the modal was cancelled and its entity released.
+            if succeeded {
+                service.update(cx, |service, cx| service.reload(cx));
+            }
         })
         .detach();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test(
+        path: PathBuf,
+        root: PathBuf,
+        storage: Arc<dyn ConfigStorage>,
+        service: Entity<RunService>,
+        content: String,
+        debug_content: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new(
+            RunConfigFormInit {
+                path,
+                root,
+                storage,
+                service,
+                content: Ok(content),
+                debug_content,
+                scripts_cache: HashMap::default(),
+                modules_cache: HashMap::default(),
+            },
+            window,
+            cx,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn show_for_test(
+        workspace: &mut Workspace,
+        service: Entity<RunService>,
+        storage: Arc<dyn ConfigStorage>,
+        path: PathBuf,
+        root: PathBuf,
+        content: String,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        workspace.toggle_modal(window, cx, |window, cx| {
+            RunConfigForm::new(
+                RunConfigFormInit {
+                    path,
+                    root,
+                    storage,
+                    service,
+                    content: Ok(content),
+                    debug_content: None,
+                    scripts_cache: HashMap::default(),
+                    modules_cache: HashMap::default(),
+                },
+                window,
+                cx,
+            )
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_saving(&self) -> bool {
+        self.saving
+    }
+
+    #[cfg(test)]
+    pub(crate) fn load_error_message(&self) -> Option<&SharedString> {
+        self.load_error.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn displayed_error(&self) -> Option<&SharedString> {
+        self.error.as_ref().or(self.load_error.as_ref())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_env_text_for_test(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(entry) = self.entries.get(self.selected) {
+            let editor = entry.env.clone();
+            editor.update(cx, |editor, cx| editor.set_text(text, window, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_label_and_command_for_test(
+        &mut self,
+        label: &str,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(entry) = self.entries.get(self.selected) {
+            let label_editor = entry.label.clone();
+            let command_editor = entry.command.clone();
+            label_editor.update(cx, |editor, cx| editor.set_text(label, window, cx));
+            command_editor.update(cx, |editor, cx| editor.set_text(command, window, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn placeholder_texts_for_test(&self, cx: &mut App) -> Vec<String> {
+        self.entries
+            .first()
+            .map(|entry| {
+                entry
+                    .editors()
+                    .into_iter()
+                    .map(|editor| {
+                        let editor = editor.clone();
+                        editor.update(cx, |editor, cx| {
+                            editor.placeholder_text(cx).unwrap_or_default()
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scripts_for_test(&self) -> &[SharedString] {
+        &self.scripts
+    }
+
+    #[cfg(test)]
+    pub(crate) fn modules_for_test(&self) -> &[SharedString] {
+        &self.modules
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scripts_error_for_test(&self) -> Option<&SharedString> {
+        self.scripts_error.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn modules_error_for_test(&self) -> Option<&SharedString> {
+        self.modules_error.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected_script_and_module_text_for_test(&self, cx: &App) -> (String, String) {
+        self.entries
+            .get(self.selected)
+            .map(|entry| {
+                (
+                    entry.script.read(cx).text(cx),
+                    entry.module.read(cx).text(cx),
+                )
+            })
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_package_json_text_for_test(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(entry) = self.entries.get(self.selected) {
+            let editor = entry.package_json.clone();
+            editor.update(cx, |editor, cx| editor.set_text(text, window, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_maven_root_text_for_test(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(entry) = self.entries.get(self.selected) {
+            let editor = entry.maven_root.clone();
+            editor.update(cx, |editor, cx| editor.set_text(text, window, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn edit_env_during_save_for_test(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(entry) = self.entries.get(self.selected) {
+            let editor = entry.env.clone();
+            editor.update(cx, |editor, cx| {
+                let was_read_only = editor.read_only(cx);
+                editor.set_read_only(false);
+                editor.set_text(text, window, cx);
+                editor.set_read_only(was_read_only);
+            });
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn append_entry_during_save_for_test(
+        &mut self,
+        kind: RunType,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.push_new_entry(kind, window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn entry_labels_for_test(&self, cx: &App) -> Vec<String> {
+        self.entries
+            .iter()
+            .map(|entry| entry.label.read(cx).text(cx))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn entry_env_texts_for_test(&self, cx: &App) -> Vec<String> {
+        self.entries
+            .iter()
+            .map(|entry| entry.env.read(cx).text(cx))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected_env_read_only_for_test(&self, cx: &App) -> bool {
+        self.entries
+            .get(self.selected)
+            .is_some_and(|entry| entry.env.read(cx).read_only(cx))
     }
 }
 
@@ -1283,10 +1912,7 @@ impl Render for RunConfigForm {
                             .child(type_icon(entry.kind, RUN_TYPE_ENTRY_ICON_SIDE))
                             .child(Label::new(name).size(LabelSize::Small))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.selected = index;
-                                this.refresh_scripts_from_cache(cx);
-                                this.refresh_modules_from_cache(cx);
-                                cx.notify();
+                                this.select_entry(index, cx);
                             })),
                     );
                 }
@@ -1336,6 +1962,7 @@ impl Render for RunConfigForm {
             })
             .trigger(
                 IconButton::new("run-config-add", IconName::Plus)
+                    .disabled(self.saving)
                     .tooltip(Tooltip::text(i18n::tr!("Add"))),
             );
 
@@ -1345,13 +1972,13 @@ impl Render for RunConfigForm {
             .child(add_menu)
             .child(
                 IconButton::new("run-config-delete", IconName::Trash)
-                    .disabled(!has_selection)
+                    .disabled(self.saving || !has_selection)
                     .tooltip(Tooltip::text(i18n::tr!("Delete")))
                     .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
             )
             .child(
                 IconButton::new("run-config-copy", IconName::Copy)
-                    .disabled(!has_selection)
+                    .disabled(self.saving || !has_selection)
                     .tooltip(Tooltip::text(i18n::tr!("Copy")))
                     .on_click(
                         cx.listener(|this, _, window, cx| this.duplicate_selected(window, cx)),
@@ -1393,6 +2020,9 @@ impl Render for RunConfigForm {
                             i18n::tr!("Allow multiple instances"),
                             allow_concurrent,
                             cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                if this.saving {
+                                    return;
+                                }
                                 let selected =
                                     this.selected.min(this.entries.len().saturating_sub(1));
                                 if let Some(entry) = this.entries.get_mut(selected) {
@@ -1445,7 +2075,8 @@ impl Render for RunConfigForm {
                                 })
                                 .trigger(
                                     Button::new("run-config-debug-pick", i18n::tr!("Choose"))
-                                        .label_size(LabelSize::Small),
+                                        .label_size(LabelSize::Small)
+                                        .disabled(self.saving),
                                 ),
                         ),
                 )
@@ -1491,7 +2122,7 @@ impl Render for RunConfigForm {
                 }
                 RunType::Npm => {
                     let script_editor = entry.script.clone();
-                    let scripts = self.scripts.clone();
+                    let scripts_menu = self.scripts_menu_candidates(entry, cx);
                     let scripts_error = self.scripts_error.clone();
                     let mut script_row = h_flex().items_center().gap_2();
                     script_row = script_row.child(editor_chrome(
@@ -1499,45 +2130,58 @@ impl Render for RunConfigForm {
                         px(30.),
                         cx,
                     ));
-                    if !scripts.is_empty() {
+                    if let Some(scripts) = scripts_menu {
                         script_row = script_row.child(
-                            PopoverMenu::new("run-config-scripts")
-                                .menu(move |window, cx| {
-                                    let scripts = scripts.clone();
-                                    let script_editor = script_editor.clone();
-                                    Some(ContextMenu::build(
-                                        window,
-                                        cx,
-                                        move |mut menu, _window, _cx| {
-                                            for script in scripts.clone() {
-                                                let script_editor = script_editor.clone();
-                                                let script_for_editor = script.clone();
-                                                menu = menu.entry(
-                                                    script,
-                                                    None,
-                                                    move |window, cx| {
-                                                        script_editor.update(cx, |editor, cx| {
-                                                            editor.set_text(
-                                                                script_for_editor.to_string(),
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        });
-                                                    },
-                                                );
-                                            }
-                                            menu
-                                        },
-                                    ))
-                                })
-                                .trigger(
-                                    Button::new("run-config-script-pick", i18n::tr!("Select"))
-                                        .label_size(LabelSize::Small),
+                            div()
+                                .debug_selector(|| "run-config-script-menu".into())
+                                .child(
+                                    PopoverMenu::new("run-config-scripts")
+                                        .menu(move |window, cx| {
+                                            let scripts = scripts.clone();
+                                            let script_editor = script_editor.clone();
+                                            Some(ContextMenu::build(
+                                                window,
+                                                cx,
+                                                move |mut menu, _window, _cx| {
+                                                    for script in scripts.clone() {
+                                                        let script_editor =
+                                                            script_editor.clone();
+                                                        let script_for_editor = script.clone();
+                                                        menu = menu.entry(
+                                                            script,
+                                                            None,
+                                                            move |window, cx| {
+                                                                script_editor.update(
+                                                                    cx,
+                                                                    |editor, cx| {
+                                                                        editor.set_text(
+                                                                            script_for_editor
+                                                                                .to_string(),
+                                                                            window,
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                );
+                                                            },
+                                                        );
+                                                    }
+                                                    menu
+                                                },
+                                            ))
+                                        })
+                                        .trigger(
+                                            Button::new(
+                                                "run-config-script-pick",
+                                                i18n::tr!("Select"),
+                                            )
+                                            .label_size(LabelSize::Small),
+                                        ),
                                 ),
                         );
                     }
                     script_row = script_row.child(
                         IconButton::new("run-config-script-refresh", IconName::ArrowCircle)
+                            .disabled(self.saving)
                             .tooltip(Tooltip::text(i18n::tr!("Refresh Scripts")))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.reload_scripts(window, cx);
@@ -1551,6 +2195,7 @@ impl Render for RunConfigForm {
                             entry.package_json.clone(),
                             "run-config-pick-package-json",
                             IconName::FileCode,
+                            self.saving,
                             cx.listener(move |this, _, window, cx| {
                                 this.pick_path(
                                     selected,
@@ -1587,6 +2232,9 @@ impl Render for RunConfigForm {
                                                                 entity.update(
                                                                     cx,
                                                                     |this, cx| {
+                                                                        if this.saving {
+                                                                            return;
+                                                                        }
                                                                         if let Some(entry) =
                                                                             this.entries
                                                                                 .get_mut(selected)
@@ -1609,7 +2257,8 @@ impl Render for RunConfigForm {
                                                 "run-config-package-manager-trigger",
                                                 manager.label(),
                                             )
-                                            .label_size(LabelSize::Small),
+                                            .label_size(LabelSize::Small)
+                                            .disabled(self.saving),
                                         ),
                                 ),
                         )
@@ -1661,6 +2310,9 @@ impl Render for RunConfigForm {
                                                         entity.update(
                                                             cx,
                                                             |this, cx| {
+                                                                if this.saving {
+                                                                    return;
+                                                                }
                                                                 if let Some(entry) = this
                                                                     .entries
                                                                     .get_mut(selected)
@@ -1686,7 +2338,8 @@ impl Render for RunConfigForm {
                                         "run-config-launch-mode-trigger",
                                         launch_mode.label(),
                                     )
-                                    .label_size(LabelSize::Small),
+                                    .label_size(LabelSize::Small)
+                                    .disabled(self.saving),
                                 ),
                         );
                     launch_row = launch_row.child(toggle_row(
@@ -1694,6 +2347,9 @@ impl Render for RunConfigForm {
                         i18n::tr!("Build before launch"),
                         entry.build_before_run,
                         cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                            if this.saving {
+                                return;
+                            }
                             let selected = this.selected.min(this.entries.len().saturating_sub(1));
                             if let Some(entry) = this.entries.get_mut(selected) {
                                 entry.build_before_run = !entry.build_before_run;
@@ -1703,7 +2359,7 @@ impl Render for RunConfigForm {
                         cx,
                     ));
 
-                    let modules = self.modules.clone();
+                    let modules_menu = self.modules_menu_candidates(entry, cx);
                     let modules_error = self.modules_error.clone();
                     let module_editor = entry.module.clone();
                     let mut module_row = h_flex().items_center().gap_1();
@@ -1712,53 +2368,69 @@ impl Render for RunConfigForm {
                         px(30.),
                         cx,
                     ));
-                    module_row = module_row.child(
-                        PopoverMenu::new("run-config-modules")
-                            .menu(move |window, cx| {
-                                let modules = modules.clone();
-                                let editor = module_editor.clone();
-                                Some(ContextMenu::build(
-                                    window,
-                                    cx,
-                                    move |mut menu, _window, _cx| {
-                                        let root_editor = editor.clone();
-                                        menu = menu.entry(
-                                            i18n::tr!("(Maven root)"),
-                                            None,
-                                            move |window, cx| {
-                                                root_editor.update(cx, |editor, cx| {
-                                                    editor.set_text(String::new(), window, cx);
-                                                });
-                                            },
-                                        );
-                                        for module in modules.clone() {
-                                            let editor = editor.clone();
-                                            let module_for_editor = module.clone();
-                                            menu = menu.entry(
-                                                module,
-                                                None,
-                                                move |window, cx| {
-                                                    editor.update(cx, |editor, cx| {
-                                                        editor.set_text(
-                                                            module_for_editor.to_string(),
-                                                            window,
-                                                            cx,
+                    if let Some(modules) = modules_menu {
+                        module_row = module_row.child(
+                            div()
+                                .debug_selector(|| "run-config-module-menu".into())
+                                .child(
+                                    PopoverMenu::new("run-config-modules")
+                                        .menu(move |window, cx| {
+                                            let modules = modules.clone();
+                                            let editor = module_editor.clone();
+                                            Some(ContextMenu::build(
+                                                window,
+                                                cx,
+                                                move |mut menu, _window, _cx| {
+                                                    let root_editor = editor.clone();
+                                                    menu = menu.entry(
+                                                        i18n::tr!("(Maven root)"),
+                                                        None,
+                                                        move |window, cx| {
+                                                            root_editor
+                                                                .update(cx, |editor, cx| {
+                                                                    editor.set_text(
+                                                                        String::new(),
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                        },
+                                                    );
+                                                    for module in modules.clone() {
+                                                        let editor = editor.clone();
+                                                        let module_for_editor = module.clone();
+                                                        menu = menu.entry(
+                                                            module,
+                                                            None,
+                                                            move |window, cx| {
+                                                                editor.update(cx, |editor, cx| {
+                                                                    editor.set_text(
+                                                                        module_for_editor
+                                                                            .to_string(),
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                            },
                                                         );
-                                                    });
+                                                    }
+                                                    menu
                                                 },
-                                            );
-                                        }
-                                        menu
-                                    },
-                                ))
-                            })
-                            .trigger(
-                                Button::new("run-config-module-pick", i18n::tr!("Select"))
-                                    .label_size(LabelSize::Small),
-                            ),
-                    );
+                                            ))
+                                        })
+                                        .trigger(
+                                            Button::new(
+                                                "run-config-module-pick",
+                                                i18n::tr!("Select"),
+                                            )
+                                            .label_size(LabelSize::Small),
+                                        ),
+                                ),
+                        );
+                    }
                     module_row = module_row.child(
                         IconButton::new("run-config-module-refresh", IconName::ArrowCircle)
+                            .disabled(self.saving)
                             .tooltip(Tooltip::text(i18n::tr!("Refresh Modules")))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.reload_modules(window, cx);
@@ -1774,6 +2446,7 @@ impl Render for RunConfigForm {
                                     entry.maven_root.clone(),
                                     "run-config-pick-maven-root",
                                     IconName::FolderOpen,
+                                    self.saving,
                                     cx.listener(move |this, _, window, cx| {
                                         this.pick_path(
                                             selected,
@@ -1806,6 +2479,7 @@ impl Render for RunConfigForm {
                                     entry.main_class.clone(),
                                     "run-config-pick-main-class",
                                     IconName::FileCode,
+                                    self.saving,
                                     cx.listener(move |this, _, window, cx| {
                                         this.pick_path(
                                             selected,
@@ -1837,6 +2511,7 @@ impl Render for RunConfigForm {
                                     entry.jar_path.clone(),
                                     "run-config-pick-jar",
                                     IconName::FileCode,
+                                    self.saving,
                                     cx.listener(move |this, _, window, cx| {
                                         this.pick_path(
                                             selected,
@@ -1877,6 +2552,7 @@ impl Render for RunConfigForm {
             .child(
                 Button::new("run-config-confirm", i18n::tr!("OK"))
                     .style(ButtonStyle::Filled)
+                    .disabled(self.saving)
                     .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
             )
             .child(
@@ -1885,7 +2561,7 @@ impl Render for RunConfigForm {
             )
             .child(
                 Button::new("run-config-apply", i18n::tr!("Apply"))
-                    .disabled(!self.has_unsaved_changes(cx))
+                    .disabled(self.saving || !self.has_unsaved_changes(cx))
                     .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
             );
 

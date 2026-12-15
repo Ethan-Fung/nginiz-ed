@@ -4597,6 +4597,28 @@ impl LspStoreMode {
     }
 }
 
+/// References returned by a fan-out query, together with failures from
+/// individual language servers that did not produce a response.
+#[derive(Debug, Default)]
+pub struct ReferencesWithErrors {
+    pub locations: Vec<Location>,
+    pub errors: Vec<anyhow::Error>,
+}
+
+fn partition_lsp_responses<T>(
+    responses: impl IntoIterator<Item = Result<T>>,
+) -> (Vec<T>, Vec<anyhow::Error>) {
+    let mut successes = Vec::new();
+    let mut errors = Vec::new();
+    for response in responses {
+        match response {
+            Ok(response) => successes.push(response),
+            Err(error) => errors.push(error),
+        }
+    }
+    (successes, errors)
+}
+
 pub struct LspStore {
     mode: LspStoreMode,
     last_formatting_failure: Option<String>,
@@ -7587,6 +7609,21 @@ impl LspStore {
         position: PointUtf16,
         cx: &mut Context<Self>,
     ) -> Task<Result<Option<Vec<Location>>>> {
+        let task = self.references_with_errors(buffer, position, cx);
+        cx.spawn(async move |_, _| {
+            let references = task.await?;
+            Ok(references.map(|references| references.locations))
+        })
+    }
+
+    /// Like [`Self::references`], but local queries report per-server failures
+    /// alongside the references returned by the servers that succeeded.
+    pub fn references_with_errors(
+        &mut self,
+        buffer: &Entity<Buffer>,
+        position: PointUtf16,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Option<ReferencesWithErrors>>> {
         if let Some((upstream_client, project_id)) = self.upstream_client() {
             let request = GetReferences { position };
             if !self.is_capable_for_proto_request(buffer, &request, cx) {
@@ -7627,24 +7664,28 @@ impl LspStore {
                 .flatten()
                 .dedup()
                 .collect();
-                Ok(Some(locations))
+                Ok(Some(ReferencesWithErrors {
+                    locations,
+                    errors: Vec::new(),
+                }))
             })
         } else {
-            let references_task = self.request_multiple_lsp_locally(
+            let references_task = self.request_filtered_lsp_locally_with_errors(
                 buffer,
                 Some(position),
                 GetReferences { position },
+                None,
                 cx,
             );
             cx.background_spawn(async move {
-                Ok(Some(
+                let (reference_batches, errors) = partition_lsp_responses(
                     references_task
                         .await
                         .into_iter()
-                        .flat_map(|(_, references)| references)
-                        .dedup()
-                        .collect(),
-                ))
+                        .map(|(_, response)| response),
+                );
+                let locations = reference_batches.into_iter().flatten().dedup().collect();
+                Ok(Some(ReferencesWithErrors { locations, errors }))
             })
         }
     }
@@ -10764,6 +10805,40 @@ impl LspStore {
         <R::LspRequest as lsp::request::Request>::Result: Send,
         <R::LspRequest as lsp::request::Request>::Params: Send,
     {
+        let responses = self.request_filtered_lsp_locally_with_errors(
+            buffer,
+            position,
+            request,
+            only_servers,
+            cx,
+        );
+        cx.background_spawn(async move {
+            responses
+                .await
+                .into_iter()
+                .filter_map(|(server_id, response)| match response {
+                    Ok(response) => Some((server_id, response)),
+                    // Failures are logged by `request_filtered_lsp_locally_with_errors`.
+                    Err(_) => None,
+                })
+                .collect()
+        })
+    }
+
+    fn request_filtered_lsp_locally_with_errors<P, R>(
+        &mut self,
+        buffer: &Entity<Buffer>,
+        position: Option<P>,
+        request: R,
+        only_servers: Option<&HashSet<LanguageServerId>>,
+        cx: &mut Context<Self>,
+    ) -> Task<Vec<(LanguageServerId, Result<R::Response>)>>
+    where
+        P: ToOffset,
+        R: LspCommand + Clone,
+        <R::LspRequest as lsp::request::Request>::Result: Send,
+        <R::LspRequest as lsp::request::Request>::Params: Send,
+    {
         let Some(local) = self.as_local() else {
             return Task::ready(Vec::new());
         };
@@ -10815,12 +10890,18 @@ impl LspStore {
             let mut responses = Vec::with_capacity(response_results.len());
             while let Some((server_id, response_result)) = response_results.next().await {
                 match response_result {
-                    Ok(response) => responses.push((server_id, response)),
+                    Ok(response) => responses.push((server_id, Ok(response))),
                     // rust-analyzer likes to error with this when its still loading up
-                    Err(e)
-                        if !should_log_lsp_response_error(&e)
-                            || !should_log_lsp_request_failure(&format!("{e:#}")) => {}
-                    Err(e) => log::error!("Error handling response for request {request:?}: {e:#}"),
+                    Err(error) => {
+                        if should_log_lsp_response_error(&error)
+                            && should_log_lsp_request_failure(&format!("{error:#}"))
+                        {
+                            log::error!(
+                                "Error handling response for request {request:?}: {error:#}"
+                            );
+                        }
+                        responses.push((server_id, Err(error)));
+                    }
                 }
             }
             responses
@@ -18760,5 +18841,129 @@ mod tests {
             text_edits: None,
             resolve_state: ResolveState::Resolved,
         }
+    }
+
+    #[gpui::test]
+    async fn test_references_with_errors_keeps_successes_alongside_server_failures(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            release_channel::init(Version::new(0, 0, 0), cx);
+        });
+        let fs = fs::FakeFs::new(cx.executor());
+        fs.insert_tree(
+            util::path!("/the-root"),
+            serde_json::json!({ "main.rs": "fn main() { let value = 1; value; }" }),
+        )
+        .await;
+        let project = Project::test(fs, [util::path!("/the-root").as_ref()], cx).await;
+        let languages = project.read_with(cx, |project, _| project.languages().clone());
+        languages.add(language::rust_lang());
+        let capabilities = lsp::ServerCapabilities {
+            references_provider: Some(lsp::OneOf::Left(true)),
+            ..Default::default()
+        };
+        let mut successful_servers = languages.register_fake_lsp(
+            "Rust",
+            language::FakeLspAdapter {
+                name: "successful-references",
+                capabilities: capabilities.clone(),
+                ..language::FakeLspAdapter::default()
+            },
+        );
+        let mut failing_servers = languages.register_fake_lsp(
+            "Rust",
+            language::FakeLspAdapter {
+                name: "failing-references",
+                capabilities,
+                initializer: Some(Box::new(|server| {
+                    server.set_request_handler::<lsp::request::References, _, _>(
+                        async move |_params, _| {
+                            Err::<Option<Vec<lsp::Location>>, anyhow::Error>(anyhow::anyhow!(
+                                "references server unavailable"
+                            ))
+                        },
+                    );
+                })),
+                ..language::FakeLspAdapter::default()
+            },
+        );
+        let (buffer, _lsp_handle) = project
+            .update(cx, |project, cx| {
+                project.open_local_buffer_with_lsp(util::path!("/the-root/main.rs"), cx)
+            })
+            .await
+            .expect("open buffer");
+        let successful_server = successful_servers.next().await.expect("successful server");
+        let _failing_server = failing_servers.next().await.expect("failing server");
+        successful_server.set_request_handler::<lsp::request::References, _, _>(
+            move |params, _| {
+                let uri = params.text_document_position.text_document.uri;
+                async move {
+                    Ok(Some(vec![lsp::Location {
+                        uri,
+                        range: lsp::Range::new(
+                            lsp::Position::new(0, 24),
+                            lsp::Position::new(0, 29),
+                        ),
+                    }]))
+                }
+            },
+        );
+        cx.run_until_parked();
+
+        let result = project
+            .update(cx, |project, cx| {
+                project.references_with_errors(&buffer, 24, cx)
+            })
+            .await
+            .expect("request should complete")
+            .expect("a capable server responded");
+        assert_eq!(
+            result.locations.len(),
+            1,
+            "the successful server's reference should be kept"
+        );
+        assert_eq!(
+            result.errors.len(),
+            1,
+            "the failing server's error should be reported"
+        );
+        assert!(
+            format!("{:#}", result.errors[0]).contains("references server unavailable"),
+            "unexpected error: {:#}",
+            result.errors[0]
+        );
+
+        let legacy_result = project
+            .update(cx, |project, cx| project.references(&buffer, 24, cx))
+            .await
+            .expect("legacy references API stays compatible");
+        assert_eq!(legacy_result.expect("references response").len(), 1);
+    }
+
+    #[test]
+    fn test_partition_lsp_responses_separates_successes_from_errors() {
+        let (successes, errors) = partition_lsp_responses([
+            Ok(vec![1, 2]),
+            Err(server_cancellation(None)),
+            Err(anyhow::anyhow!("second server failed")),
+        ]);
+        assert_eq!(successes, vec![vec![1, 2]]);
+        assert_eq!(errors.len(), 2);
+        assert!(
+            errors
+                .iter()
+                .any(|error| format!("{error:#}").contains("second server failed"))
+        );
+
+        let (successes, errors) = partition_lsp_responses([
+            Ok::<Vec<i32>, anyhow::Error>(vec![]),
+            Ok::<Vec<i32>, anyhow::Error>(vec![]),
+        ]);
+        assert_eq!(successes.len(), 2);
+        assert!(errors.is_empty());
     }
 }

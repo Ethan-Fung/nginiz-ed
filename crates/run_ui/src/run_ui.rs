@@ -73,6 +73,13 @@ pub fn service_for(workspace: &Workspace, cx: &App) -> Option<Entity<RunService>
     service_for_id(workspace.weak_handle().entity_id(), cx)
 }
 
+pub(crate) fn is_not_found_error(error: &anyhow::Error) -> bool {
+    error
+        .root_cause()
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 pub fn init(cx: &mut App) {
     if !cx.has_global::<RunServices>() {
         cx.set_global(RunServices::default());
@@ -412,67 +419,107 @@ impl Render for RunPanel {
             )
             .child(div().flex_1());
 
-        // Actions that need a target only appear once there is one; an empty
-        // window shows the two ways to get started instead of dead buttons.
-        if configuration_count == 0 {
+        // Instance-level actions follow the open tabs, not the configuration
+        // file: tasks started from the task picker still need stop, rerun and
+        // clear in projects that have no run.json at all.
+        if has_instances {
             header = header
                 .child(
-                    Button::new("run-add-config", i18n::tr!("Add Configuration"))
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(EditConfigurations), cx)
-                        }),
+                    div()
+                        .debug_selector(|| "run-rerun".into())
+                        .child(
+                            IconButton::new("run-rerun", IconName::Rerun)
+                                .polychrome_icon(RunActionIcon::Rerun.path())
+                                .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
+                                .tooltip(Tooltip::text(i18n::tr!("Rerun")))
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(Rerun), cx)
+                                }),
+                        ),
+                )
+                .when(running > 0, |header| {
+                    header.child(
+                        div()
+                            .debug_selector(|| "run-stop".into())
+                            .child(
+                                IconButton::new("run-stop", IconName::Stop)
+                                    .polychrome_icon(RunActionIcon::Stop.path())
+                                    .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
+                                    .tooltip(Tooltip::text(i18n::tr!("Stop")))
+                                    .on_click(|_, window, cx| {
+                                        window.dispatch_action(Box::new(Stop), cx)
+                                    }),
+                            ),
+                    )
+                })
+                .child(
+                    div()
+                        .debug_selector(|| "run-clear".into())
+                        .child(
+                            Button::new("run-clear", i18n::tr!("Clear")).on_click(
+                                |_, window, cx| window.dispatch_action(Box::new(ClearOutput), cx),
+                            ),
+                        ),
                 )
                 .child(
-                    Button::new("run-select-task", i18n::tr!("Select Task")).on_click(
-                        |_, window, cx| {
-                            window.dispatch_action(
-                                Box::new(Spawn::ViaModal { reveal_target: None }),
-                                cx,
-                            )
-                        },
-                    ),
-                );
-        } else {
-            if has_instances {
-                header = header
-                    .child(
-                        IconButton::new("run-rerun", IconName::Rerun)
-                            .polychrome_icon(RunActionIcon::Rerun.path())
-                            .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
-                            .tooltip(Tooltip::text(i18n::tr!("Rerun")))
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(Rerun), cx)
-                            }),
-                    )
-                    .child(
-                        IconButton::new("run-stop", IconName::Stop)
-                            .polychrome_icon(RunActionIcon::Stop.path())
-                            .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
-                            .tooltip(Tooltip::text(i18n::tr!("Stop")))
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(Stop), cx)
-                            }),
-                    )
-                    .child(Button::new("run-clear", i18n::tr!("Clear")).on_click(
-                        |_, window, cx| window.dispatch_action(Box::new(ClearOutput), cx),
-                    ))
-                    .child(
-                        Button::new("run-close-others", i18n::tr!("Close Others")).on_click(
-                            |_, window, cx| window.dispatch_action(Box::new(CloseOthers), cx),
+                    div()
+                        .debug_selector(|| "run-close-others".into())
+                        .child(
+                            Button::new("run-close-others", i18n::tr!("Close Others")).on_click(
+                                |_, window, cx| {
+                                    window.dispatch_action(Box::new(CloseOthers), cx)
+                                },
+                            ),
                         ),
-                    );
-            }
-            header = header
+                );
+        }
+        header = header.child(
+            div()
+                .debug_selector(|| "run-refresh".into())
                 .child(
                     IconButton::new("run-refresh", IconName::ArrowCircle)
                         .tooltip(Tooltip::text(i18n::tr!("Reload Run Configurations")))
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx)),
+                ),
+        );
+        if configuration_count == 0 {
+            header = header
+                .child(
+                    div()
+                        .debug_selector(|| "run-add-config".into())
+                        .child(
+                            Button::new("run-add-config", i18n::tr!("Add Configuration"))
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(EditConfigurations), cx)
+                                }),
+                        ),
                 )
                 .child(
-                    Button::new("run-edit-config", i18n::tr!("Configure")).on_click(
-                        |_, window, cx| window.dispatch_action(Box::new(EditConfigurations), cx),
-                    ),
+                    div()
+                        .debug_selector(|| "run-select-task".into())
+                        .child(
+                            Button::new("run-select-task", i18n::tr!("Select Task")).on_click(
+                                |_, window, cx| {
+                                    window.dispatch_action(
+                                        Box::new(Spawn::ViaModal { reveal_target: None }),
+                                        cx,
+                                    )
+                                },
+                            ),
+                        ),
                 );
+        } else {
+            header = header.child(
+                div()
+                    .debug_selector(|| "run-edit-config".into())
+                    .child(
+                        Button::new("run-edit-config", i18n::tr!("Configure")).on_click(
+                            |_, window, cx| {
+                                window.dispatch_action(Box::new(EditConfigurations), cx)
+                            },
+                        ),
+                    ),
+            );
         }
 
         let notice = error
@@ -587,6 +634,7 @@ impl Render for RunPanel {
         v_flex()
             .size_full()
             .key_context("RunPanel")
+            .track_focus(&self.focus_handle)
             .child(header)
             .child(tabs)
             .when_some(notice, |this, (color, icon, message)| {
