@@ -12,16 +12,25 @@ version="${1:?usage: package-windows.sh <version> [output-dir]}"
 out_dir="${2:-$repo_root/dist}"
 src_dir="${ZED_WIN_OUT_DIR:-$repo_root/target/windows-x64}"
 channel="${NGINIZ_CHANNEL:-dev}"
-build_number="${BUILD_NUMBER:-0}"
-[[ "$build_number" =~ ^[0-9]+$ && "$build_number" -gt 0 ]] || {
-    echo "ERROR: BUILD_NUMBER must be a positive integer" >&2
+build_number="${BUILD_NUMBER:-}"
+[[ "$build_number" =~ ^[1-9][0-9]*$ ]] || {
+    echo "ERROR: BUILD_NUMBER must be a positive decimal integer without leading zeros" >&2
     exit 1
 }
 case "$channel" in
-    dev) tag="${NGINIZ_TAG:-nginiz-dev-v$version}" ;;
-    stable) tag="${NGINIZ_TAG:-nginiz-stable-v$version}" ;;
+    dev|stable) ;;
     *) echo "ERROR: NGINIZ_CHANNEL must be dev or stable" >&2; exit 1 ;;
 esac
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-${channel}\.${build_number}$ ]]; then
+    echo "ERROR: version '$version' must match <major>.<minor>.<patch>-${channel}.${build_number}" >&2
+    exit 1
+fi
+expected_tag="nginiz-${channel}-v${version}"
+tag="${NGINIZ_TAG:-$expected_tag}"
+if [[ "$tag" != "$expected_tag" ]]; then
+    echo "ERROR: NGINIZ_TAG '$tag' must equal '$expected_tag'" >&2
+    exit 1
+fi
 commit="$(git rev-parse HEAD)"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -58,7 +67,7 @@ cp -f "$remote_src" "$out_dir/$remote_name"
     echo "  nginiz-update.json(.sig) signed update manifest"
 } > "$out_dir/$build_info"
 
-python3 "$repo_root/script/jenkins/create-release-manifest.py" \
+python3 -B "$repo_root/script/jenkins/create-release-manifest.py" \
     --output-dir "$out_dir" \
     --channel "$channel" \
     --version "$version" \

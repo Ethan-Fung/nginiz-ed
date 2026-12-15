@@ -77,6 +77,7 @@ macro_rules! flattened_deserialize {
         sections: { $($section:ident),* $(,)? },
         options: { $($option_field:ident),* $(,)? },
         defaults: { $($default_field:ident),* $(,)? } $(,)?
+        $(captured: { $($captured_field:ident: $captured_key:literal),* $(,)? } $(,)?)?
     }) => {
         impl $type_name {
             #[doc(hidden)]
@@ -93,6 +94,10 @@ macro_rules! flattened_deserialize {
                 let mut object =
                     serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
                 (|| -> Result<Self, serde_json::Error> {
+                    $($(
+                        let $captured_field =
+                            $crate::fallible_options::take_raw_option(&object, $captured_key);
+                    )*)?
                     $(
                         let $option_field =
                             $crate::fallible_options::take_option_field(
@@ -112,6 +117,7 @@ macro_rules! flattened_deserialize {
                         $($section: $crate::fallible_options::section(&rest)?,)*
                         $($option_field,)*
                         $($default_field,)*
+                        $($($captured_field,)*)?
                     })
                 })()
                 .map_err(serde::de::Error::custom)
@@ -120,6 +126,17 @@ macro_rules! flattened_deserialize {
     };
 }
 pub(crate) use flattened_deserialize;
+
+pub(crate) fn take_raw_option(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Option<String> {
+    match object.get(key)? {
+        serde_json::Value::String(value) => Some(value.clone()),
+        serde_json::Value::Null => None,
+        other => Some(other.to_string()),
+    }
+}
 
 pub(crate) fn take_option_field<T>(
     object: &mut serde_json::Map<String, serde_json::Value>,

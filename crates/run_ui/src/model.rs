@@ -132,10 +132,9 @@ pub struct RunConfiguration {
 
 impl RunConfiguration {
     fn parse(value: &Value) -> anyhow::Result<Self> {
-        let raw = value
-            .as_object()
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("{}", i18n::tr!("Run configuration must be a JSON object")))?;
+        let raw = value.as_object().cloned().ok_or_else(|| {
+            anyhow::anyhow!("{}", i18n::tr!("Run configuration must be a JSON object"))
+        })?;
         let label = string_field(&raw, "label")?.unwrap_or_default();
         if label.trim().is_empty() {
             bail!("{}", i18n::tr!("Run configuration is missing a label"));
@@ -218,9 +217,9 @@ fn assemble(
 ) -> anyhow::Result<(String, Option<String>)> {
     let before = string_field(raw, "before")?.filter(|value| !value.trim().is_empty());
     let (segments, cwd) = match run_type {
-        RunType::Command => command_segments(raw, args)?,
-        RunType::Npm => npm_segments(raw, args)?,
-        RunType::SpringBoot => spring_boot_segments(raw, args)?,
+        RunType::Command => command_segments(raw, args, shell_kind)?,
+        RunType::Npm => npm_segments(raw, args, shell_kind)?,
+        RunType::SpringBoot => spring_boot_segments(raw, args, shell_kind)?,
     };
     let mut joined = Vec::with_capacity(segments.len() + 1);
     if let Some(before) = before {
@@ -239,25 +238,26 @@ fn join_command_segments(segments: &[String], shell_kind: ShellKind) -> String {
         ShellKind::PowerShell => segments.join(
             "; if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; ",
         ),
-        _ => segments.join(&format!(" {} ", shell_kind.sequential_and_commands_separator())),
+        _ => segments.join(&format!(
+            " {} ",
+            shell_kind.sequential_and_commands_separator()
+        )),
     }
 }
 
 fn command_segments(
     raw: &Map<String, Value>,
     args: &[String],
+    shell_kind: ShellKind,
 ) -> anyhow::Result<(Vec<String>, Option<String>)> {
     let command = string_field(raw, "command")?.unwrap_or_default();
     if command.trim().is_empty() {
-        bail!(
-            "{}",
-            i18n::tr!("Run configuration is missing a command")
-        );
+        bail!("{}", i18n::tr!("Run configuration is missing a command"));
     }
     let mut line = command.trim().to_string();
     if !args.is_empty() {
         line.push(' ');
-        line.push_str(&join_arguments(args));
+        line.push_str(&join_arguments(args, shell_kind));
     }
     let cwd = string_field(raw, "cwd")?.filter(|cwd| !cwd.trim().is_empty());
     Ok((vec![line], cwd))
@@ -266,6 +266,7 @@ fn command_segments(
 fn npm_segments(
     raw: &Map<String, Value>,
     args: &[String],
+    shell_kind: ShellKind,
 ) -> anyhow::Result<(Vec<String>, Option<String>)> {
     let package_json = string_field(raw, "package_json")?
         .filter(|value| !value.trim().is_empty())
@@ -287,11 +288,11 @@ fn npm_segments(
     let mut command = format!(
         "{} run {}",
         package_manager.as_str(),
-        quote_argument(script.trim())
+        quote_argument(script.trim(), shell_kind)
     );
     if !args.is_empty() {
         command.push_str(" -- ");
-        command.push_str(&join_arguments(args));
+        command.push_str(&join_arguments(args, shell_kind));
     }
     let directory = PathBuf::from(&package_json);
     let cwd = match directory.parent() {
@@ -307,6 +308,7 @@ fn npm_segments(
 fn spring_boot_segments(
     raw: &Map<String, Value>,
     args: &[String],
+    shell_kind: ShellKind,
 ) -> anyhow::Result<(Vec<String>, Option<String>)> {
     let launch_mode = match string_field(raw, "launch_mode")?.as_deref() {
         None | Some("") => LaunchMode::Maven,
@@ -348,7 +350,7 @@ fn spring_boot_segments(
             let module_pom = (!module.is_empty()).then(|| format!("{module}/pom.xml"));
             if build_before_run {
                 let mut build = vec!["mvn".to_string()];
-                build.extend(maven_project_args(&module));
+                build.extend(maven_project_args(&module, shell_kind));
                 build.push("-DskipTests".to_string());
                 build.push(
                     if module_pom.is_some() {
@@ -363,45 +365,47 @@ fn spring_boot_segments(
             let mut run = vec!["mvn".to_string()];
             if let Some(module_pom) = &module_pom {
                 run.push("-f".to_string());
-                run.push(quote_argument(module_pom));
+                run.push(quote_argument(module_pom, shell_kind));
             }
             run.push("spring-boot:run".to_string());
             if !profiles.trim().is_empty() {
-                run.push(quote_argument(&format!(
-                    "-Dspring-boot.run.profiles={}",
-                    profiles.trim()
-                )));
+                run.push(quote_argument(
+                    &format!("-Dspring-boot.run.profiles={}", profiles.trim()),
+                    shell_kind,
+                ));
             }
             if !main_class.trim().is_empty() {
-                run.push(quote_argument(&format!(
-                    "-Dspring-boot.run.main-class={}",
-                    main_class.trim()
-                )));
+                run.push(quote_argument(
+                    &format!("-Dspring-boot.run.main-class={}", main_class.trim()),
+                    shell_kind,
+                ));
             }
             if !jvm_options.trim().is_empty() {
-                run.push(quote_argument(&format!(
-                    "-Dspring-boot.run.jvmArguments={}",
-                    jvm_options.trim()
-                )));
+                run.push(quote_argument(
+                    &format!("-Dspring-boot.run.jvmArguments={}", jvm_options.trim()),
+                    shell_kind,
+                ));
             }
             if !args.is_empty() {
-                run.push(quote_argument(&format!(
-                    "-Dspring-boot.run.arguments={}",
-                    join_arguments(args)
-                )));
+                let maven_arguments = args
+                    .iter()
+                    .map(|argument| quote_maven_argument(argument))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                run.push(quote_argument(
+                    &format!("-Dspring-boot.run.arguments={maven_arguments}"),
+                    shell_kind,
+                ));
             }
             segments.push(run.join(" "));
         }
         LaunchMode::Jar => {
             if jar_path.trim().is_empty() {
-                bail!(
-                    "{}",
-                    i18n::tr!("Packaged JAR runs need a JAR path")
-                );
+                bail!("{}", i18n::tr!("Packaged JAR runs need a JAR path"));
             }
             if build_before_run {
                 let mut build = vec!["mvn".to_string()];
-                build.extend(maven_project_args(&module));
+                build.extend(maven_project_args(&module, shell_kind));
                 build.push("-DskipTests".to_string());
                 build.push("package".to_string());
                 segments.push(build.join(" "));
@@ -423,14 +427,17 @@ fn spring_boot_segments(
                     jar_path.trim_start_matches("./").replace('\\', "/")
                 )
             };
-            run.push(quote_argument(&jar_argument));
+            run.push(quote_argument(&jar_argument, shell_kind));
             if !profiles.trim().is_empty() {
-                run.push(quote_argument(&format!(
-                    "--spring.profiles.active={}",
-                    profiles.trim()
-                )));
+                run.push(quote_argument(
+                    &format!("--spring.profiles.active={}", profiles.trim()),
+                    shell_kind,
+                ));
             }
-            run.extend(args.iter().map(|argument| quote_argument(argument)));
+            run.extend(
+                args.iter()
+                    .map(|argument| quote_argument(argument, shell_kind)),
+            );
             segments.push(run.join(" "));
         }
     }
@@ -448,59 +455,435 @@ fn is_absolute_path(path: &str) -> bool {
         && matches!(bytes[2], b'/' | b'\\')
 }
 
-fn maven_project_args(module: &str) -> Vec<String> {
+fn maven_project_args(module: &str, shell_kind: ShellKind) -> Vec<String> {
     if module.is_empty() {
         Vec::new()
     } else {
         vec![
             "-pl".to_string(),
-            quote_argument(module),
+            quote_argument(module, shell_kind),
             "-am".to_string(),
         ]
     }
 }
 
-fn join_arguments(args: &[String]) -> String {
+fn join_arguments(args: &[String], shell_kind: ShellKind) -> String {
     args.iter()
-        .map(|argument| quote_argument(argument))
+        .map(|argument| quote_argument(argument, shell_kind))
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-/// Quotes a single argument when the shell would otherwise split or interpret it.
-/// The quote style is deliberately plain double quotes: tasks run through the
-/// system shell on all platforms, and cmd/PowerShell/sh all accept this for the
-/// common cases (spaces, `=`, `:`). PowerShell additionally splits an unquoted
-/// single-dash argument at the first dot (`-Dfoo.bar=baz` loses its `.bar`), so
-/// dotted switches such as Maven `-D` properties need quotes too. Values
-/// containing embedded quotes are escaped with a backslash, which cmd does not
-/// honour; such values should be written directly in the `before` command instead.
-fn quote_argument(argument: &str) -> String {
-    let dotted_switch = argument.starts_with("-D") && argument.contains('.');
-    let needs_quotes = argument.is_empty()
-        || dotted_switch
-        || argument.chars().any(|character| {
-            character.is_whitespace()
-                || matches!(
-                    character,
-                    '"' | '\'' | '`' | '$' | '&' | '|' | '<' | '>' | '(' | ')' | ';'
-                )
-        });
-    if needs_quotes {
-        format!("\"{}\"", argument.replace('"', "\\\""))
-    } else {
-        argument.to_string()
+/// Encodes one argument for the target shell so that the spawned process receives
+/// it as a single argv element without wildcard, variable, or command expansion.
+/// Simple arguments (and plain words that only need grouping) keep the familiar
+/// double-quoted spelling; anything the shell interprets inside double quotes is
+/// escaped using that shell's own literal quoting syntax.
+fn quote_argument(argument: &str, shell_kind: ShellKind) -> String {
+    if argument.is_empty() {
+        return "\"\"".to_string();
     }
+    // PowerShell splits an unquoted single-dash argument at the first dot
+    // (`-Dfoo.bar=baz` loses its `.bar`), so Maven-style dotted switches are
+    // quoted on every shell to keep the generated command portable.
+    let dotted_switch = argument.starts_with("-D") && argument.contains('.');
+    let needs_quotes = dotted_switch
+        || !argument
+            .chars()
+            .all(|character| is_unquoted_safe(character, shell_kind));
+    if !needs_quotes {
+        return argument.to_string();
+    }
+    match shell_kind {
+        ShellKind::Posix => quote_for_posix(argument),
+        ShellKind::PowerShell => quote_for_windows_powershell(argument),
+        ShellKind::Pwsh => quote_for_pwsh(argument),
+        ShellKind::Cmd => quote_for_cmd(argument),
+        ShellKind::Fish => quote_single_quoted_for_fish(argument),
+        ShellKind::Csh | ShellKind::Tcsh => ShellKind::quote_csh(argument)
+            .map(|quoted| quoted.into_owned())
+            .unwrap_or_else(|| quote_single_quoted(argument)),
+        ShellKind::Nushell => ShellKind::quote_nushell(argument)
+            .map(|quoted| quoted.into_owned())
+            .unwrap_or_else(|| "\"\"".to_string()),
+        ShellKind::Xonsh => quote_python_single_quoted(argument),
+        ShellKind::Rc | ShellKind::Elvish => quote_with_doubled_single_quotes(argument),
+    }
+}
+
+fn is_unquoted_safe(character: char, shell_kind: ShellKind) -> bool {
+    if character.is_ascii_alphanumeric() {
+        return true;
+    }
+    match shell_kind {
+        ShellKind::Cmd | ShellKind::PowerShell | ShellKind::Pwsh => {
+            matches!(character, '-' | '_' | '.' | '/' | '\\' | ':' | '+' | '=')
+        }
+        ShellKind::Posix
+        | ShellKind::Fish
+        | ShellKind::Csh
+        | ShellKind::Tcsh
+        | ShellKind::Rc
+        | ShellKind::Xonsh
+        | ShellKind::Elvish
+        | ShellKind::Nushell => matches!(
+            character,
+            '-' | '_' | '.' | '/' | ':' | '+' | '=' | '@' | '%' | ','
+        ),
+    }
+}
+
+/// Zed task variables such as `$ZED_WORKTREE_ROOT` are substituted before the
+/// shell runs. Their `$` must not force literal single quoting, otherwise the
+/// resolved path would lose the plain double-quoted form users and tests expect.
+fn is_zed_template_variable(argument: &str, dollar_index: usize) -> bool {
+    let rest = &argument[dollar_index + 1..];
+    let name = if let Some(braced) = rest.strip_prefix('{') {
+        let Some(end) = braced.find('}') else {
+            return false;
+        };
+        &braced[..end]
+    } else {
+        let end = rest
+            .find(|character: char| {
+                !(character.is_ascii_uppercase() || character.is_ascii_digit() || character == '_')
+            })
+            .unwrap_or(rest.len());
+        &rest[..end]
+    };
+    name.starts_with("ZED_") && name.len() > 4
+}
+
+fn has_only_template_variable_dollars(argument: &str) -> bool {
+    argument
+        .char_indices()
+        .filter(|(_, character)| *character == '$')
+        .all(|(index, _)| is_zed_template_variable(argument, index))
+}
+
+fn quote_for_posix(argument: &str) -> String {
+    // Inside double quotes a POSIX shell still expands `$`, backticks, `!`
+    // (interactive history), and treats `"` as a delimiter. Backslash is only
+    // special before those characters, a backslash, or a newline.
+    // Git Bash (MSYS) rewrites consecutive backslashes in double-quoted native
+    // arguments, so any argument with `\\` goes through literal single quotes.
+    let double_quote_safe = !argument.contains(['`', '"', '!', '\n', '\r'])
+        && !argument.contains("\\\\")
+        && has_only_template_variable_dollars(argument);
+    if !double_quote_safe {
+        return quote_single_quoted(argument);
+    }
+    let mut escaped = String::with_capacity(argument.len() + 2);
+    escaped.push('"');
+    let mut characters = argument.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '\\' {
+            let special_next = matches!(
+                characters.peek(),
+                None | Some('\\') | Some('$') | Some('`') | Some('"') | Some('\n')
+            );
+            if special_next {
+                escaped.push('\\');
+            }
+            escaped.push('\\');
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped.push('"');
+    escaped
+}
+
+fn quote_single_quoted(argument: &str) -> String {
+    let mut quoted = String::with_capacity(argument.len() + 2);
+    quoted.push('\'');
+    for character in argument.chars() {
+        if character == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(character);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
+fn quote_with_doubled_single_quotes(argument: &str) -> String {
+    format!("'{}'", argument.replace('\'', "''"))
+}
+
+fn quote_python_single_quoted(argument: &str) -> String {
+    let mut quoted = String::with_capacity(argument.len() + 2);
+    quoted.push('\'');
+    for character in argument.chars() {
+        if matches!(character, '\\' | '\'') {
+            quoted.push('\\');
+        }
+        quoted.push(character);
+    }
+    quoted.push('\'');
+    quoted
+}
+
+fn quote_single_quoted_for_fish(argument: &str) -> String {
+    let mut quoted = String::with_capacity(argument.len() + 2);
+    quoted.push('\'');
+    for character in argument.chars() {
+        if matches!(character, '\\' | '\'') {
+            quoted.push('\\');
+        }
+        quoted.push(character);
+    }
+    quoted.push('\'');
+    quoted
+}
+
+fn is_double_quote_safe_for_powershell(argument: &str) -> bool {
+    if argument.contains(['`', '"', '\n', '\r']) {
+        return false;
+    }
+    argument
+        .char_indices()
+        .filter(|(_, character)| *character == '$')
+        .all(|(index, _)| is_zed_template_variable(argument, index))
+}
+
+fn quote_for_pwsh(argument: &str) -> String {
+    if is_double_quote_safe_for_powershell(argument) {
+        return format!("\"{argument}\"");
+    }
+    // PowerShell 7 quotes native arguments itself; a single-quoted script
+    // string carries the value through unchanged.
+    quote_with_doubled_single_quotes(argument)
+}
+
+fn quote_for_windows_powershell(argument: &str) -> String {
+    let has_whitespace = argument.chars().any(char::is_whitespace);
+    let plain_double_quotes = is_double_quote_safe_for_powershell(argument)
+        && !(has_whitespace && argument.ends_with('\\'));
+    if plain_double_quotes {
+        return format!("\"{argument}\"");
+    }
+    // Windows PowerShell 5.1 joins native arguments itself: it wraps values
+    // whose quotes are balanced up to a space in `"..."`, but never escapes
+    // embedded quotes or trailing backslashes. Build the value it should place
+    // inside (or pass outside) those quotes.
+    let value = legacy_powershell_native_argument(argument);
+    quote_with_doubled_single_quotes(&value)
+}
+
+/// Returns the script-string value Windows PowerShell 5.1 must receive so its
+/// native argument marshalling hands `argument` to the child process intact.
+fn legacy_powershell_native_argument(argument: &str) -> String {
+    if argument.is_empty() {
+        return String::new();
+    }
+    let has_whitespace = argument.chars().any(char::is_whitespace);
+    let mut encoded = String::with_capacity(argument.len() + 8);
+    if !has_whitespace {
+        // PowerShell emits values without whitespace as-is; only Escape quotes so
+        // the child CRT parser restores them literally.
+        let mut characters = argument.chars().peekable();
+        while let Some(character) = characters.next() {
+            if character == '\\' {
+                let mut backslashes = 1;
+                while characters.peek() == Some(&'\\') {
+                    characters.next();
+                    backslashes += 1;
+                }
+                if characters.peek() == Some(&'"') {
+                    characters.next();
+                    for _ in 0..(backslashes * 2 + 1) {
+                        encoded.push('\\');
+                    }
+                    encoded.push('"');
+                } else {
+                    for _ in 0..backslashes {
+                        encoded.push('\\');
+                    }
+                }
+            } else if character == '"' {
+                encoded.push_str("\\\"");
+            } else {
+                encoded.push(character);
+            }
+        }
+        return encoded;
+    }
+
+    // PowerShell wraps a whitespace-containing value when the number of `"`
+    // characters before its first whitespace is even. Inside those outer quotes,
+    // backslash runs before a quote are doubled plus one, and trailing
+    // backslashes are doubled. A literal quote can also be encoded as an even
+    // backslash run followed by `""`; that contributes two raw quotes and lets
+    // us keep the balance even when the plain encoding would leave it odd.
+    let first_whitespace = argument
+        .char_indices()
+        .find_map(|(index, character)| character.is_whitespace().then_some(index))
+        .unwrap_or(argument.len());
+    let quotes_before_whitespace = argument[..first_whitespace].matches('"').count();
+    let flip_parity_at = if quotes_before_whitespace % 2 == 1 {
+        argument[..first_whitespace].find('"')
+    } else {
+        None
+    };
+    let mut characters = argument.char_indices().peekable();
+    while let Some((index, character)) = characters.next() {
+        if character == '\\' {
+            let mut backslashes = 1;
+            while characters.peek().is_some_and(|(_, next)| *next == '\\') {
+                characters.next();
+                backslashes += 1;
+            }
+            match characters.peek() {
+                Some((quote_index, '"')) => {
+                    let quote_index = *quote_index;
+                    let double_quote_encoding = flip_parity_at == Some(quote_index);
+                    characters.next();
+                    if double_quote_encoding {
+                        for _ in 0..(backslashes * 2) {
+                            encoded.push('\\');
+                        }
+                        encoded.push_str("\"\"");
+                    } else {
+                        for _ in 0..(backslashes * 2 + 1) {
+                            encoded.push('\\');
+                        }
+                        encoded.push('"');
+                    }
+                }
+                None => {
+                    for _ in 0..(backslashes * 2) {
+                        encoded.push('\\');
+                    }
+                }
+                Some(_) => {
+                    for _ in 0..backslashes {
+                        encoded.push('\\');
+                    }
+                }
+            }
+        } else if character == '"' {
+            if flip_parity_at == Some(index) {
+                encoded.push_str("\"\"");
+            } else {
+                encoded.push_str("\\\"");
+            }
+        } else {
+            encoded.push(character);
+        }
+    }
+    encoded
+}
+
+fn quote_for_cmd(argument: &str) -> String {
+    if argument.is_empty() {
+        return "\"\"".to_string();
+    }
+    // cmd expands `%VAR%` even inside double quotes, but a caret placed outside
+    // quotes prevents the percent from being recognised as a variable reference.
+    // Double-quote all other characters; embedded quotes are written as `""`,
+    // which both keeps cmd's own quote state balanced and the child CRT parser
+    // yields a literal quote. Backslashes before an embedded quote are emitted
+    // in pairs, and trailing backslashes are doubled before the closing quote.
+    let mut quoted = String::with_capacity(argument.len() + 8);
+    let mut in_quotes = false;
+    let mut characters = argument.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '%' => {
+                if in_quotes {
+                    quoted.push('"');
+                    in_quotes = false;
+                }
+                quoted.push_str("^%");
+            }
+            '\\' => {
+                let mut backslashes = 1;
+                while characters.peek() == Some(&'\\') {
+                    characters.next();
+                    backslashes += 1;
+                }
+                if characters.peek() == Some(&'"') {
+                    characters.next();
+                    if !in_quotes {
+                        quoted.push('"');
+                        in_quotes = true;
+                    }
+                    for _ in 0..(backslashes * 2) {
+                        quoted.push('\\');
+                    }
+                    quoted.push_str("\"\"");
+                } else if characters.peek().is_none() {
+                    let count = if in_quotes {
+                        backslashes * 2
+                    } else {
+                        backslashes
+                    };
+                    for _ in 0..count {
+                        quoted.push('\\');
+                    }
+                } else {
+                    for _ in 0..backslashes {
+                        quoted.push('\\');
+                    }
+                }
+            }
+            '"' => {
+                if !in_quotes {
+                    quoted.push('"');
+                    in_quotes = true;
+                }
+                quoted.push_str("\"\"");
+            }
+            character => {
+                if !in_quotes {
+                    quoted.push('"');
+                    in_quotes = true;
+                }
+                quoted.push(character);
+            }
+        }
+    }
+    if in_quotes {
+        quoted.push('"');
+    }
+    quoted
+}
+
+/// Maven's `spring-boot.run.arguments` is a single property parsed again by
+/// Plexus `CommandLineUtils.translateCommandline`: whitespace splits, and single
+/// or double quotes group text with no backslash escapes. Keep plain arguments
+/// bare (matching the previous output), and otherwise wrap them in single quotes,
+/// alternating with a double-quoted quote for embedded single quotes.
+fn quote_maven_argument(argument: &str) -> String {
+    if argument.is_empty() {
+        return "''".to_string();
+    }
+    let needs_quotes = argument
+        .chars()
+        .any(|character| character.is_whitespace() || matches!(character, '\'' | '"'));
+    if !needs_quotes {
+        return argument.to_string();
+    }
+    let mut quoted = String::with_capacity(argument.len() + 2);
+    quoted.push('\'');
+    for character in argument.chars() {
+        if character == '\'' {
+            quoted.push_str("'\"'\"'");
+        } else {
+            quoted.push(character);
+        }
+    }
+    quoted.push('\'');
+    quoted
 }
 
 fn string_field(raw: &Map<String, Value>, key: &str) -> anyhow::Result<Option<String>> {
     match raw.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(value)) => Ok(Some(value.clone())),
-        Some(_) => bail!(
-            "{}",
-            i18n::tr!("{field} must be a string", field = key)
-        ),
+        Some(_) => bail!("{}", i18n::tr!("{field} must be a string", field = key)),
     }
 }
 
@@ -676,4 +1059,583 @@ pub fn run_state_key(roots: &[PathBuf]) -> String {
         .collect::<Vec<_>>()
         .join("|");
     format!("run_ui.state.v1.{joined}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_one(value: serde_json::Value) -> RunConfiguration {
+        let content = serde_json::to_string(&vec![value]).expect("json should serialize");
+        let parsed = parse_run_configurations(&content);
+        assert!(parsed.error.is_none());
+        assert!(
+            parsed.warning.is_none(),
+            "unexpected warning: {:?}",
+            parsed.warning
+        );
+        assert_eq!(parsed.configurations.len(), 1);
+        parsed
+            .configurations
+            .into_iter()
+            .next()
+            .expect("one config")
+    }
+
+    #[test]
+    fn posix_quoting_keeps_metacharacters_literal() {
+        let quote = |argument: &str| quote_argument(argument, ShellKind::Posix);
+        assert_eq!(quote("dev"), "dev");
+        assert_eq!(quote("--port"), "--port");
+        assert_eq!(quote("hello world"), "\"hello world\"");
+        assert_eq!(
+            quote("-Dpath=C:\\Program Files\\app"),
+            "\"-Dpath=C:\\Program Files\\app\""
+        );
+        assert_eq!(quote("C:\\app\\"), "\"C:\\app\\\\\"");
+        assert_eq!(quote("$HOME"), "'$HOME'");
+        assert_eq!(quote("${PATH}"), "'${PATH}'");
+        assert_eq!(quote("$(echo injected)"), "'$(echo injected)'");
+        assert_eq!(quote("`whoami`"), "'`whoami`'");
+        assert_eq!(quote("a!b"), "'a!b'");
+        assert_eq!(quote("a'b"), "\"a'b\"");
+        assert_eq!(quote("*.rs"), "\"*.rs\"");
+        assert_eq!(quote("~"), "\"~\"");
+        assert_eq!(quote("#comment"), "\"#comment\"");
+        assert_eq!(quote("a\"b"), "'a\"b'");
+        assert_eq!(
+            quote("-Dspring-boot.run.profiles=dev"),
+            "\"-Dspring-boot.run.profiles=dev\""
+        );
+        // Zed template variables are substituted before the shell runs.
+        assert_eq!(
+            quote("$ZED_WORKTREE_ROOT/ext-platform-server/target/app.jar"),
+            "\"$ZED_WORKTREE_ROOT/ext-platform-server/target/app.jar\""
+        );
+    }
+
+    #[test]
+    fn windows_shell_quoting_keeps_metacharacters_literal() {
+        let powershell = |argument: &str| quote_argument(argument, ShellKind::PowerShell);
+        assert_eq!(powershell("hello world"), "\"hello world\"");
+        assert_eq!(
+            powershell("-Dspring-boot.run.profiles=dev"),
+            "\"-Dspring-boot.run.profiles=dev\""
+        );
+        assert_eq!(powershell("$HOME"), "'$HOME'");
+        assert_eq!(powershell("`whoami`"), "'`whoami`'");
+        assert_eq!(powershell("*.rs"), "\"*.rs\"");
+        assert_eq!(powershell("%PATH%"), "\"%PATH%\"");
+        assert_eq!(powershell("a&b|c"), "\"a&b|c\"");
+        assert_eq!(powershell("it's"), "\"it's\"");
+        assert_eq!(
+            powershell("$ZED_WORKTREE_ROOT/ext-platform-server"),
+            "\"$ZED_WORKTREE_ROOT/ext-platform-server\""
+        );
+
+        let pwsh = |argument: &str| quote_argument(argument, ShellKind::Pwsh);
+        assert_eq!(pwsh("hello world"), "\"hello world\"");
+        assert_eq!(pwsh("$HOME"), "'$HOME'");
+        assert_eq!(pwsh("a\"b"), "'a\"b'");
+        assert_eq!(pwsh("*.rs"), "\"*.rs\"");
+
+        let cmd = |argument: &str| quote_argument(argument, ShellKind::Cmd);
+        assert_eq!(cmd("dev"), "dev");
+        assert_eq!(cmd("hello world"), "\"hello world\"");
+        assert_eq!(cmd("*.rs"), "\"*.rs\"");
+        assert_eq!(cmd("%PATH%"), "^%\"PATH\"^%");
+        assert_eq!(cmd("a %PATH% b"), "\"a \"^%\"PATH\"^%\" b\"");
+        assert_eq!(cmd("\""), "\"\"\"\"");
+        assert_eq!(cmd("C:\\app\\"), "C:\\app\\");
+    }
+
+    #[test]
+    fn spring_boot_arguments_are_quoted_for_maven_and_shell() {
+        let configuration = parse_one(json!({
+            "label": "backend",
+            "type": "spring_boot",
+            "args": ["--message=hello world", "--home=$HOME", "--quote=it's"],
+            "shell": { "program": "sh" }
+        }));
+        let line = configuration.command_line();
+        assert!(
+            line.starts_with("mvn spring-boot:run "),
+            "line was {line:?}"
+        );
+        let token = line
+            .strip_prefix("mvn spring-boot:run ")
+            .expect("mvn prefix");
+        // sh cannot put single quotes inside double quotes literally, so a token
+        // containing them must be single-quoted with the standard close/escape dance.
+        assert!(token.starts_with('\''), "token was {token:?}");
+        assert!(
+            token.contains("--message=hello world"),
+            "token was {token:?}"
+        );
+        assert!(token.contains("$HOME"), "token was {token:?}");
+    }
+
+    /// Mirrors Plexus `CommandLineUtils.translateCommandline` used by Spring
+    /// Boot's `RunArguments`: only spaces outside quotes split, single and
+    /// double quotes toggle grouping, and there are no backslash escapes.
+    fn translate_maven_command_line(input: &str) -> Vec<String> {
+        let mut arguments = Vec::new();
+        let mut current = String::new();
+        let mut in_single = false;
+        let mut in_double = false;
+        for character in input.chars() {
+            if in_single {
+                if character == '\'' {
+                    in_single = false;
+                } else {
+                    current.push(character);
+                }
+            } else if in_double {
+                if character == '"' {
+                    in_double = false;
+                } else {
+                    current.push(character);
+                }
+            } else {
+                match character {
+                    '\'' => in_single = true,
+                    '"' => in_double = true,
+                    ' ' => {
+                        if !current.is_empty() {
+                            arguments.push(std::mem::take(&mut current));
+                        }
+                    }
+                    other => current.push(other),
+                }
+            }
+        }
+        if !current.is_empty() {
+            arguments.push(current);
+        }
+        assert!(!in_single && !in_double, "unbalanced quotes in {input:?}");
+        arguments
+    }
+
+    #[test]
+    fn maven_argument_quoting_round_trips_through_plexus_parser() {
+        let arguments = [
+            "--file.encoding=UTF-8",
+            "hello world",
+            "it's",
+            "say \"hi\"",
+            "both ' and \"",
+            "$HOME",
+            "%PATH%",
+            "a\\b",
+            "C:\\Program Files\\app\\",
+            "--spring.profiles.active=dev",
+            "a&b|c",
+            "*.rs",
+            "~",
+            "'",
+            "\"",
+        ];
+        let encoded = arguments
+            .iter()
+            .map(|argument| quote_maven_argument(argument))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(translate_maven_command_line(&encoded), arguments);
+        // Plain arguments keep the existing bare spelling.
+        assert_eq!(
+            quote_maven_argument("--file.encoding=UTF-8"),
+            "--file.encoding=UTF-8"
+        );
+    }
+
+    const ARGV_MATRIX: &[&str] = &[
+        "plain",
+        "hello world",
+        "two  spaces",
+        "it's",
+        "say \"hi\"",
+        "both ' and \"",
+        "$HOME",
+        "${PATH}",
+        "$(echo injected)",
+        "`echo injected`",
+        "$env:PATH",
+        "100%",
+        "%PATH%",
+        "%TEMP%",
+        "a %PATH% b",
+        "%PATH% with space",
+        "!PATH!",
+        "a&b",
+        "a|b",
+        "a<b",
+        "a>b",
+        "(a)",
+        "a;b",
+        "a,b",
+        "a=b",
+        "*.rs",
+        "file?.txt",
+        "[abc]",
+        "~",
+        "~user",
+        "#comment",
+        "a^b",
+        "a!b",
+        "C:\\Program Files\\app",
+        "C:\\Program Files\\app\\",
+        "C:\\app\\",
+        "a\\\\b",
+        "a\"b",
+        "a\\\"b",
+        "a\\\\\"b",
+        "\"leading",
+        "trailing\"",
+        "\"",
+        "'",
+        "\\",
+        "%",
+        "%%",
+        "a \"b c\" d",
+        "--file.encoding=UTF-8",
+        "-Dspring-boot.run.profiles=dev",
+        "-Xmx1g",
+    ];
+
+    /// Compiles a tiny native probe that prints its argv NUL-separated. Unlike
+    /// a shell's own echo builtin or a script host, a native executable shows
+    /// exactly what programs such as java or mvn receive from each shell.
+    #[cfg(windows)]
+    fn compile_argv_probe(label: &str) -> Option<(PathBuf, String)> {
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let directory =
+            std::env::temp_dir().join(format!("run-ui-argv-probe-{}-{label}", std::process::id(),));
+        std::fs::create_dir_all(&directory).ok()?;
+        let source = directory.join("argv_probe.rs");
+        std::fs::write(
+            &source,
+            "use std::io::Write;\nfn main() {\n    let stdout = std::io::stdout();\n    let mut out = stdout.lock();\n    for arg in std::env::args().skip(1) {\n        out.write_all(arg.as_bytes()).unwrap();\n        out.write_all(&[0]).unwrap();\n    }\n}\n",
+        )
+        .ok()?;
+        let binary = directory.join(if cfg!(windows) {
+            "argv_probe.exe"
+        } else {
+            "argv_probe"
+        });
+        let status = std::process::Command::new(rustc)
+            .args(["--edition=2021", "-o"])
+            .arg(&binary)
+            .arg(&source)
+            .status()
+            .ok()?;
+        if !status.success() {
+            return None;
+        }
+        let binary_string = binary.to_string_lossy().into_owned();
+        let command_prefix = if binary_string.chars().any(char::is_whitespace) {
+            format!("\"{binary_string}\"")
+        } else {
+            binary_string
+        };
+        Some((directory, command_prefix))
+    }
+
+    #[cfg(windows)]
+    fn decode_nul_separated_argv(stdout: &[u8]) -> Vec<String> {
+        let entries: Vec<String> = stdout
+            .split(|byte| *byte == 0)
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .collect();
+        entries[..entries.len().saturating_sub(1)].to_vec()
+    }
+
+    #[cfg(windows)]
+    fn run_shell_argv_probe(
+        shell_kind: ShellKind,
+        command_prefix: &str,
+        quoted_arguments: &str,
+    ) -> Vec<String> {
+        use std::os::windows::process::CommandExt as _;
+        use std::process::Command;
+
+        let normalized_prefix = if shell_kind == ShellKind::Posix {
+            command_prefix.replace('\\', "/")
+        } else {
+            command_prefix.to_string()
+        };
+        let command_line = if quoted_arguments.is_empty() {
+            normalized_prefix
+        } else {
+            format!("{normalized_prefix} {quoted_arguments}")
+        };
+        let output = match shell_kind {
+            ShellKind::Cmd => Command::new("cmd.exe")
+                .raw_arg("/S")
+                .raw_arg("/C")
+                .raw_arg(format!("\"{command_line}\""))
+                .output(),
+            ShellKind::PowerShell => Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-C", &command_line])
+                .output(),
+            ShellKind::Pwsh => Command::new("pwsh")
+                .args(["-NoProfile", "-NonInteractive", "-C", &command_line])
+                .output(),
+            ShellKind::Posix => {
+                let Some(bash) = util::shell::get_windows_bash() else {
+                    return Vec::new();
+                };
+                Command::new(bash)
+                    .env("MSYS2_ARG_CONV_EXCL", "*")
+                    .env("MSYS_NO_PATHCONV", "1")
+                    .args(["-c", &command_line])
+                    .output()
+            }
+            other => panic!("unsupported live probe shell {other:?}"),
+        }
+        .unwrap_or_else(|error| panic!("failed to start {shell_kind:?}: {error}"));
+        assert!(
+            output.status.success(),
+            "{shell_kind:?} probe failed with {:?}: command={command_line:?} stderr={}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        decode_nul_separated_argv(&output.stdout)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shell_quoting_preserves_argv_across_windows_shells() {
+        let Some((directory, command_prefix)) = compile_argv_probe("matrix") else {
+            return;
+        };
+        let mut failures = Vec::new();
+        let shells = [
+            (ShellKind::Cmd, "cmd"),
+            (ShellKind::PowerShell, "powershell"),
+            (ShellKind::Pwsh, "pwsh"),
+            (ShellKind::Posix, "bash"),
+        ];
+        for (shell_kind, program) in shells {
+            if shell_kind == ShellKind::Pwsh
+                && !std::process::Command::new("pwsh")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"])
+                    .output()
+                    .is_ok_and(|output| output.status.success())
+            {
+                continue;
+            }
+            let mut arguments = ARGV_MATRIX.to_vec();
+            // Windows PowerShell 5.1 drops empty native arguments before the
+            // child process is started; that shell limitation is outside what
+            // quoting can express.
+            if shell_kind != ShellKind::PowerShell {
+                arguments.push("");
+            }
+            if shell_kind == ShellKind::Posix {
+                // Git Bash's MSYS runtime collapses `\\` pairs when it builds
+                // the Windows command line for a native child; real POSIX
+                // shells (covered by the non-Windows test) preserve them.
+                arguments.retain(|argument| *argument != "a\\\\b");
+            }
+            let quoted = arguments
+                .iter()
+                .map(|argument| quote_argument(argument, shell_kind))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let actual = run_shell_argv_probe(shell_kind, &command_prefix, &quoted);
+            if actual.len() != arguments.len() {
+                failures.push(format!(
+                    "{program}: expected {} argv entries, got {}: {actual:?}\ncommand: {quoted}",
+                    arguments.len(),
+                    actual.len()
+                ));
+                continue;
+            }
+            for (index, (expected, actual)) in arguments.iter().zip(actual.iter()).enumerate() {
+                if expected != actual {
+                    failures.push(format!(
+                        "{program}: argument {index} expected {expected:?}, got {actual:?}\ncommand: {quoted}"
+                    ));
+                }
+            }
+            // Parsed configuration output must use the same quoting as the helper.
+            let configuration = parse_one(json!({
+                "label": "probe",
+                "command": command_prefix,
+                "args": arguments,
+                "shell": { "program": program },
+            }));
+            let parsed_quoted = configuration
+                .command_line()
+                .strip_prefix(&format!("{command_prefix} "))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "command prefix missing in {:?}",
+                        configuration.command_line()
+                    )
+                })
+                .to_string();
+            if parsed_quoted != quoted {
+                failures.push(format!(
+                    "{program}: command_line quoting differs from quote_argument:\nparsed: {parsed_quoted}\nexpected: {quoted}"
+                ));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+        assert!(
+            failures.is_empty(),
+            "argv mismatches:\n{}",
+            failures.join("\n\n")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn maven_nested_arguments_reach_argv_intact_across_windows_shells() {
+        let Some((directory, command_prefix)) = compile_argv_probe("maven") else {
+            return;
+        };
+        let arguments = [
+            "--file.encoding=UTF-8",
+            "hello world",
+            "it's",
+            "say \"hi\"",
+            "both ' and \"",
+            "$HOME",
+            "%PATH%",
+            "C:\\Program Files\\app\\",
+            "a&b|c",
+            "*.rs",
+            "~",
+        ];
+        let encoded = arguments
+            .iter()
+            .map(|argument| quote_maven_argument(argument))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let token = format!("-Dspring-boot.run.arguments={encoded}");
+        let mut failures = Vec::new();
+        let shells = [
+            (ShellKind::Cmd, "cmd"),
+            (ShellKind::PowerShell, "powershell"),
+            (ShellKind::Pwsh, "pwsh"),
+            (ShellKind::Posix, "bash"),
+        ];
+        for (shell_kind, program) in shells {
+            if shell_kind == ShellKind::Pwsh
+                && !std::process::Command::new("pwsh")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"])
+                    .output()
+                    .is_ok_and(|output| output.status.success())
+            {
+                continue;
+            }
+            let quoted = quote_argument(&token, shell_kind);
+            let actual = run_shell_argv_probe(shell_kind, &command_prefix, &quoted);
+            if actual.len() != 1 {
+                failures.push(format!(
+                    "{program}: maven token should stay one argv entry, got {actual:?}\ncommand: {quoted}"
+                ));
+                continue;
+            }
+            let Some(value) = actual[0].strip_prefix("-Dspring-boot.run.arguments=") else {
+                failures.push(format!("{program}: unexpected maven argv {:?}", actual[0]));
+                continue;
+            };
+            let decoded = translate_maven_command_line(value);
+            if decoded != arguments {
+                failures.push(format!(
+                    "{program}: maven decoded {decoded:?}, expected {arguments:?}\nargv: {:?}",
+                    actual[0]
+                ));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+        assert!(
+            failures.is_empty(),
+            "maven argv mismatches:\n{}",
+            failures.join("\n\n")
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn shell_quoting_preserves_argv_across_posix_shells() {
+        use std::process::Command;
+
+        let probe_prefix = "sh -c 'printf \"%s\\0\" \"$@\"' sh";
+        let quoted = ARGV_MATRIX
+            .iter()
+            .copied()
+            .chain(std::iter::once(""))
+            .map(|argument| quote_argument(argument, ShellKind::Posix))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let command_line = format!("{probe_prefix} {quoted}");
+        let output = Command::new("sh")
+            .args(["-c", &command_line])
+            .output()
+            .expect("sh should start");
+        assert!(
+            output.status.success(),
+            "sh probe failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expected: Vec<String> = ARGV_MATRIX
+            .iter()
+            .map(|argument| argument.to_string())
+            .chain(std::iter::once(String::new()))
+            .collect();
+        let actual: Vec<String> = output
+            .stdout
+            .split(|byte| *byte == 0)
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .collect();
+        let actual = &actual[..actual.len().saturating_sub(1)];
+        assert_eq!(actual, expected.as_slice());
+
+        let arguments = [
+            "--file.encoding=UTF-8",
+            "hello world",
+            "it's",
+            "say \"hi\"",
+            "both ' and \"",
+            "$HOME",
+            "%PATH%",
+            "C:\\Program Files\\app\\",
+            "a&b|c",
+            "*.rs",
+            "~",
+        ];
+        let encoded = arguments
+            .iter()
+            .map(|argument| quote_maven_argument(argument))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let token = format!("-Dspring-boot.run.arguments={encoded}");
+        let command_line = format!(
+            "{probe_prefix} {}",
+            quote_argument(&token, ShellKind::Posix)
+        );
+        let output = Command::new("sh")
+            .args(["-c", &command_line])
+            .output()
+            .expect("sh should start");
+        assert!(output.status.success());
+        let actual: Vec<String> = output
+            .stdout
+            .split(|byte| *byte == 0)
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .collect();
+        let actual = &actual[..actual.len().saturating_sub(1)];
+        assert_eq!(
+            actual.len(),
+            1,
+            "maven token should stay one argv entry: {actual:?}"
+        );
+        let value = actual[0]
+            .strip_prefix("-Dspring-boot.run.arguments=")
+            .expect("maven property prefix");
+        assert_eq!(translate_maven_command_line(value), arguments);
+    }
 }

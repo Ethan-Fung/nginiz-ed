@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -17,6 +17,8 @@ const KEY_SEPARATOR: char = '\u{1f}';
 pub enum I18nCommand {
     /// Prints the translation keys found in source files.
     Extract(ExtractArgs),
+    /// Prints the humanized action keys generated from action declarations.
+    Actions(ExtractArgs),
     /// Checks key completeness, placeholders, duplicates, untranslated entries,
     /// unused keys, and hardcoded user-visible strings.
     Check(CheckArgs),
@@ -43,6 +45,7 @@ pub struct CheckArgs {
 pub fn run_i18n(command: I18nCommand) -> Result<()> {
     match command {
         I18nCommand::Extract(args) => run_extract(args),
+        I18nCommand::Actions(args) => run_actions(args),
         I18nCommand::Check(args) => run_check(args),
     }
 }
@@ -51,10 +54,6 @@ pub fn run_i18n(command: I18nCommand) -> Result<()> {
 struct Allowlist {
     #[serde(default)]
     untranslated: Vec<String>,
-    /// Resource namespaces whose keys are looked up at runtime and therefore
-    /// cannot be discovered by scanning `tr!` call sites.
-    #[serde(default)]
-    exempt_namespaces: Vec<String>,
     /// Exact source strings that are user-visible but intentionally not
     /// translated (for example product names or values that must stay as-is).
     #[serde(default)]
@@ -62,20 +61,71 @@ struct Allowlist {
     /// Files whose hardcoded-string findings are intentionally ignored.
     #[serde(default)]
     hardcoded_files: Vec<String>,
-    /// Files that feed user-visible strings into a namespace at runtime.
+    /// Controlled data sources that feed user-visible strings into a
+    /// namespace at runtime, such as settings page data or enum variants.
     #[serde(default)]
-    dynamic_files: Vec<String>,
+    dynamic_sources: Vec<DynamicSource>,
+    /// Variable-key runtime lookups that must be justified by a source.
+    #[serde(default)]
+    dynamic_lookups: Vec<DynamicLookup>,
     /// Files registering settings dropdown renderers with `add_basic_renderer`.
     #[serde(default)]
     enum_registration_files: Vec<String>,
     /// Files or directories defining the enums rendered by settings dropdowns.
     #[serde(default)]
     enum_definition_files: Vec<String>,
+    /// Source paths scanned for action declarations when an action_registry
+    /// dynamic source is configured.
+    #[serde(default)]
+    action_source_paths: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct DynamicSource {
+    id: String,
+    namespace: String,
+    extractor: String,
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    optional: bool,
+    reason: String,
+}
+
+#[derive(Default, Deserialize)]
+struct DynamicLookup {
+    file: String,
+    function: String,
+    namespace: String,
+    #[serde(default)]
+    keys_from: Vec<String>,
+    #[serde(default)]
+    fallback: bool,
+    reason: String,
+}
+
+#[derive(Default)]
+struct ExtractedKeys {
+    keys: BTreeMap<String, Vec<String>>,
+    dynamic_calls: Vec<(String, DynamicCall)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DynamicCall {
+    function: String,
+    namespace: Option<String>,
+    call: String,
+}
+
+#[derive(Default)]
+struct DynamicKeys {
+    required: BTreeMap<String, Vec<String>>,
+    optional: BTreeMap<String, Vec<String>>,
 }
 
 fn run_extract(args: ExtractArgs) -> Result<()> {
     let paths = selected_paths(&args.only);
-    let keys = extract_keys(&paths)?;
+    let keys = extract_keys(&paths)?.keys;
 
     for (key, files) in keys {
         println!("{key}\t{}", files.join(", "));
@@ -84,31 +134,43 @@ fn run_extract(args: ExtractArgs) -> Result<()> {
     Ok(())
 }
 
+fn run_actions(args: ExtractArgs) -> Result<()> {
+    let paths = selected_paths(&args.only);
+    let actions = extract_action_keys(&paths)?;
+
+    for (key, files) in actions {
+        println!("{key}\t{}", files.join(", "));
+    }
+
+    Ok(())
+}
+
 fn run_check(args: CheckArgs) -> Result<()> {
     let paths = selected_paths(&args.only);
-    let keys = extract_keys(&paths)?;
+    let extracted = extract_keys(&paths)?;
+    let keys = extracted.keys;
     let allowlist = load_allowlist()?;
     let dynamic_keys = extract_dynamic_keys(&allowlist)?;
     let resource = load_resource()?;
     let duplicates = find_duplicate_keys()?;
     let allowed_untranslated: HashSet<&str> =
         allowlist.untranslated.iter().map(String::as_str).collect();
+    let mut allowlist_errors = validate_allowlist(&allowlist);
+    allowlist_errors.extend(validate_dynamic_calls(
+        &allowlist,
+        &extracted.dynamic_calls,
+        args.only.is_empty(),
+    ));
 
-    let mut missing = Vec::new();
+    let mut missing = find_missing_keys(&keys, &dynamic_keys, &resource);
     let mut untranslated = Vec::new();
     let mut placeholder_mismatches = Vec::new();
 
-    for (key, files) in keys.iter().chain(dynamic_keys.iter()) {
-        let Some(value) = resource.get(key) else {
-            missing.push(format!("{key} ({})", files.join(", ")));
-            continue;
-        };
-
+    for (key, value) in &resource {
         if value.trim().is_empty() {
             missing.push(format!("{key} (empty translation)"));
             continue;
         }
-
         let source = key.rsplit(KEY_SEPARATOR).next().unwrap_or(key);
         if value == source && !allowed_untranslated.contains(source) {
             untranslated.push(format!("{key} -> {value}"));
@@ -125,7 +187,7 @@ fn run_check(args: CheckArgs) -> Result<()> {
     }
 
     let unused = if args.strict && args.only.is_empty() {
-        find_unused_keys(&resource, &keys, &dynamic_keys, &allowlist)
+        find_unused_keys(&resource, &keys, &dynamic_keys)
     } else {
         if args.strict {
             eprintln!("note: unused-key check only runs on a full-repository scan");
@@ -144,6 +206,7 @@ fn run_check(args: CheckArgs) -> Result<()> {
     report("duplicate resource keys", &duplicates);
     report("unused resource keys", &unused);
     report("hardcoded user-visible strings", &hardcoded);
+    report("allowlist and dynamic lookup errors", &allowlist_errors);
 
     if missing.is_empty()
         && untranslated.is_empty()
@@ -151,27 +214,31 @@ fn run_check(args: CheckArgs) -> Result<()> {
         && duplicates.is_empty()
         && unused.is_empty()
         && hardcoded.is_empty()
+        && allowlist_errors.is_empty()
     {
         println!(
-            "i18n check passed: {} keys scanned ({} missing, {} untranslated, {} placeholder mismatches, {} duplicate, {} unused, {} hardcoded)",
-            keys.len() + dynamic_keys.len(),
+            "i18n check passed: {} keys scanned, {} resource entries validated ({} missing, {} untranslated, {} placeholder mismatches, {} duplicate, {} unused, {} hardcoded, {} allowlist errors)",
+            keys.len() + dynamic_keys.required.len(),
+            resource.len(),
             missing.len(),
             untranslated.len(),
             placeholder_mismatches.len(),
             duplicates.len(),
             unused.len(),
-            hardcoded.len()
+            hardcoded.len(),
+            allowlist_errors.len()
         );
         Ok(())
     } else {
         bail!(
-            "i18n check failed: {} missing, {} untranslated, {} placeholder mismatches, {} duplicate, {} unused, {} hardcoded",
+            "i18n check failed: {} missing, {} untranslated, {} placeholder mismatches, {} duplicate, {} unused, {} hardcoded, {} allowlist errors",
             missing.len(),
             untranslated.len(),
             placeholder_mismatches.len(),
             duplicates.len(),
             unused.len(),
-            hardcoded.len()
+            hardcoded.len(),
+            allowlist_errors.len()
         )
     }
 }
@@ -190,6 +257,20 @@ fn report(heading: &str, entries: &[String]) {
     }
 }
 
+fn find_missing_keys(
+    keys: &BTreeMap<String, Vec<String>>,
+    dynamic_keys: &DynamicKeys,
+    resource: &HashMap<String, String>,
+) -> Vec<String> {
+    let mut missing = Vec::new();
+    for (key, files) in keys.iter().chain(dynamic_keys.required.iter()) {
+        if !resource.contains_key(key) {
+            missing.push(format!("{key} ({})", files.join(", ")));
+        }
+    }
+    missing
+}
+
 fn selected_paths(only: &[String]) -> Vec<PathBuf> {
     if only.is_empty() {
         vec![PathBuf::from("crates")]
@@ -198,26 +279,38 @@ fn selected_paths(only: &[String]) -> Vec<PathBuf> {
     }
 }
 
-fn extract_keys(paths: &[PathBuf]) -> Result<BTreeMap<String, Vec<String>>> {
+fn extract_keys(paths: &[PathBuf]) -> Result<ExtractedKeys> {
     let mut keys: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut dynamic_calls = Vec::new();
 
     for path in paths {
         for file in rust_files(path)? {
             let source = fs::read_to_string(&file)
                 .with_context(|| format!("failed to read {}", file.display()))?;
-            let display = file.display().to_string();
+            let display = file.display().to_string().replace('\\', "/");
 
-            let mut matched = extract_keys_from_source(&source)
+            let mut extracted = extract_source(&source)
                 .with_context(|| format!("failed to scan Rust source {}", file.display()))?;
+            let mut matched = std::mem::take(&mut extracted.keys);
             matched.sort();
             matched.dedup();
             for key in matched {
                 keys.entry(key).or_default().push(display.clone());
             }
+            // The i18n crate's own wrappers and macros are the lookup
+            // implementation, not UI call sites that consume dynamic keys.
+            if !display.starts_with("crates/i18n/src/") {
+                for call in extracted.dynamic_calls {
+                    dynamic_calls.push((display.clone(), call));
+                }
+            }
         }
     }
 
-    Ok(keys)
+    Ok(ExtractedKeys {
+        keys,
+        dynamic_calls,
+    })
 }
 
 fn rust_files(path: &Path) -> Result<Vec<PathBuf>> {
@@ -582,10 +675,23 @@ fn split_top_level(tokens: &[Token], separator: char) -> Vec<&[Token]> {
     parts
 }
 
+struct ExtractedSource {
+    keys: Vec<String>,
+    dynamic_calls: Vec<DynamicCall>,
+}
+
+#[cfg(test)]
 fn extract_keys_from_source(source: &str) -> Result<Vec<String>> {
+    Ok(extract_source(source)?.keys)
+}
+
+fn extract_source(source: &str) -> Result<ExtractedSource> {
     let tokens = tokenize_rust(source)?;
     let mut keys = Vec::new();
+    let mut dynamic_calls = Vec::new();
     let test_ranges = cfg_test_ranges(&tokens);
+    let constants = string_constants(&tokens);
+    let functions = function_ranges(&tokens);
 
     for index in 0..tokens.len() {
         let Token::Ident(name) = &tokens[index] else {
@@ -617,10 +723,24 @@ fn extract_keys_from_source(source: &str) -> Result<Vec<String>> {
         let Some(close) = matching_delimiter(&tokens, index + 1) else {
             continue;
         };
-        runtime_function_keys(name, &tokens[index + 2..close], &mut keys);
+        let function = enclosing_function_name(&functions, index);
+        if let Some((literal_keys, dynamic_call)) = runtime_function_call(
+            name,
+            &tokens[index + 2..close],
+            &constants,
+            &function,
+        ) {
+            keys.extend(literal_keys);
+            if let Some(dynamic_call) = dynamic_call {
+                dynamic_calls.push(dynamic_call);
+            }
+        }
     }
 
-    Ok(keys)
+    Ok(ExtractedSource {
+        keys,
+        dynamic_calls,
+    })
 }
 
 fn macro_keys(name: &str, arguments: &[Token], keys: &mut Vec<String>) {
@@ -655,29 +775,129 @@ fn macro_keys(name: &str, arguments: &[Token], keys: &mut Vec<String>) {
     }
 }
 
-fn runtime_function_keys(name: &str, arguments: &[Token], keys: &mut Vec<String>) {
-    match name {
-        "translate_runtime" | "translate_dynamic" | "tr_dyn" => {
-            if let Some(Token::StringLiteral(source)) = arguments.first() {
-                keys.push(source.clone());
-            }
-        }
-        "translate_action" | "translate_action_label" => {
-            if let Some(Token::StringLiteral(source)) = arguments.first() {
-                keys.push(format!("action{KEY_SEPARATOR}{source}"));
-            }
-        }
-        "translate_in" | "translate_runtime_in" | "translate_dynamic_in" | "tr_dyn_in" => {
-            if arguments.len() >= 3 && is_punct(&arguments[1], ',') {
-                if let (Token::StringLiteral(namespace), Token::StringLiteral(source)) =
-                    (&arguments[0], &arguments[2])
-                {
-                    keys.push(format!("{namespace}{KEY_SEPARATOR}{source}"));
-                }
-            }
-        }
-        _ => {}
+fn runtime_function_call(
+    name: &str,
+    arguments: &[Token],
+    constants: &HashMap<String, String>,
+    function: &str,
+) -> Option<(Vec<String>, Option<DynamicCall>)> {
+    let is_common = matches!(name, "translate_runtime" | "translate_dynamic" | "tr_dyn");
+    let is_action = matches!(name, "translate_action" | "translate_action_label");
+    let is_namespaced = matches!(
+        name,
+        "translate_in" | "translate_runtime_in" | "translate_dynamic_in" | "tr_dyn_in"
+    );
+    if !is_common && !is_action && !is_namespaced {
+        return None;
     }
+
+    let parts = split_top_level(arguments, ',');
+    let (namespace, source_token) = if is_common {
+        (
+            Some("$common".to_owned()),
+            parts.first().and_then(|part| part.first()),
+        )
+    } else if is_action {
+        (
+            Some("action".to_owned()),
+            parts.first().and_then(|part| part.first()),
+        )
+    } else {
+        let namespace = match parts.first().and_then(|part| part.first()) {
+            Some(Token::StringLiteral(namespace)) => Some(namespace.clone()),
+            Some(Token::Ident(identifier)) => constants.get(identifier).cloned(),
+            _ => None,
+        };
+        (namespace, parts.get(1).and_then(|part| part.first()))
+    };
+
+    if let (Some(namespace), Some(Token::StringLiteral(source))) = (namespace.as_ref(), source_token)
+    {
+        let key = if is_common {
+            source.clone()
+        } else {
+            format!("{namespace}{KEY_SEPARATOR}{source}")
+        };
+        return Some((vec![key], None));
+    }
+
+    let call = format!("{name}({})", describe_tokens(arguments));
+    Some((
+        Vec::new(),
+        Some(DynamicCall {
+            function: function.to_owned(),
+            namespace,
+            call,
+        }),
+    ))
+}
+
+fn describe_tokens(tokens: &[Token]) -> String {
+    tokens
+        .iter()
+        .map(|token| match token {
+            Token::Ident(value) | Token::StringLiteral(value) => value.clone(),
+            Token::OtherLiteral => "<literal>".to_owned(),
+            Token::Punct(character) => character.to_string(),
+        })
+        .collect()
+}
+
+fn string_constants(tokens: &[Token]) -> HashMap<String, String> {
+    let mut constants = HashMap::new();
+    for index in 0..tokens.len() {
+        if !matches!(&tokens[index], Token::Ident(keyword) if keyword == "const") {
+            continue;
+        }
+        let Some(Token::Ident(name)) = tokens.get(index + 1) else {
+            continue;
+        };
+        let mut cursor = index + 2;
+        while cursor < tokens.len() && !is_punct(&tokens[cursor], ';') {
+            if is_punct(&tokens[cursor], '=') {
+                if let Some(Token::StringLiteral(value)) = tokens.get(cursor + 1) {
+                    constants.insert(name.clone(), value.clone());
+                }
+                break;
+            }
+            cursor += 1;
+        }
+    }
+    constants
+}
+
+fn function_ranges(tokens: &[Token]) -> Vec<(usize, usize, String)> {
+    let mut ranges = Vec::new();
+    for index in 0..tokens.len() {
+        if !matches!(&tokens[index], Token::Ident(keyword) if keyword == "fn") {
+            continue;
+        }
+        let Some(Token::Ident(name)) = tokens.get(index + 1) else {
+            continue;
+        };
+        let mut cursor = index + 2;
+        while cursor < tokens.len()
+            && !is_punct(&tokens[cursor], '{')
+            && !is_punct(&tokens[cursor], ';')
+        {
+            cursor += 1;
+        }
+        if cursor < tokens.len() && is_punct(&tokens[cursor], '{') {
+            if let Some(end) = matching_delimiter(tokens, cursor) {
+                ranges.push((cursor, end, name.clone()));
+            }
+        }
+    }
+    ranges
+}
+
+fn enclosing_function_name(ranges: &[(usize, usize, String)], token_index: usize) -> String {
+    ranges
+        .iter()
+        .filter(|(start, end, _)| *start <= token_index && token_index <= *end)
+        .max_by_key(|(start, _, _)| *start)
+        .map(|(_, _, name)| name.clone())
+        .unwrap_or_else(|| "<module>".to_owned())
 }
 
 fn cfg_test_ranges(tokens: &[Token]) -> Vec<(usize, usize)> {
@@ -1045,7 +1265,256 @@ fn registered_dropdown_types(tokens: &[Token]) -> Vec<String> {
     types
 }
 
-fn extract_enum_keys(allowlist: &Allowlist) -> Result<BTreeMap<String, Vec<String>>> {
+#[derive(Default)]
+struct ActionAttributes {
+    namespace: Option<String>,
+    name: Option<String>,
+    no_register: bool,
+    derives_action: bool,
+}
+
+fn parse_action_attributes(attributes: &[&[Token]]) -> ActionAttributes {
+    let mut parsed = ActionAttributes::default();
+    for attribute in attributes {
+        let Some(Token::Ident(attribute_name)) = attribute.first() else {
+            continue;
+        };
+        if attribute_name == "derive"
+            && attribute
+                .get(1)
+                .is_some_and(|token| is_punct(token, '('))
+        {
+            if contains_ident(attribute, "Action") {
+                parsed.derives_action = true;
+            }
+        } else if attribute_name == "action"
+            && attribute
+                .get(1)
+                .is_some_and(|token| is_punct(token, '('))
+        {
+            let Some(close) = matching_delimiter(attribute, 1) else {
+                continue;
+            };
+            let inner = &attribute[2..close];
+            for meta in split_top_level(inner, ',') {
+                let Some(Token::Ident(key)) = meta.first() else {
+                    continue;
+                };
+                match key.as_str() {
+                    "namespace" => {
+                        if meta.get(1).is_some_and(|token| is_punct(token, '=')) {
+                            if let Some(Token::Ident(namespace)) = meta.get(2) {
+                                parsed.namespace = Some(namespace.clone());
+                            }
+                        }
+                    }
+                    "name" => {
+                        if meta.get(1).is_some_and(|token| is_punct(token, '=')) {
+                            if let Some(Token::StringLiteral(name)) = meta.get(2) {
+                                parsed.name = Some(name.clone());
+                            }
+                        }
+                    }
+                    "no_register" => parsed.no_register = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+    parsed
+}
+
+fn leading_attributes(segment: &[Token]) -> (Vec<&[Token]>, usize) {
+    let mut attributes = Vec::new();
+    let mut position = 0;
+    while position + 1 < segment.len()
+        && is_punct(&segment[position], '#')
+        && is_punct(&segment[position + 1], '[')
+    {
+        let Some(close) = matching_delimiter(segment, position + 1) else {
+            break;
+        };
+        attributes.push(&segment[position + 2..close]);
+        position = close + 1;
+    }
+    (attributes, position)
+}
+
+fn full_action_name(namespace: Option<String>, name: String) -> String {
+    match namespace {
+        Some(namespace) if !namespace.is_empty() => format!("{namespace}::{name}"),
+        _ => name,
+    }
+}
+
+fn parse_actions_macro(contents: &[Token], names: &mut BTreeSet<String>) -> Result<()> {
+    let parts = split_top_level(contents, ',');
+    let first = parts.first().copied().unwrap_or(&[]);
+    let (namespace, list) = if first
+        .first()
+        .is_some_and(|token| is_punct(token, '['))
+    {
+        (None, contents)
+    } else {
+        let namespace = first
+            .iter()
+            .filter_map(|token| match token {
+                Token::Ident(part) => Some(part.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("::");
+        let namespace = (!namespace.is_empty()).then_some(namespace);
+        (namespace, parts.get(1).copied().unwrap_or(&[]))
+    };
+    if !list.first().is_some_and(|token| is_punct(token, '[')) {
+        return Ok(());
+    }
+    let Some(close) = matching_delimiter(list, 0) else {
+        bail!("unterminated actions! action list");
+    };
+    for segment in split_top_level(&list[1..close], ',') {
+        if segment.is_empty() {
+            continue;
+        }
+        let (attributes, position) = leading_attributes(segment);
+        let Some(Token::Ident(item_name)) = segment.get(position) else {
+            continue;
+        };
+        let parsed = parse_action_attributes(&attributes);
+        if parsed.no_register {
+            continue;
+        }
+        let name = parsed.name.unwrap_or_else(|| item_name.clone());
+        let namespace = parsed.namespace.or_else(|| namespace.clone());
+        names.insert(full_action_name(namespace, name));
+    }
+    Ok(())
+}
+
+fn extract_actions_from_source(source: &str) -> Result<BTreeSet<String>> {
+    let tokens = tokenize_rust(source)?;
+    let mut names = BTreeSet::new();
+    for index in 0..tokens.len() {
+        let Token::Ident(name) = &tokens[index] else {
+            continue;
+        };
+        if name == "actions"
+            && tokens
+                .get(index + 1)
+                .is_some_and(|token| is_punct(token, '!'))
+            && tokens.get(index + 2).is_some_and(is_open_delimiter)
+        {
+            if let Some(close) = matching_delimiter(&tokens, index + 2) {
+                parse_actions_macro(&tokens[index + 3..close], &mut names)?;
+            }
+        }
+        if matches!(name.as_str(), "struct" | "enum") {
+            let Some(Token::Ident(item_name)) = tokens.get(index + 1) else {
+                continue;
+            };
+            let attributes = preceding_attributes(&tokens, index);
+            let parsed = parse_action_attributes(&attributes);
+            if parsed.derives_action && !parsed.no_register {
+                let action_name = parsed.name.unwrap_or_else(|| item_name.clone());
+                names.insert(full_action_name(parsed.namespace, action_name));
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// Mirrors `command_palette::humanize_action_name`; action resources are keyed
+/// by this humanized form.
+fn humanize_action_name(name: &str) -> String {
+    let chars = name.chars().collect::<Vec<_>>();
+    let capacity = name.len() + chars.iter().filter(|c| c.is_uppercase()).count();
+    let mut result = String::with_capacity(capacity);
+    let mut index = 0;
+
+    while index < chars.len() {
+        let char = chars[index];
+        if char == ':' {
+            if result.ends_with(':') {
+                result.push(' ');
+            } else {
+                result.push(':');
+            }
+            index += 1;
+        } else if char == '_' {
+            result.push(' ');
+            index += 1;
+        } else if char.is_uppercase() {
+            let start = index;
+            index += 1;
+            while chars
+                .get(index)
+                .is_some_and(|next_char| next_char.is_uppercase())
+            {
+                index += 1;
+            }
+
+            let uppercase_run = &chars[start..index];
+            if uppercase_run.len() > 1 {
+                let split_before_last = chars
+                    .get(index)
+                    .is_some_and(|next_char| next_char.is_lowercase());
+                let acronym_end = if split_before_last {
+                    uppercase_run.len() - 1
+                } else {
+                    uppercase_run.len()
+                };
+
+                if acronym_end > 0 {
+                    if !result.ends_with(' ') {
+                        result.push(' ');
+                    }
+                    result.extend(&uppercase_run[..acronym_end]);
+                }
+
+                if split_before_last {
+                    if !result.ends_with(' ') {
+                        result.push(' ');
+                    }
+                    result.extend(uppercase_run[acronym_end].to_lowercase());
+                }
+            } else {
+                if !result.ends_with(' ') {
+                    result.push(' ');
+                }
+                result.extend(char.to_lowercase());
+            }
+        } else {
+            result.push(char);
+            index += 1;
+        }
+    }
+
+    result
+}
+
+fn extract_action_keys(paths: &[PathBuf]) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut actions: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for path in paths {
+        for file in rust_files(path)? {
+            let source = fs::read_to_string(&file)
+                .with_context(|| format!("failed to read action source {}", file.display()))?;
+            let display = file.display().to_string().replace('\\', "/");
+            for action_name in extract_actions_from_source(&source)
+                .with_context(|| format!("failed to scan actions in {}", file.display()))?
+            {
+                let key = humanize_action_name(&action_name);
+                let entry = actions.entry(key).or_default();
+                if !entry.contains(&display) {
+                    entry.push(display.clone());
+                }
+            }
+        }
+    }
+    Ok(actions)
+}
+
+fn extract_enum_sources(allowlist: &Allowlist) -> Result<BTreeMap<String, Vec<String>>> {
     let mut labels_by_enum: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
     for path in &allowlist.enum_definition_files {
         for file in rust_files(Path::new(path))? {
@@ -1096,9 +1565,7 @@ fn extract_enum_keys(allowlist: &Allowlist) -> Result<BTreeMap<String, Vec<Strin
             if label.trim().is_empty() {
                 bail!("settings enum has an empty VariantNames label");
             }
-            let entry = keys
-                .entry(format!("settings_enum{KEY_SEPARATOR}{label}"))
-                .or_default();
+            let entry = keys.entry(label.clone()).or_default();
             if !entry.contains(definition_file) {
                 entry.push(definition_file.clone());
             }
@@ -1107,79 +1574,346 @@ fn extract_enum_keys(allowlist: &Allowlist) -> Result<BTreeMap<String, Vec<Strin
     Ok(keys)
 }
 
-/// Keys that reach a namespace through data structures or runtime lookup instead
-/// of a literal argument at the call site.
-///
-/// Settings pages keep their English titles and descriptions in `page_data.rs`
-/// and pass them to `translate_runtime_in("settings", ...)`. Settings dropdown
-/// labels come from `strum::VariantNames` and are looked up in `settings_enum`.
-/// The strict unused-key check must count both sets as used, otherwise page
-/// translations and enum labels would be reported as dead weight.
-fn extract_dynamic_keys(allowlist: &Allowlist) -> Result<BTreeMap<String, Vec<String>>> {
-    let mut keys: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let title_pattern = regex::Regex::new(
-        r#"(?m)(?:title|description):\s*"((?:[^"\\]|\\.)*)""#,
-    )
-    .expect("valid dynamic title regex");
-    let section_pattern =
-        regex::Regex::new(r#"SectionHeader\("((?:[^"\\]|\\.)*)"\)"#).expect("valid section regex");
+fn resource_key(namespace: &str, source: &str) -> String {
+    if namespace == "$common" {
+        source.to_owned()
+    } else {
+        format!("{namespace}{KEY_SEPARATOR}{source}")
+    }
+}
 
-    for path in &allowlist.dynamic_files {
-        let source = fs::read_to_string(path)
-            .with_context(|| format!("failed to read dynamic source {path}"))?;
-        for captures in title_pattern.captures_iter(&source) {
-            insert_settings_dynamic_key(&mut keys, path, &captures[1]);
-        }
-        for captures in section_pattern.captures_iter(&source) {
-            insert_settings_dynamic_key(&mut keys, path, &captures[1]);
+fn insert_paths(keys: &mut BTreeMap<String, Vec<String>>, key: String, paths: &[String]) {
+    if key.trim().is_empty() {
+        return;
+    }
+    let entry = keys.entry(key).or_default();
+    for path in paths {
+        if !entry.contains(path) {
+            entry.push(path.clone());
         }
     }
+}
 
-    for (key, paths) in extract_enum_keys(allowlist)? {
-        let entry = keys.entry(key).or_default();
-        for path in paths {
-            if !entry.contains(&path) {
-                entry.push(path);
+/// Extracts UI copy stored as data in settings page definitions: `title`,
+/// `description`, and `button_text` struct fields (plain strings or
+/// `Some("...".into())`) and `SectionHeader("...")` items.
+fn extract_page_data_keys(source: &str) -> Result<Vec<String>> {
+    let tokens = tokenize_rust(source)?;
+    let mut keys = Vec::new();
+    for index in 0..tokens.len() {
+        let Token::Ident(field) = &tokens[index] else {
+            continue;
+        };
+        if matches!(field.as_str(), "title" | "description" | "button_text")
+            && tokens
+                .get(index + 1)
+                .is_some_and(|token| is_punct(token, ':'))
+        {
+            if let Some(literal) = literal_field_value(&tokens[index + 2..]) {
+                keys.push(literal);
+            }
+        } else if field == "SectionHeader"
+            && tokens
+                .get(index + 1)
+                .is_some_and(|token| is_punct(token, '('))
+        {
+            if let Some(Token::StringLiteral(literal)) = tokens.get(index + 2) {
+                if tokens
+                    .get(index + 3)
+                    .is_some_and(|token| is_punct(token, ')') || is_punct(token, ','))
+                {
+                    keys.push(literal.clone());
+                }
+            }
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    Ok(keys)
+}
+
+fn literal_field_value(tokens: &[Token]) -> Option<String> {
+    let mut depth = 0usize;
+    let mut end = tokens.len();
+    for (index, token) in tokens.iter().enumerate() {
+        if let Token::Punct(character) = token {
+            match character {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => {
+                    if depth == 0 {
+                        end = index;
+                        break;
+                    }
+                    depth -= 1;
+                }
+                ',' | ';' if depth == 0 => {
+                    end = index;
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    let expression = &tokens[..end];
+    if expression.is_empty() {
+        return None;
+    }
+    let mut inner = if matches!(expression.first(), Some(Token::Ident(name)) if name == "Some")
+        && expression
+            .get(1)
+            .is_some_and(|token| is_punct(token, '('))
+        && matching_delimiter(expression, 1) == Some(expression.len() - 1)
+    {
+        &expression[2..expression.len() - 1]
+    } else {
+        expression
+    };
+    while inner.last().is_some_and(|token| is_punct(token, ',')) {
+        inner = &inner[..inner.len() - 1];
+    }
+    let Some(Token::StringLiteral(value)) = inner.first() else {
+        return None;
+    };
+    let rest = &inner[1..];
+    if rest.is_empty() {
+        return Some(value.clone());
+    }
+    if rest.first().is_some_and(|token| is_punct(token, '.'))
+        && rest.last().is_some_and(|token| is_punct(token, ')'))
+    {
+        let conversion = &rest[1..rest.len() - 1];
+        if !conversion.is_empty()
+            && conversion.iter().all(|token| {
+                matches!(token, Token::Ident(name) if matches!(name.as_str(), "into" | "to_string" | "to_owned"))
+                    || is_punct(token, '(')
+                    || is_punct(token, ')')
+            })
+        {
+            return Some(value.clone());
+        }
+    }
+    None
+}
+
+/// Keys that reach a namespace through data structures or runtime lookup instead
+/// of a literal argument at the call site. Every namespace is declared in the
+/// allowlist together with its extractor, and fallback lookups (for example a
+/// `$common` retry after a namespaced miss) reuse the same controlled sources
+/// without requiring duplicate entries.
+fn extract_dynamic_keys(allowlist: &Allowlist) -> Result<DynamicKeys> {
+    let mut sources_by_id: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+    let mut enum_sources: Option<BTreeMap<String, Vec<String>>> = None;
+    let mut dynamic = DynamicKeys::default();
+
+    for source in &allowlist.dynamic_sources {
+        if source.id.trim().is_empty() {
+            bail!("dynamic source has an empty id");
+        }
+        if sources_by_id.contains_key(&source.id) {
+            bail!("duplicate dynamic source id `{}`", source.id);
+        }
+        let extracted = match source.extractor.as_str() {
+            "settings_page_data" => {
+                let path = source
+                    .file
+                    .as_deref()
+                    .context("settings_page_data dynamic source requires `file`")?;
+                let content = fs::read_to_string(path)
+                    .with_context(|| format!("failed to read dynamic source {path}"))?;
+                let keys = extract_page_data_keys(&content)
+                    .with_context(|| format!("failed to parse page data {path}"))?;
+                keys.into_iter()
+                    .map(|key| (key, vec![path.replace('\\', "/")]))
+                    .collect()
+            }
+            "settings_enum_labels" => {
+                if enum_sources.is_none() {
+                    enum_sources = Some(extract_enum_sources(allowlist)?);
+                }
+                enum_sources.clone().unwrap_or_default()
+            }
+            "action_registry" => {
+                let paths = if allowlist.action_source_paths.is_empty() {
+                    vec![PathBuf::from("crates")]
+                } else {
+                    allowlist
+                        .action_source_paths
+                        .iter()
+                        .map(PathBuf::from)
+                        .collect()
+                };
+                extract_action_keys(&paths)?
+            }
+            other => bail!(
+                "unknown dynamic key extractor `{other}` in source `{}`",
+                source.id
+            ),
+        };
+        let target = if source.optional {
+            &mut dynamic.optional
+        } else {
+            &mut dynamic.required
+        };
+        for (key, files) in &extracted {
+            insert_paths(target, resource_key(&source.namespace, key), files);
+        }
+        sources_by_id.insert(source.id.clone(), extracted);
+    }
+
+    for lookup in &allowlist.dynamic_lookups {
+        if !lookup.fallback {
+            continue;
+        }
+        for source_id in &lookup.keys_from {
+            let Some(extracted) = sources_by_id.get(source_id) else {
+                bail!(
+                    "dynamic lookup {}::{} references unknown source `{source_id}`",
+                    lookup.file,
+                    lookup.function
+                );
+            };
+            for (key, files) in extracted {
+                insert_paths(
+                    &mut dynamic.optional,
+                    resource_key(&lookup.namespace, key),
+                    files,
+                );
             }
         }
     }
 
-    Ok(keys)
+    Ok(dynamic)
 }
 
-fn insert_settings_dynamic_key(
-    keys: &mut BTreeMap<String, Vec<String>>,
-    path: &str,
-    escaped: &str,
-) {
-    let source = unescape_rust_literal(escaped);
-    if source.trim().is_empty() {
-        return;
+fn validate_allowlist(allowlist: &Allowlist) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut source_ids: HashMap<&str, &DynamicSource> = HashMap::new();
+    for source in &allowlist.dynamic_sources {
+        if source.id.trim().is_empty() {
+            errors.push("dynamic source has an empty id".to_owned());
+        } else if source_ids.insert(source.id.as_str(), source).is_some() {
+            errors.push(format!("duplicate dynamic source id `{}`", source.id));
+        }
+        if source.namespace.trim().is_empty() {
+            errors.push(format!("dynamic source `{}` has an empty namespace", source.id));
+        }
+        if source.reason.trim().is_empty() {
+            errors.push(format!("dynamic source `{}` is missing a reason", source.id));
+        }
+        match source.extractor.as_str() {
+            "settings_page_data" => {
+                if source.file.as_deref().is_none_or(str::is_empty) {
+                    errors.push(format!(
+                        "dynamic source `{}` uses settings_page_data without a file",
+                        source.id
+                    ));
+                }
+            }
+            "settings_enum_labels" => {}
+            "action_registry" => {}
+            other => errors.push(format!(
+                "dynamic source `{}` uses unknown extractor `{other}`",
+                source.id
+            )),
+        }
     }
-    let key = format!("settings{KEY_SEPARATOR}{source}");
-    keys.entry(key).or_default().push(path.to_owned());
+    for path in &allowlist.action_source_paths {
+        if path.trim().is_empty() {
+            errors.push("action_source_paths contains an empty path".to_owned());
+        }
+    }
+
+    for lookup in &allowlist.dynamic_lookups {
+        let label = format!("{}::{} ({})", lookup.file, lookup.function, lookup.namespace);
+        if lookup.file.trim().is_empty()
+            || lookup.function.trim().is_empty()
+            || lookup.namespace.trim().is_empty()
+        {
+            errors.push("dynamic lookup has an empty file, function, or namespace".to_owned());
+        }
+        if lookup.reason.trim().is_empty() {
+            errors.push(format!("dynamic lookup {label} is missing a reason"));
+        }
+        if lookup.keys_from.is_empty() {
+            errors.push(format!(
+                "dynamic lookup {label} must reference at least one dynamic source"
+            ));
+        }
+        for source_id in &lookup.keys_from {
+            match source_ids.get(source_id.as_str()) {
+                Some(source) => {
+                    if !lookup.fallback && source.namespace != lookup.namespace {
+                        errors.push(format!(
+                            "dynamic lookup {label} uses source `{source_id}` from namespace `{}`; mark it fallback or align namespaces",
+                            source.namespace
+                        ));
+                    }
+                }
+                None => errors.push(format!(
+                    "dynamic lookup {label} references unknown source `{source_id}`"
+                )),
+            }
+        }
+    }
+    errors
+}
+
+fn validate_dynamic_calls(
+    allowlist: &Allowlist,
+    calls: &[(String, DynamicCall)],
+    check_stale: bool,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut matched_lookups = vec![false; allowlist.dynamic_lookups.len()];
+    for (file, call) in calls {
+        let Some(namespace) = call.namespace.as_deref() else {
+            errors.push(format!(
+                "unresolved dynamic translation namespace at {file}::{}: {}",
+                call.function, call.call
+            ));
+            continue;
+        };
+        let found = allowlist
+            .dynamic_lookups
+            .iter()
+            .enumerate()
+            .find(|(_, lookup)| {
+                lookup.file == *file
+                    && lookup.function == call.function
+                    && lookup.namespace == namespace
+            });
+        match found {
+            Some((index, _)) => matched_lookups[index] = true,
+            None => errors.push(format!(
+                "unregistered dynamic translation call at {file}::{} ({namespace}): {}",
+                call.function, call.call
+            )),
+        }
+    }
+    if check_stale {
+        for (lookup, matched) in allowlist.dynamic_lookups.iter().zip(matched_lookups) {
+            if !matched {
+                errors.push(format!(
+                    "stale dynamic lookup declaration {}::{} ({})",
+                    lookup.file, lookup.function, lookup.namespace
+                ));
+            }
+        }
+    }
+    errors
 }
 
 fn find_unused_keys(
     resource: &HashMap<String, String>,
     keys: &BTreeMap<String, Vec<String>>,
-    dynamic_keys: &BTreeMap<String, Vec<String>>,
-    allowlist: &Allowlist,
+    dynamic_keys: &DynamicKeys,
 ) -> Vec<String> {
-    let exempt: HashSet<&str> = allowlist
-        .exempt_namespaces
-        .iter()
-        .map(String::as_str)
-        .collect();
     let mut used: HashSet<&str> = keys.keys().map(String::as_str).collect();
-    used.extend(dynamic_keys.keys().map(String::as_str));
+    used.extend(dynamic_keys.required.keys().map(String::as_str));
+    used.extend(dynamic_keys.optional.keys().map(String::as_str));
 
     let mut unused: Vec<String> = resource
         .keys()
-        .filter(|key| {
-            let namespace = key.split(KEY_SEPARATOR).next().unwrap_or(key);
-            !exempt.contains(namespace)
-        })
         .filter(|key| !used.contains(key.as_str()))
         .cloned()
         .collect();
@@ -1507,8 +2241,12 @@ fn unescape_json_string(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Token, enum_labels_from_tokens, extract_keys_from_source,
+        Allowlist, DynamicCall, DynamicKeys, DynamicLookup, DynamicSource, Token,
+        enum_labels_from_tokens, extract_actions_from_source, extract_keys_from_source,
+        extract_page_data_keys, extract_source, find_missing_keys, find_unused_keys,
+        humanize_action_name,
         manual_variant_names_from_tokens, registered_dropdown_types, tokenize_rust,
+        validate_allowlist, validate_dynamic_calls,
     };
 
     fn sorted(mut keys: Vec<String>) -> Vec<String> {
@@ -1675,6 +2413,348 @@ fn register(builder: Builder) {
         assert_eq!(
             registered_dropdown_types(&tokens),
             vec!["Sample".to_owned(), "ThemeDiscriminants".to_owned()]
+        );
+    }
+
+    #[test]
+    fn extracts_page_data_fields_including_some_descriptions() {
+        let source = r####"
+fn page() {
+    let _ = SettingItem {
+        title: "Direct Title",
+        description: "Direct description",
+    };
+    let _ = SubPageLink {
+        title: "Converted Title".into(),
+        description: Some(
+            "Multiline
+Some description"
+                .into(),
+        ),
+    };
+    let _ = ActionLink {
+        title: Some("Action Title".into()),
+        description: Some("Single line Some description".into()),
+        button_text: "Button Is Not A Lookup Key".into(),
+    };
+    let _ = SettingsPageItem::SectionHeader("Section Title");
+    let _ = SettingItem {
+        title: language_name,
+        description: None,
+    };
+    let _ = SettingItem {
+        title: "Computed",
+        description: {
+            static DESCRIPTION: OnceLock<&'static str> = OnceLock::new();
+            DESCRIPTION.get_or_init(|| format!("computed {}", 1)).as_str()
+        },
+    };
+}
+"####;
+        assert_eq!(
+            sorted(extract_page_data_keys(source).expect("page data fixture parses")),
+            sorted(vec![
+                "Direct Title".to_owned(),
+                "Direct description".to_owned(),
+                "Converted Title".to_owned(),
+                "Multiline\nSome description".to_owned(),
+                "Action Title".to_owned(),
+                "Single line Some description".to_owned(),
+                "Section Title".to_owned(),
+                "Computed".to_owned(),
+                "Button Is Not A Lookup Key".to_owned(),
+            ])
+        );
+    }
+
+    #[test]
+    fn reports_variable_runtime_translation_calls_with_resolved_namespaces() {
+        let source = r#"
+const SETTINGS_ENUM_NAMESPACE: &str = "settings_enum";
+
+fn settings_text(source: &str) {
+    let _ = translate_runtime_in("settings", source);
+    let _ = translate_runtime(source);
+}
+
+fn translated_enum_label(source: &str) {
+    let _ = translate_runtime_in(SETTINGS_ENUM_NAMESPACE, source);
+    let _ = translate_runtime(source);
+}
+
+fn actions(search_name: &str) {
+    let _ = translate_action_label(&search_name);
+}
+
+fn literals() {
+    let _ = translate_action_label("editor: backspace");
+    let _ = translate_runtime("Literal Common Key");
+    let _ = tr_dyn_in("menu", "Literal Menu Key");
+}
+"#;
+        let extracted = extract_source(source).expect("fixture should tokenize");
+        assert_eq!(
+            sorted(extracted.keys),
+            sorted(vec![
+                format!("action{}editor: backspace", super::KEY_SEPARATOR),
+                "Literal Common Key".to_owned(),
+                format!("menu{}Literal Menu Key", super::KEY_SEPARATOR),
+            ])
+        );
+        let calls: Vec<_> = extracted
+            .dynamic_calls
+            .iter()
+            .map(|call| {
+                (
+                    call.function.as_str(),
+                    call.namespace.as_deref(),
+                    call.call.starts_with("translate_"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            vec![
+                ("settings_text", Some("settings"), true),
+                ("settings_text", Some("$common"), true),
+                ("translated_enum_label", Some("settings_enum"), true),
+                ("translated_enum_label", Some("$common"), true),
+                ("actions", Some("action"), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn dynamic_lookup_validation_requires_registered_call_sites_and_reasons() {
+        let allowlist = Allowlist {
+            dynamic_sources: vec![
+                DynamicSource {
+                    id: "pages".to_owned(),
+                    namespace: "settings".to_owned(),
+                    extractor: "settings_page_data".to_owned(),
+                    file: Some("crates/settings_ui/src/page_data.rs".to_owned()),
+                    optional: false,
+                    reason: "settings page labels".to_owned(),
+                },
+                DynamicSource {
+                    id: "actions".to_owned(),
+                    namespace: "action".to_owned(),
+                    extractor: "action_registry".to_owned(),
+                    file: None,
+                    optional: false,
+                    reason: "action declarations".to_owned(),
+                },
+            ],
+            dynamic_lookups: vec![
+                DynamicLookup {
+                    file: "crates/settings_ui/src/settings_ui.rs".to_owned(),
+                    function: "settings_text".to_owned(),
+                    namespace: "settings".to_owned(),
+                    keys_from: vec!["pages".to_owned()],
+                    fallback: false,
+                    reason: "settings namespace lookup".to_owned(),
+                },
+                DynamicLookup {
+                    file: "crates/command_palette/src/command_palette.rs".to_owned(),
+                    function: "new".to_owned(),
+                    namespace: "action".to_owned(),
+                    keys_from: vec!["actions".to_owned()],
+                    fallback: false,
+                    reason: "action registry lookup".to_owned(),
+                },
+            ],
+            action_source_paths: vec!["crates".to_owned()],
+            ..Default::default()
+        };
+        assert!(validate_allowlist(&allowlist).is_empty());
+
+        let missing_reason = Allowlist {
+            dynamic_lookups: vec![DynamicLookup {
+                file: "crates/settings_ui/src/settings_ui.rs".to_owned(),
+                function: "settings_text".to_owned(),
+                namespace: "settings".to_owned(),
+                keys_from: vec!["pages".to_owned()],
+                fallback: false,
+                reason: " ".to_owned(),
+            }],
+            ..Default::default()
+        };
+        let errors = validate_allowlist(&missing_reason);
+        assert!(
+            errors.iter().any(|error| error.contains("missing a reason")),
+            "{errors:?}"
+        );
+        let unbacked_action = Allowlist {
+            dynamic_lookups: vec![DynamicLookup {
+                file: "crates/command_palette/src/command_palette.rs".to_owned(),
+                function: "new".to_owned(),
+                namespace: "action".to_owned(),
+                keys_from: Vec::new(),
+                fallback: false,
+                reason: "cannot bypass the action registry".to_owned(),
+            }],
+            ..Default::default()
+        };
+        assert!(
+            validate_allowlist(&unbacked_action)
+                .iter()
+                .any(|error| error.contains("must reference at least one dynamic source"))
+        );
+
+        let calls = vec![
+            (
+                "crates/settings_ui/src/settings_ui.rs".to_owned(),
+                DynamicCall {
+                    function: "settings_text".to_owned(),
+                    namespace: Some("settings".to_owned()),
+                    call: "translate_runtime_in(\"settings\", source)".to_owned(),
+                },
+            ),
+            (
+                "crates/command_palette/src/command_palette.rs".to_owned(),
+                DynamicCall {
+                    function: "new".to_owned(),
+                    namespace: Some("action".to_owned()),
+                    call: "translate_action_label(&search_name)".to_owned(),
+                },
+            ),
+        ];
+        assert!(validate_dynamic_calls(&allowlist, &calls, true).is_empty());
+
+        let mut calls_with_unregistered = calls.clone();
+        calls_with_unregistered.push((
+            "crates/new_ui/src/view.rs".to_owned(),
+            DynamicCall {
+                function: "title".to_owned(),
+                namespace: Some("settings".to_owned()),
+                call: "translate_runtime_in(\"settings\", dynamic_title)".to_owned(),
+            },
+        ));
+        let errors = validate_dynamic_calls(&allowlist, &calls_with_unregistered, true);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("unregistered dynamic translation call"));
+
+        let stale = validate_dynamic_calls(&allowlist, &calls[..1], true);
+        assert!(
+            stale
+                .iter()
+                .any(|error| error.contains("stale dynamic lookup declaration"))
+        );
+        assert!(validate_dynamic_calls(&allowlist, &calls[..1], false).is_empty());
+    }
+
+    #[test]
+    fn unused_check_requires_action_registry_coverage_without_exemptions() {
+        let resource: std::collections::HashMap<String, String> = [
+            (format!("settings{}Title", super::KEY_SEPARATOR), "标题".to_owned()),
+            (format!("settings{}Missing", super::KEY_SEPARATOR), "缺失".to_owned()),
+            ("Common Fallback".to_owned(), "公共回退".to_owned()),
+            (
+                format!("action{}editor: backspace", super::KEY_SEPARATOR),
+                "编辑器：退格".to_owned(),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let mut dynamic = DynamicKeys {
+            required: [(
+                format!("settings{}Title", super::KEY_SEPARATOR),
+                vec!["page_data.rs".to_owned()],
+            ), (
+                format!("action{}editor: backspace", super::KEY_SEPARATOR),
+                vec!["actions.rs".to_owned()],
+            )]
+            .into_iter()
+            .collect(),
+            optional: [(
+                "Common Fallback".to_owned(),
+                vec!["page_data.rs".to_owned()],
+            )]
+            .into_iter()
+            .collect(),
+        };
+        let unused = find_unused_keys(&resource, &std::collections::BTreeMap::new(), &dynamic);
+        assert_eq!(
+            unused,
+            vec![format!("settings{}Missing", super::KEY_SEPARATOR)]
+        );
+
+        dynamic
+            .required
+            .remove(&format!("action{}editor: backspace", super::KEY_SEPARATOR));
+        let unused = find_unused_keys(&resource, &std::collections::BTreeMap::new(), &dynamic);
+        assert!(unused.contains(&format!(
+            "action{}editor: backspace",
+            super::KEY_SEPARATOR
+        )));
+
+        dynamic.required.insert(
+            format!("action{}editor: backspace", super::KEY_SEPARATOR),
+            vec!["actions.rs".to_owned()],
+        );
+        let mut resource_without_action = resource.clone();
+        resource_without_action.remove(&format!(
+            "action{}editor: backspace",
+            super::KEY_SEPARATOR
+        ));
+        let missing = find_missing_keys(
+            &std::collections::BTreeMap::new(),
+            &dynamic,
+            &resource_without_action,
+        );
+        assert!(
+            missing
+                .iter()
+                .any(|entry| entry.contains("action") && entry.contains("editor: backspace")),
+            "missing action translations must be reported: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn extracts_humanized_action_keys_from_actions_macro_and_derive() {
+        let source = r#"
+actions!(editor, [
+    MoveUp,
+    #[action(name = "Toggle")] ToggleFocus,
+    #[action(no_register)] HiddenAction,
+]);
+actions!([NamespaceLess]);
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = agent, name = "OpenGlobalAGENTS.mdRules")]
+struct OpenGlobal;
+
+#[derive(gpui::Action)]
+#[action(namespace = zed, no_register)]
+struct HiddenDerive;
+
+#[derive(Action)]
+struct NoNamespaceAction;
+"#;
+        assert_eq!(
+            extract_actions_from_source(source)
+                .expect("action fixture tokenizes")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec![
+                "NamespaceLess".to_owned(),
+                "NoNamespaceAction".to_owned(),
+                "agent::OpenGlobalAGENTS.mdRules".to_owned(),
+                "editor::MoveUp".to_owned(),
+                "editor::Toggle".to_owned(),
+            ]
+        );
+        assert_eq!(
+            humanize_action_name("agent::OpenGlobalAGENTS.mdRules"),
+            "agent: open global AGENTS.md rules"
+        );
+        assert_eq!(
+            humanize_action_name("editor::MoveUp"),
+            "editor: move up"
+        );
+        assert_eq!(
+            humanize_action_name("go_to_line::Deploy"),
+            "go to line: deploy"
         );
     }
 }

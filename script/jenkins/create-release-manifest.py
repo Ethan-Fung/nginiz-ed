@@ -5,8 +5,43 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
+
+
+def positive_build_number(value: str) -> int:
+    if not re.fullmatch(r"[1-9][0-9]*", value):
+        raise argparse.ArgumentTypeError(
+            "build number must be a positive decimal integer without leading zeros"
+        )
+    return int(value)
+
+
+def validate_release_identity(
+    channel: str, version: str, build_number: int, tag: str
+) -> None:
+    if channel not in ("dev", "stable"):
+        raise ValueError("channel must be dev or stable")
+    if isinstance(build_number, bool) or not isinstance(build_number, int) or build_number <= 0:
+        raise ValueError("build number must be a positive integer")
+    match = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)-([A-Za-z0-9]+)\.([0-9]+)", version)
+    if match is None:
+        raise ValueError(
+            "version must match <major>.<minor>.<patch>-<channel>.<build_number>"
+        )
+    _, version_channel, version_build = match.groups()
+    if version_channel != channel:
+        raise ValueError(
+            f"version channel '{version_channel}' does not match channel '{channel}'"
+        )
+    if version_build != str(build_number):
+        raise ValueError(
+            f"version build number '{version_build}' does not match --build-number {build_number}"
+        )
+    expected_tag = f"nginiz-{channel}-v{version}"
+    if tag != expected_tag:
+        raise ValueError(f"tag '{tag}' must equal '{expected_tag}'")
 
 
 def main() -> None:
@@ -14,7 +49,7 @@ def main() -> None:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--channel", required=True, choices=["dev", "stable"])
     parser.add_argument("--version", required=True)
-    parser.add_argument("--build-number", required=True, type=int)
+    parser.add_argument("--build-number", required=True, type=positive_build_number)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--installer", required=True)
@@ -26,11 +61,16 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    try:
+        validate_release_identity(
+            args.channel, args.version, args.build_number, args.tag
+        )
+    except ValueError as error:
+        raise SystemExit(str(error))
+
     installer = Path(args.installer)
     if not installer.is_file():
         raise SystemExit(f"installer not found: {installer}")
-    if args.build_number <= 0:
-        raise SystemExit("build number must be positive")
 
     digest = hashlib.sha256()
     with installer.open("rb") as stream:

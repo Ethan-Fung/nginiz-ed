@@ -16,6 +16,7 @@ pub struct DebugConfigModal {
     entries: Vec<DebugEntry>,
     selected: usize,
     error: Option<SharedString>,
+    load_error: Option<SharedString>,
     path: PathBuf,
     fs: Arc<dyn Fs>,
     focus_handle: FocusHandle,
@@ -132,7 +133,15 @@ impl DebugConfigModal {
         };
         let path = root.join(".zed").join("debug.json");
         cx.spawn_in(window, async move |workspace, cx| {
-            let content = fs.load(&path).await.unwrap_or_default();
+            let content = match fs.load(&path).await {
+                Ok(content) => Ok(content),
+                Err(error) if crate::is_not_found_error(&error) => Ok(String::new()),
+                Err(error) => Err(i18n::tr!(
+                    "Failed to read debug configurations from {path}: {error}",
+                    path = path.display(),
+                    error = error
+                )),
+            };
             workspace
                 .update_in(cx, |workspace, window, cx| {
                     workspace.toggle_modal(window, cx, |window, cx| {
@@ -147,22 +156,40 @@ impl DebugConfigModal {
     fn new(
         path: PathBuf,
         fs: Arc<dyn Fs>,
-        content: String,
+        content: Result<String, SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let values = settings::parse_json_with_comments::<Vec<Value>>(&content).unwrap_or_default();
-        let mut entries = values
-            .iter()
-            .map(|value| DebugEntry::new(value, window, cx))
-            .collect::<Vec<_>>();
-        if entries.is_empty() {
+        let (values, load_error) = match content {
+            Ok(content) if content.trim().is_empty() => (Vec::new(), None),
+            Ok(content) => match settings::parse_json_with_comments::<Vec<Value>>(&content) {
+                Ok(values) => (values, None),
+                Err(error) => (
+                    Vec::new(),
+                    Some(i18n::tr!(
+                        "Debug configurations are not valid JSON; saving would overwrite the file, so saving is disabled: {error}",
+                        error = error
+                    )),
+                ),
+            },
+            Err(error) => (Vec::new(), Some(error)),
+        };
+        let mut entries = if load_error.is_some() {
+            Vec::new()
+        } else {
+            values
+                .iter()
+                .map(|value| DebugEntry::new(value, window, cx))
+                .collect::<Vec<_>>()
+        };
+        if load_error.is_none() && entries.is_empty() {
             entries.push(DebugEntry::new(&Value::Null, window, cx));
         }
         Self {
             entries,
             selected: 0,
             error: None,
+            load_error,
             path,
             fs,
             focus_handle: cx.focus_handle(),
@@ -171,6 +198,11 @@ impl DebugConfigModal {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(load_error) = self.load_error.clone() {
+            self.error = Some(load_error);
+            cx.notify();
+            return;
+        }
         let mut values = Vec::new();
         for entry in &self.entries {
             match entry.to_value(cx) {
@@ -200,6 +232,35 @@ impl DebugConfigModal {
             .log_err();
         })
         .detach();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn load_error_message(&self) -> Option<&SharedString> {
+        self.load_error.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn displayed_error(&self) -> Option<&SharedString> {
+        self.error.as_ref().or(self.load_error.as_ref())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn save_for_test(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save(window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn close_for_test(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(DismissEvent);
     }
 }
 
@@ -261,23 +322,32 @@ impl Render for DebugConfigModal {
                                 this.selected = this.entries.len() - 1;
                                 cx.notify();
                             }),
-                        ),
+                        )
+                        .disabled(self.load_error.is_some()),
                     )
                     .child(
-                        Button::new(SharedString::from("debug-config-delete"), "删除").on_click(
-                            cx.listener(|this, _, _, cx| {
+                        Button::new(SharedString::from("debug-config-delete"), "删除")
+                            .disabled(
+                                self.load_error.is_some() || self.entries.len() <= 1,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 if this.entries.len() > 1 {
                                     this.entries.remove(this.selected);
                                     this.selected = this.selected.min(this.entries.len() - 1);
                                     cx.notify();
                                 }
-                            }),
-                        ),
+                            })),
                     )
                     .child(
-                        Button::new(SharedString::from("debug-config-save"), "保存").on_click(
-                            cx.listener(|this, _, window, cx| this.save(window, cx)),
-                        ),
+                        div()
+                            .debug_selector(|| "debug-config-save".into())
+                            .child(
+                                Button::new(SharedString::from("debug-config-save"), "保存")
+                                    .disabled(self.load_error.is_some())
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.save(window, cx)),
+                                    ),
+                            ),
                     )
                     .child(
                         Button::new(SharedString::from("debug-config-cancel"), "取消").on_click(
@@ -285,7 +355,7 @@ impl Render for DebugConfigModal {
                         ),
                     ),
             )
-            .when_some(self.error.clone(), |this, error| {
+            .when_some(self.error.clone().or_else(|| self.load_error.clone()), |this, error| {
                 this.child(Label::new(error))
             })
             .child(h_flex().gap_4().items_start().child(entry_buttons).child(form))

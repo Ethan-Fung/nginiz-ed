@@ -32,13 +32,13 @@ use std::time::Duration;
 
 use collections::{HashMap, HashSet};
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, ClipboardItem, CursorStyle, DispatchPhase, Edges, Entity,
-    FocusHandle, Focusable, FontStyle, FontWeight, GlobalElementId, Hitbox, Hsla, Image,
-    ImageFormat, ImageSource, InputHandler, KeyContext, Length, MouseButton, MouseDownEvent,
-    MouseEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, Stateful,
-    StrikethroughStyle, StyleRefinement, StyledImage, StyledText, Subscription, Task, TextAlign,
-    TextLayout, TextRun, TextStyle, TextStyleRefinement, UTF16Selection, WrappedLineLayout,
-    actions, canvas, img, point, quad, relative, size,
+    AbsoluteLength, AnyElement, App, BorderStyle, Bounds, ClipboardItem, CursorStyle,
+    DefiniteLength, DispatchPhase, Edges, Entity, FocusHandle, Focusable, FontStyle, FontWeight,
+    GlobalElementId, Hitbox, Hsla, Image, ImageFormat, ImageSource, InputHandler, KeyContext,
+    Length, MouseButton, MouseDownEvent, MouseEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollHandle, Stateful, StrikethroughStyle, StyleRefinement, StyledImage, StyledText,
+    Subscription, Task, TextAlign, TextLayout, TextRun, TextStyle, TextStyleRefinement,
+    UTF16Selection, WrappedLineLayout, actions, canvas, img, point, quad, relative, size,
 };
 use language::{
     Bias, CharClassifier, Language, LanguageRegistry, OffsetUtf16, ResolvedHighlights, Rope,
@@ -1855,6 +1855,7 @@ pub struct MarkdownElement {
     on_mermaid_zoom: Option<MermaidZoomCallback>,
     image_resolver: Option<Box<dyn Fn(&str, &App) -> Option<ImageSource>>>,
     image_wrapper: Option<ImageWrapperCallback>,
+    image_scale: Option<Rc<dyn Fn(usize) -> f32>>,
     show_root_block_markers: bool,
     autoscroll: AutoscrollBehavior,
     /// Test-only hook to observe the laid-out text when this element is
@@ -1897,6 +1898,7 @@ impl MarkdownElement {
             on_mermaid_zoom: None,
             image_resolver: None,
             image_wrapper: None,
+            image_scale: None,
             show_root_block_markers: false,
             autoscroll: AutoscrollBehavior::Propagate,
             #[cfg(test)]
@@ -2010,6 +2012,19 @@ impl MarkdownElement {
         self
     }
 
+    /// Sets the scale factor applied to explicit pixel dimensions of images,
+    /// keyed by the image's source offset. Callers that render images inside a
+    /// zoomable wrapper use this so HTML `width`/`height` attributes grow and
+    /// shrink with the rest of the zoomed content. Percentage dimensions are
+    /// relative to an auto-sized containing box while unwrapped; wrapped
+    /// percentage images keep their intrinsic layout at 100% and fill the
+    /// scaled content box when zoomed so both images and their background
+    /// scale by the same factor.
+    pub fn image_scale(mut self, scale: impl Fn(usize) -> f32 + 'static) -> Self {
+        self.image_scale = Some(Rc::new(scale));
+        self
+    }
+
     pub fn show_root_block_markers(mut self) -> Self {
         self.show_root_block_markers = true;
         self
@@ -2082,6 +2097,40 @@ impl MarkdownElement {
         let source_for_wrapper = source.clone();
         let link_url_for_wrapper = enclosing_link_url.clone();
         let destination_url_for_wrapper = dest_url.clone();
+        let image_scale = self
+            .image_scale
+            .as_ref()
+            .map(|scale| scale(range.start))
+            .filter(|scale| scale.is_finite() && *scale > 0.0)
+            .unwrap_or(1.0);
+        let has_image_wrapper = self.image_wrapper.is_some();
+        let has_explicit_dimensions = width.is_some() || height.is_some();
+        let is_absolute_pixel_dimension = |dimension: Option<DefiniteLength>| {
+            matches!(
+                dimension,
+                Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(_)))
+            )
+        };
+        let has_absolute_pixel_dimensions =
+            is_absolute_pixel_dimension(width) || is_absolute_pixel_dimension(height);
+        let scale_dimension = |dimension: DefiniteLength| -> Option<DefiniteLength> {
+            match dimension {
+                DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels)) => {
+                    Some(px(f32::from(pixels) * image_scale).into())
+                }
+                // Percentages have no definite containing block in an auto-sized
+                // image wrapper; keep the unwrapped auto/intrinsic layout at 100%.
+                DefiniteLength::Fraction(_) if has_image_wrapper => None,
+                dimension => Some(dimension),
+            }
+        };
+        let width = width.and_then(scale_dimension);
+        let height = height.and_then(scale_dimension);
+        let move_spacing_outside = has_image_wrapper && has_explicit_dimensions;
+        let fill_scaled_content_box = has_image_wrapper
+            && has_explicit_dimensions
+            && !has_absolute_pixel_dimensions
+            && image_scale != 1.0;
 
         let image_element = {
             let image_start = range.start;
@@ -2133,12 +2182,11 @@ impl MarkdownElement {
                     .min_w_0()
                     .max_w_full()
                     .when(
-                        self.image_wrapper.is_some() && width.is_none() && height.is_none(),
+                        has_image_wrapper && (!has_explicit_dimensions || fill_scaled_content_box),
                         |this| this.w_full(),
                     )
                     .when(self.style.rounded_images, |this| this.rounded_md())
-                    .mr_1()
-                    .mb_1()
+                    .when(!move_spacing_outside, |this| this.mr_1().mb_1())
                     .when_some(height, |this, height| this.h(height))
                     .when_some(width, |this, width| this.w(width))
                     .with_fallback(move || {
@@ -2152,7 +2200,7 @@ impl MarkdownElement {
         };
 
         let image_element = if let Some(image_wrapper) = self.image_wrapper.as_ref() {
-            image_wrapper(
+            let wrapped_image = image_wrapper(
                 MarkdownImageContext {
                     source_offset: range.start,
                     source: source_for_wrapper,
@@ -2160,7 +2208,14 @@ impl MarkdownElement {
                     link_url: link_url_for_wrapper,
                 },
                 image_element.into_any_element(),
-            )
+            );
+            if move_spacing_outside {
+                // Keep the image's spacing outside the zoomable viewport so
+                // its measured base size and zoom background cover only the image.
+                div().mr_1().mb_1().child(wrapped_image).into_any_element()
+            } else {
+                wrapped_image
+            }
         } else {
             image_element.into_any_element()
         };

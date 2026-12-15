@@ -137,6 +137,10 @@ mod tests {
 
         assert_eq!(tr!("Open").as_ref(), "打开");
         assert_eq!(tr!("Hello {name}", name = "Zed").as_ref(), "你好 Zed");
+        assert_eq!(
+            tr!("Welcome back to Nginized").as_ref(),
+            "欢迎回来，Nginized"
+        );
         assert_eq!(trc!("menu", "Open").as_ref(), "打开菜单");
         assert_eq!(
             super::translate("Definitely Missing For Test").as_ref(),

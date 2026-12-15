@@ -6,13 +6,23 @@ use settings::{RegisterSetting, Settings, UiLocale};
 #[derive(Clone, Debug, Default, RegisterSetting)]
 pub struct LocalizationSettings {
     pub ui_locale: Option<UiLocale>,
+    pub requested_ui_locale: Option<String>,
 }
 
 impl Settings for LocalizationSettings {
     fn from_settings(content: &settings::SettingsContent) -> Self {
         Self {
             ui_locale: content.ui_locale,
+            requested_ui_locale: content.ui_locale_requested.clone(),
         }
+    }
+}
+
+impl LocalizationSettings {
+    fn requested_locale(&self) -> &str {
+        self.requested_ui_locale
+            .as_deref()
+            .unwrap_or_else(|| self.ui_locale.unwrap_or_default().tag())
     }
 }
 
@@ -21,11 +31,11 @@ impl Settings for LocalizationSettings {
 /// `main` calls this after `settings::init` and before `zed::init`. Tests that
 /// do not call this path keep using the English source strings.
 pub(crate) fn init(cx: &mut App) {
-    let locale = LocalizationSettings::get_global(cx)
-        .ui_locale
-        .unwrap_or_default();
+    let requested = LocalizationSettings::get_global(cx)
+        .requested_locale()
+        .to_owned();
 
-    match i18n::init(locale.tag()) {
+    match i18n::init(&requested) {
         i18n::InitOutcome::Applied(locale) => {
             log::info!("UI locale initialized: {locale}");
         }
@@ -41,7 +51,7 @@ pub(crate) fn init(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::LocalizationSettings;
-    use settings::{Settings as _, UiLocale};
+    use settings::{ParseStatus, RootUserSettings as _, Settings as _, SettingsContent, UiLocale};
 
     #[test]
     fn reads_ui_locale_from_settings_content() {
@@ -60,5 +70,28 @@ mod tests {
 
         assert_eq!(locale, UiLocale::ZhCn);
         assert_eq!(locale.tag(), "zh-CN");
+    }
+
+    #[test]
+    fn routes_aliases_and_unsupported_locales_through_i18n_fallback() {
+        for (tag, expected) in [
+            ("zh", "zh"),
+            ("zh-Hans", "zh-Hans"),
+            ("fr", "fr"),
+            ("en", "en"),
+            ("zh-CN", "zh-CN"),
+        ] {
+            let json = format!(r#"{{"ui_locale": "{tag}"}}"#);
+            let (content, status) = SettingsContent::parse_json(&json);
+            assert_eq!(status, ParseStatus::Success, "tag={tag}");
+            let settings = LocalizationSettings::from_settings(
+                &content.unwrap_or_else(|| panic!("tag {tag} should parse")),
+            );
+            assert_eq!(settings.ui_locale, Some(UiLocale::ZhCn));
+            assert_eq!(settings.requested_locale(), expected);
+        }
+
+        let settings = LocalizationSettings::from_settings(&SettingsContent::default());
+        assert_eq!(settings.requested_locale(), "zh-CN");
     }
 }

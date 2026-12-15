@@ -450,11 +450,7 @@ impl Render for WelcomePage {
                 .into_any_element()
         };
 
-        let welcome_label = if self.fallback_to_recent_projects {
-            "Welcome back to Nginized"
-        } else {
-            "Welcome to Nginized"
-        };
+        let welcome_label = welcome_title(self.fallback_to_recent_projects);
 
         h_flex()
             .key_context("Welcome")
@@ -669,6 +665,14 @@ fn project_name(paths: &PathList) -> String {
     }
 }
 
+fn welcome_title(fallback_to_recent_projects: bool) -> SharedString {
+    if fallback_to_recent_projects {
+        i18n::tr!("Welcome back to Nginized")
+    } else {
+        i18n::tr!("Welcome to Nginized")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,5 +701,49 @@ mod tests {
         // A bare root "/" has no file_name(), falls back to "Untitled"
         let paths = PathList::new(&["/"]);
         assert_eq!(project_name(&paths), "Untitled");
+    }
+
+    #[test]
+    fn welcome_titles_are_translated_and_have_chinese_entries() {
+        let translator = i18n::Translator::embedded().expect("embedded zh-CN resource parses");
+        assert_eq!(
+            translator.get("Welcome back to Nginized"),
+            Some("欢迎回来，Nginized")
+        );
+        assert_eq!(
+            translator.get("Welcome to Nginized"),
+            Some("欢迎使用 Nginized")
+        );
+        assert_eq!(
+            welcome_title(true).as_ref(),
+            i18n::translate("Welcome back to Nginized").as_ref()
+        );
+        assert_eq!(
+            welcome_title(false).as_ref(),
+            i18n::translate("Welcome to Nginized").as_ref()
+        );
+    }
+
+    #[test]
+    fn welcome_titles_render_specific_chinese_text_in_zh_cn_locale() {
+        // i18n is process-wide; the full workspace lib suite is verified with
+        // this zh-CN initialization so the concrete output stays locked to tr!.
+        let outcome = i18n::init("zh-CN");
+        assert!(
+            matches!(
+                outcome,
+                i18n::InitOutcome::Applied(i18n::Locale::ZhCn)
+                    | i18n::InitOutcome::AlreadyInitialized(i18n::Locale::ZhCn)
+            ),
+            "unexpected i18n init outcome: {outcome:?}"
+        );
+        assert_eq!(
+            welcome_title(true).as_ref(),
+            "欢迎回来，Nginized"
+        );
+        assert_eq!(
+            welcome_title(false).as_ref(),
+            "欢迎使用 Nginized"
+        );
     }
 }

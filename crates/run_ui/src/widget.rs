@@ -6,6 +6,7 @@ use ui::{
 use workspace::Workspace;
 use zed_actions::Spawn;
 
+use crate::model::RunConfiguration;
 use crate::service::{RunService, RunServiceEvent};
 use crate::run_icons::{
     RUN_ACTION_ICON_SIDE, RUN_TYPE_MENU_ICON_SIDE, RUN_TYPE_TITLE_ICON_SIDE, RunActionIcon,
@@ -28,6 +29,49 @@ struct WidgetSnapshot {
     has_running_selected: bool,
     has_configurations: bool,
     problem: Option<SharedString>,
+}
+
+/// Drops recent labels that no longer resolve to a current configuration, so
+/// the menu neither renders dead entries nor dispatches selections for them.
+pub(crate) fn live_recent_configurations(
+    recent: Vec<SharedString>,
+    configurations: &[RunConfiguration],
+) -> Vec<SharedString> {
+    recent
+        .into_iter()
+        .filter(|label| {
+            configurations
+                .iter()
+                .any(|configuration| configuration.label() == *label)
+        })
+        .collect()
+}
+
+fn dispatch_select_configuration(
+    workspace: WeakEntity<Workspace>,
+    label: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(workspace) = workspace.upgrade() else {
+        return;
+    };
+    let Some(service) = service_for_id(workspace.entity_id(), cx) else {
+        return;
+    };
+    let still_exists = service
+        .read(cx)
+        .configurations()
+        .iter()
+        .any(|configuration| configuration.label() == label);
+    if still_exists {
+        window.dispatch_action(
+            Box::new(crate::SelectConfiguration {
+                label: label.to_string(),
+            }),
+            cx,
+        );
+    }
 }
 
 impl RunWidget {
@@ -59,7 +103,8 @@ impl RunWidget {
     fn snapshot(&self, cx: &App) -> Option<WidgetSnapshot> {
         let service = self.service.as_ref()?;
         let service = service.read(cx);
-        let selected_label = service.selected_configuration().cloned();
+        let selected_entry = service.selected_configuration_entry();
+        let selected_label = selected_entry.map(|configuration| configuration.label());
         let has_running_selected = selected_label.as_ref().is_some_and(|label| {
             service
                 .instances()
@@ -83,9 +128,7 @@ impl RunWidget {
                         i18n::tr!("{label} failed", label = instance.label)
                     })
             });
-        let selected_type = service
-            .selected_configuration_entry()
-            .map(|configuration| configuration.run_type());
+        let selected_type = selected_entry.map(|configuration| configuration.run_type());
         Some(WidgetSnapshot {
             selected: selected_label.unwrap_or_else(|| i18n::tr!("Add Configuration")),
             selected_type,
@@ -142,7 +185,10 @@ impl Render for RunWidget {
                         let (recent, all) = {
                             let service = service.read(cx);
                             (
-                                service.recent_configurations(),
+                                live_recent_configurations(
+                                    service.recent_configurations(),
+                                    service.configurations(),
+                                ),
                                 service
                                     .configurations()
                                     .iter()
@@ -157,6 +203,7 @@ impl Render for RunWidget {
                                 menu = menu.header(i18n::tr!("Recent Configurations"));
                                 for label in recent {
                                     let label_for_entry = label.clone();
+                                    let workspace_for_click = workspace.downgrade();
                                     let run_type = all
                                         .iter()
                                         .find(|(config_label, _)| *config_label == label)
@@ -169,10 +216,10 @@ impl Render for RunWidget {
                                         ContextMenuEntry::new(label)
                                     };
                                     menu = menu.item(entry.handler(move |window, cx| {
-                                        window.dispatch_action(
-                                            Box::new(crate::SelectConfiguration {
-                                                label: label_for_entry.to_string(),
-                                            }),
+                                        dispatch_select_configuration(
+                                            workspace_for_click.clone(),
+                                            label_for_entry.clone(),
+                                            window,
                                             cx,
                                         );
                                     }));
@@ -182,15 +229,16 @@ impl Render for RunWidget {
                             menu = menu.header(i18n::tr!("All Configurations"));
                             for (label, run_type) in all {
                                 let label_for_entry = label.clone();
+                                let workspace_for_click = workspace.downgrade();
                                 menu = menu.item(
                                     ContextMenuEntry::new(label)
                                         .custom_icon_path(type_icon_path(run_type))
                                         .icon_size(icon_size(RUN_TYPE_MENU_ICON_SIDE))
                                         .handler(move |window, cx| {
-                                            window.dispatch_action(
-                                                Box::new(crate::SelectConfiguration {
-                                                    label: label_for_entry.to_string(),
-                                                }),
+                                            dispatch_select_configuration(
+                                                workspace_for_click.clone(),
+                                                label_for_entry.clone(),
+                                                window,
                                                 cx,
                                             );
                                         }),
@@ -218,8 +266,8 @@ impl Render for RunWidget {
                             .end_icon(Icon::new(IconName::ChevronDown).size(IconSize::XSmall)),
                     ),
             )
-            // Without a configuration there is nothing to run, debug or stop, so
-            // those controls appear only once one exists.
+            // Run and Debug need a configuration; Stop only needs something
+            // running, including tasks launched without any run.json.
             .when(has_configs, |this| {
                 let run_action = if rerun {
                     RunActionIcon::Rerun
@@ -247,35 +295,39 @@ impl Render for RunWidget {
                         .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                         .tooltip(Tooltip::text(i18n::tr!("Debug")))
                         .disabled(!enabled)
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(Debug), cx)
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(Debug), cx)
+                    }),
+                )
+            })
+            // Stop only exists while something runs; a disabled stop button in
+            // the idle state reads as a broken control rather than a hint.
+            .when(running > 0, |this| {
+                this.child(
+                    h_flex()
+                        .items_center()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .debug_selector(|| "run-widget-stop".into())
+                                .child(
+                                    IconButton::new("run-widget-stop", IconName::Stop)
+                                        .polychrome_icon(RunActionIcon::Stop.path())
+                                        .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
+                                        .tooltip(Tooltip::text(i18n::tr!("Stop")))
+                                        .on_click(|_, window, cx| {
+                                            window.dispatch_action(Box::new(Stop), cx)
+                                        }),
+                                ),
+                        )
+                        .when(running > 1, |this| {
+                            this.child(
+                                Label::new(SharedString::from(running.to_string()))
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Muted),
+                            )
                         }),
                 )
-                // Stop only exists while something runs; a disabled stop button in
-                // the idle state reads as a broken control rather than a hint.
-                .when(running > 0, |this| {
-                    this.child(
-                        h_flex()
-                            .items_center()
-                            .gap_0p5()
-                            .child(
-                                IconButton::new("run-widget-stop", IconName::Stop)
-                                    .polychrome_icon(RunActionIcon::Stop.path())
-                                    .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
-                                    .tooltip(Tooltip::text(i18n::tr!("Stop")))
-                                    .on_click(|_, window, cx| {
-                                        window.dispatch_action(Box::new(Stop), cx)
-                                    }),
-                            )
-                            .when(running > 1, |this| {
-                                this.child(
-                                    Label::new(SharedString::from(running.to_string()))
-                                        .size(LabelSize::XSmall)
-                                        .color(Color::Muted),
-                                )
-                            }),
-                    )
-                })
             })
             .when_some(problem, |this, problem| {
                 // The title bar has no room for a full failure message; the

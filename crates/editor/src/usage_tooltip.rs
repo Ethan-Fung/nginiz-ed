@@ -69,6 +69,13 @@ impl Editor {
             })
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn usage_tooltip_text(&self) -> Option<SharedString> {
+        self.usage_tooltip
+            .as_ref()
+            .map(|tooltip| tooltip.text.clone())
+    }
+
     pub(crate) fn dismiss_usage_tooltip(&mut self, cx: &mut Context<Self>) {
         self.begin_usage_tooltip_fade(cx);
     }
@@ -102,7 +109,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn clear_usage_tooltip(&mut self, cx: &mut Context<Self>) {
+    pub fn clear_usage_tooltip(&mut self, cx: &mut Context<Self>) {
         self.usage_tooltip = None;
         cx.notify();
     }

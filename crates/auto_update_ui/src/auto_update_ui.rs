@@ -93,6 +93,13 @@ fn view_release_notes_locally(
 ) {
     let release_channel = ReleaseChannel::global(cx);
 
+    if auto_update::is_fork_update_enabled() {
+        if let Some(url) = release_notes_url(cx) {
+            cx.open_url(&url);
+        }
+        return;
+    }
+
     if matches!(
         release_channel,
         ReleaseChannel::Nightly | ReleaseChannel::Dev
@@ -201,11 +208,39 @@ impl Dismissable for DeltaAnnouncement {
     const KEY: &'static str = "delta_announcement_dismissed";
 }
 
-fn announcement_for_version(version: &Version, cx: &App) -> Option<AnnouncementContent> {
+#[derive(Debug, PartialEq, Eq)]
+enum UpdateNotificationKind {
+    UpstreamAnnouncement,
+    NginizedUpdate { message: String },
+}
+
+fn update_notification_kind(
+    version: &Version,
+    fork_updates: bool,
+    disable_ai: bool,
+    delta_announcement_dismissed: bool,
+) -> UpdateNotificationKind {
     let version_with_delta = Version::new(1, 22, 0);
-    if *version < version_with_delta
-        || DisableAiSettings::get_global(cx).disable_ai
-        || DeltaAnnouncement::dismissed(cx)
+    if !fork_updates
+        && *version >= version_with_delta
+        && !disable_ai
+        && !delta_announcement_dismissed
+    {
+        UpdateNotificationKind::UpstreamAnnouncement
+    } else {
+        UpdateNotificationKind::NginizedUpdate {
+            message: format!("Updated to {} {}", release_channel::PRODUCT_NAME, version),
+        }
+    }
+}
+
+fn announcement_for_version(version: &Version, cx: &App) -> Option<AnnouncementContent> {
+    if update_notification_kind(
+        version,
+        auto_update::is_fork_update_enabled(),
+        DisableAiSettings::get_global(cx).disable_ai,
+        DeltaAnnouncement::dismissed(cx),
+    ) != UpdateNotificationKind::UpstreamAnnouncement
     {
         return None;
     }
@@ -309,35 +344,45 @@ fn show_update_notification(cx: &mut App) {
     let mut version = updater.read(cx).current_version();
     version.pre = semver::Prerelease::EMPTY;
     version.build = semver::BuildMetadata::EMPTY;
-    let app_name = release_channel::PRODUCT_NAME;
 
-    if let Some(content) = announcement_for_version(&version, cx) {
-        show_app_notification(
-            NotificationId::unique::<UpdateNotification>(),
-            cx,
-            move |cx| cx.new(|cx| AnnouncementToastNotification::new(content.clone(), cx)),
-        );
-    } else {
-        show_app_notification(
-            NotificationId::unique::<UpdateNotification>(),
-            cx,
-            move |cx| {
-                let workspace_handle = cx.entity().downgrade();
-                cx.new(|cx| {
-                    MessageNotification::new(format!("Updated to {app_name} {}", version), cx)
-                        .primary_message("View Release Notes")
-                        .primary_on_click(move |window, cx| {
-                            if let Some(workspace) = workspace_handle.upgrade() {
-                                workspace.update(cx, |workspace, cx| {
-                                    crate::view_release_notes_locally(workspace, window, cx);
-                                })
-                            }
-                            cx.emit(DismissEvent);
-                        })
-                        .show_suppress_button(false)
-                })
-            },
-        );
+    match update_notification_kind(
+        &version,
+        auto_update::is_fork_update_enabled(),
+        DisableAiSettings::get_global(cx).disable_ai,
+        DeltaAnnouncement::dismissed(cx),
+    ) {
+        UpdateNotificationKind::UpstreamAnnouncement => {
+            if let Some(content) = announcement_for_version(&version, cx) {
+                show_app_notification(
+                    NotificationId::unique::<UpdateNotification>(),
+                    cx,
+                    move |cx| cx.new(|cx| AnnouncementToastNotification::new(content.clone(), cx)),
+                );
+            }
+        }
+        UpdateNotificationKind::NginizedUpdate { message } => {
+            show_app_notification(
+                NotificationId::unique::<UpdateNotification>(),
+                cx,
+                move |cx| {
+                    let message = message.clone();
+                    let workspace_handle = cx.entity().downgrade();
+                    cx.new(move |cx| {
+                        MessageNotification::new(message, cx)
+                            .primary_message("View Release Notes")
+                            .primary_on_click(move |window, cx| {
+                                if let Some(workspace) = workspace_handle.upgrade() {
+                                    workspace.update(cx, |workspace, cx| {
+                                        crate::view_release_notes_locally(workspace, window, cx);
+                                    })
+                                }
+                                cx.emit(DismissEvent);
+                            })
+                            .show_suppress_button(false)
+                    })
+                },
+            );
+        }
     }
 }
 
@@ -370,4 +415,43 @@ pub fn notify_if_app_was_updated(cx: &mut App) {
         anyhow::Ok(())
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fork_update_notification_skips_upstream_delta_announcement() {
+        let version: Version = "1.32.1".parse().unwrap();
+        assert_eq!(
+            update_notification_kind(&version, true, false, false),
+            UpdateNotificationKind::NginizedUpdate {
+                message: "Updated to Nginized 1.32.1".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn upstream_notification_keeps_delta_announcement_only_when_eligible() {
+        let version: Version = "1.32.1".parse().unwrap();
+        assert_eq!(
+            update_notification_kind(&version, false, false, false),
+            UpdateNotificationKind::UpstreamAnnouncement
+        );
+        for (version, disable_ai, delta_announcement_dismissed) in [
+            (version.clone(), true, false),
+            (version.clone(), false, true),
+            ("1.21.9".parse().unwrap(), false, false),
+        ] {
+            let kind =
+                update_notification_kind(&version, false, disable_ai, delta_announcement_dismissed);
+            assert_eq!(
+                kind,
+                UpdateNotificationKind::NginizedUpdate {
+                    message: format!("Updated to Nginized {version}"),
+                }
+            );
+        }
+    }
 }
