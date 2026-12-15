@@ -109,9 +109,12 @@ def main() -> None:
         request("DELETE", f"{api}/releases/assets/{asset['id']}")
 
     expected = {path.name: path.stat().st_size for path in files}
+    upload_base = release.get("upload_url", "").split("{", 1)[0]
+    if not upload_base:
+        upload_base = f"{api}/releases/{release_id}/assets"
     for path in files:
         print(f"Uploading {path.name}")
-        upload_url = f"{api}/releases/{release_id}/assets?name={urllib.parse.quote(path.name)}"
+        upload_url = f"{upload_base}?name={urllib.parse.quote(path.name)}"
         uploaded = request("POST", upload_url, raw=path.read_bytes())
         if uploaded.get("name") != path.name or uploaded.get("size") != expected[path.name]:
             raise SystemExit(f"uploaded asset verification failed for {path.name}")
