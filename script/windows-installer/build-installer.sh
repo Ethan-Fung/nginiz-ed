@@ -33,16 +33,16 @@ winepath_bin="$ZED_WIN_BUILD_ROOT/wine/bin/winepath"
     exit 1
 }
 
+cp -f "$repo_root/crates/zed/resources/windows/app-icon-dev.ico" "$resources/app-icon-dev.ico"
+if [[ ! -f "$resources/bin/zed" ]]; then
+    cp -f "$repo_root/crates/zed/resources/windows/zed.sh" "$resources/bin/zed"
+fi
 for required in Zed.exe bin/zed.exe bin/zed conpty.dll x64/OpenConsole.exe arm64/OpenConsole.exe tools/auto_update_helper.exe; do
     [[ -f "$resources/$required" ]] || {
         echo "ERROR: Windows bundle is missing $required in $resources" >&2
         exit 1
     }
 done
-cp -f "$repo_root/crates/zed/resources/windows/app-icon-dev.ico" "$resources/app-icon-dev.ico"
-if [[ ! -f "$resources/bin/zed" ]]; then
-    cp -f "$repo_root/crates/zed/resources/windows/zed.sh" "$resources/bin/zed"
-fi
 
 IFS=. read -r major minor patch <<<"${version%%-*}"
 build_number="${BUILD_NUMBER:-0}"
