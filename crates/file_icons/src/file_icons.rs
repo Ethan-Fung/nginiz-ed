@@ -209,7 +209,7 @@ mod tests {
             theme::init(theme::LoadThemes::JustBase, cx);
         });
 
-        let path = PathBuf::from("src");
+        let path = PathBuf::from("plain-directory");
 
         cx.update(|cx| {
             let icon_only =
@@ -217,7 +217,7 @@ mod tests {
             assert_eq!(icon_only.chevron, None);
             assert_eq!(
                 icon_only.icon,
-                Some("icons/file_icons/folder.svg".into()),
+                Some("icons/color/file_icons/folder.svg".into()),
                 "`icon` should draw the folder icon and no chevron"
             );
 
@@ -237,7 +237,7 @@ mod tests {
                 both.chevron,
                 Some("icons/file_icons/chevron_right.svg".into())
             );
-            assert_eq!(both.icon, Some("icons/file_icons/folder.svg".into()));
+            assert_eq!(both.icon, Some("icons/color/file_icons/folder.svg".into()));
         });
     }
 
@@ -247,7 +247,7 @@ mod tests {
             theme::init(theme::LoadThemes::JustBase, cx);
         });
 
-        let path = PathBuf::from("src");
+        let path = PathBuf::from("plain-directory");
 
         cx.update(|cx| {
             let collapsed =
@@ -256,7 +256,10 @@ mod tests {
                 collapsed.chevron,
                 Some("icons/file_icons/chevron_right.svg".into())
             );
-            assert_eq!(collapsed.icon, Some("icons/file_icons/folder.svg".into()));
+            assert_eq!(
+                collapsed.icon,
+                Some("icons/color/file_icons/folder.svg".into())
+            );
 
             let expanded = FileIcons::get_folder_indicators(FolderIndicator::Both, true, &path, cx);
             assert_eq!(
@@ -265,7 +268,7 @@ mod tests {
             );
             assert_eq!(
                 expanded.icon,
-                Some("icons/file_icons/folder_open.svg".into())
+                Some("icons/color/file_icons/folder_open.svg".into())
             );
         });
     }
@@ -276,7 +279,7 @@ mod tests {
             theme::init(theme::LoadThemes::JustBase, cx);
         });
 
-        let path = PathBuf::from("src");
+        let path = PathBuf::from("plain-directory");
 
         cx.update(|cx| {
             let default =
@@ -298,16 +301,79 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(
                 FileIcons::get_icon("mod.rs".as_ref(), cx),
-                Some("icons/file_icons/rust.svg".into())
+                Some("icons/color/file_icons/rust.svg".into())
             );
             assert_eq!(
                 FileIcons::get_icon("Dockerfile.rs".as_ref(), cx),
-                Some("icons/file_icons/rust.svg".into())
+                Some("icons/color/file_icons/rust.svg".into())
             );
             assert_eq!(
                 FileIcons::get_icon("go.mod".as_ref(), cx),
-                Some("icons/file_icons/go.svg".into())
+                Some("icons/color/file_icons/go.svg".into())
             );
+        });
+    }
+
+    #[gpui::test]
+    fn test_named_directories_use_colored_icons(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            theme::init(theme::LoadThemes::JustBase, cx);
+        });
+
+        cx.update(|cx| {
+            let collapsed =
+                FileIcons::get_folder_icon(false, "web/src".as_ref(), cx).expect("src icon");
+            let expanded =
+                FileIcons::get_folder_icon(true, "web/src".as_ref(), cx).expect("open src icon");
+            assert_eq!(collapsed.as_ref(), "icons/color/file_icons/folder_src.svg");
+            assert_eq!(
+                expanded.as_ref(),
+                "icons/color/file_icons/folder_src_open.svg"
+            );
+
+            assert_eq!(
+                FileIcons::get_folder_icon(false, "web/tests".as_ref(), cx).as_deref(),
+                Some("icons/color/file_icons/folder_test.svg")
+            );
+            assert_eq!(
+                FileIcons::get_folder_icon(false, "plain-directory".as_ref(), cx).as_deref(),
+                Some("icons/color/file_icons/folder.svg")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn test_common_files_resolve_to_colored_icons(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            theme::init(theme::LoadThemes::JustBase, cx);
+        });
+
+        cx.update(|cx| {
+            for (file, expected) in [
+                ("src/main.rs", "icons/color/file_icons/rust.svg"),
+                ("web/App.vue", "icons/color/file_icons/vue.svg"),
+                ("web/main.ts", "icons/color/file_icons/typescript.svg"),
+                ("package.json", "icons/color/file_icons/npm.svg"),
+                ("pom.xml", "icons/color/file_icons/maven.svg"),
+                ("build.ps1", "icons/color/file_icons/powershell.svg"),
+                ("Makefile", "icons/color/file_icons/makefile.svg"),
+                ("README.md", "icons/color/file_icons/markdown.svg"),
+                ("LICENSE", "icons/color/file_icons/license.svg"),
+                ("release.zip", "icons/color/file_icons/archive.svg"),
+                ("spec.pdf", "icons/color/file_icons/pdf.svg"),
+                ("src/main/java/App.java", "icons/color/file_icons/java.svg"),
+                (
+                    "application.properties",
+                    "icons/color/file_icons/properties.svg",
+                ),
+                ("unknown.extension", "icons/color/file_icons/default.svg"),
+            ] {
+                assert_eq!(
+                    FileIcons::get_icon(file.as_ref(), cx).as_deref(),
+                    Some(expected),
+                    "unexpected icon for {file}"
+                );
+            }
         });
     }
 }

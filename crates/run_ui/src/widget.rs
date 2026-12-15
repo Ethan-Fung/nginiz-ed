@@ -1,9 +1,16 @@
 use gpui::{App, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, WeakEntity, Window, div};
-use ui::{Button, ContextMenu, Icon, IconButton, IconName, IconSize, Label, PopoverMenu, Tooltip, prelude::*};
+use ui::{
+    Button, ContextMenu, ContextMenuEntry, Icon, IconButton, IconName, IconSize, Label,
+    PopoverMenu, Tooltip, prelude::*,
+};
 use workspace::Workspace;
 use zed_actions::Spawn;
 
 use crate::service::{RunService, RunServiceEvent};
+use crate::run_icons::{
+    RUN_ACTION_ICON_SIDE, RUN_TYPE_MENU_ICON_SIDE, RUN_TYPE_TITLE_ICON_SIDE, RunActionIcon,
+    icon_size, type_icon, type_icon_path,
+};
 use crate::{Debug, EditConfigurations, Run, Stop, service_for_id};
 
 /// Title bar control: pick a run configuration, then run, debug or stop it.
@@ -112,20 +119,10 @@ impl Render for RunWidget {
             .as_ref()
             .map(|snapshot| snapshot.has_running_selected)
             .unwrap_or(false);
+        let selected_type = snapshot.as_ref().and_then(|snapshot| snapshot.selected_type);
         let label = snapshot
             .as_ref()
-            .map(|snapshot| {
-                snapshot
-                    .selected_type
-                    .map(|run_type| {
-                        SharedString::from(format!(
-                            "{}  {}",
-                            run_type.short_label(),
-                            snapshot.selected
-                        ))
-                    })
-                    .unwrap_or_else(|| snapshot.selected.clone())
-            })
+            .map(|snapshot| snapshot.selected.clone())
             .unwrap_or_else(|| i18n::tr!("Add Configuration"));
         let problem = snapshot.as_ref().and_then(|snapshot| snapshot.problem.clone());
         let has_configs = snapshot
@@ -160,42 +157,44 @@ impl Render for RunWidget {
                                 menu = menu.header(i18n::tr!("Recent Configurations"));
                                 for label in recent {
                                     let label_for_entry = label.clone();
-                                    let display = all
+                                    let run_type = all
                                         .iter()
                                         .find(|(config_label, _)| *config_label == label)
-                                        .map(|(config_label, run_type)| {
-                                            SharedString::from(format!(
-                                                "{config_label} · {}",
-                                                run_type.short_label()
-                                            ))
-                                        })
-                                        .unwrap_or(label);
-                                    menu = menu.entry(display, None, move |window, cx| {
+                                        .map(|(_, run_type)| *run_type);
+                                    let entry = if let Some(run_type) = run_type {
+                                        ContextMenuEntry::new(label)
+                                            .custom_icon_path(type_icon_path(run_type))
+                                            .icon_size(icon_size(RUN_TYPE_MENU_ICON_SIDE))
+                                    } else {
+                                        ContextMenuEntry::new(label)
+                                    };
+                                    menu = menu.item(entry.handler(move |window, cx| {
                                         window.dispatch_action(
                                             Box::new(crate::SelectConfiguration {
                                                 label: label_for_entry.to_string(),
                                             }),
                                             cx,
                                         );
-                                    });
+                                    }));
                                 }
                                 menu = menu.separator();
                             }
                             menu = menu.header(i18n::tr!("All Configurations"));
                             for (label, run_type) in all {
                                 let label_for_entry = label.clone();
-                                let display = SharedString::from(format!(
-                                    "{label} · {}",
-                                    run_type.short_label()
-                                ));
-                                menu = menu.entry(display, None, move |window, cx| {
-                                    window.dispatch_action(
-                                        Box::new(crate::SelectConfiguration {
-                                            label: label_for_entry.to_string(),
+                                menu = menu.item(
+                                    ContextMenuEntry::new(label)
+                                        .custom_icon_path(type_icon_path(run_type))
+                                        .icon_size(icon_size(RUN_TYPE_MENU_ICON_SIDE))
+                                        .handler(move |window, cx| {
+                                            window.dispatch_action(
+                                                Box::new(crate::SelectConfiguration {
+                                                    label: label_for_entry.to_string(),
+                                                }),
+                                                cx,
+                                            );
                                         }),
-                                        cx,
-                                    );
-                                });
+                                );
                             }
                             menu.separator()
                                 .entry(i18n::tr!("Select Task"), None, |window, cx| {
@@ -212,17 +211,28 @@ impl Render for RunWidget {
                     .trigger(
                         Button::new("run-widget-configuration-name", label)
                             .label_size(LabelSize::Small)
+                            .start_icon(
+                                selected_type
+                                    .map(|run_type| type_icon(run_type, RUN_TYPE_TITLE_ICON_SIDE)),
+                            )
                             .end_icon(Icon::new(IconName::ChevronDown).size(IconSize::XSmall)),
                     ),
             )
             // Without a configuration there is nothing to run, debug or stop, so
             // those controls appear only once one exists.
             .when(has_configs, |this| {
+                let run_action = if rerun {
+                    RunActionIcon::Rerun
+                } else {
+                    RunActionIcon::Run
+                };
                 this.child(
                     IconButton::new(
                         "run-widget-run",
                         if rerun { IconName::Rerun } else { IconName::PlayFilled },
                     )
+                    .polychrome_icon(run_action.path())
+                    .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                     .tooltip(Tooltip::text(if rerun {
                         i18n::tr!("Rerun")
                     } else {
@@ -233,6 +243,8 @@ impl Render for RunWidget {
                 )
                 .child(
                     IconButton::new("run-widget-debug", IconName::Debug)
+                        .polychrome_icon(RunActionIcon::Debug.path())
+                        .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                         .tooltip(Tooltip::text(i18n::tr!("Debug")))
                         .disabled(!enabled)
                         .on_click(|_, window, cx| {
@@ -248,6 +260,8 @@ impl Render for RunWidget {
                             .gap_0p5()
                             .child(
                                 IconButton::new("run-widget-stop", IconName::Stop)
+                                    .polychrome_icon(RunActionIcon::Stop.path())
+                                    .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                                     .tooltip(Tooltip::text(i18n::tr!("Stop")))
                                     .on_click(|_, window, cx| {
                                         window.dispatch_action(Box::new(Stop), cx)

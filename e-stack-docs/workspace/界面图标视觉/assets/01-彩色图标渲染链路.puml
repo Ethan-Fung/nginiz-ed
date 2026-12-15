@@ -1,0 +1,30 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 13
+skinparam rectangle {
+  BackgroundColor #F7F9FC
+  BorderColor #64748B
+  RoundCorner 10
+}
+skinparam ArrowColor #475569
+
+title 彩色图标的资产来源与渲染链路
+
+rectangle "彩色 SVG 资源\nassets/icons/color/**" as Assets
+rectangle "theme 默认图标主题\nFILE_ICONS\nnamed_directory_icons" as Theme
+rectangle "file_icons::FileIcons\n按文件名/后缀解析图标路径" as Resolver
+rectangle "ui::Icon::from_path\nicons/color/ 前缀 → 图片渲染" as IconApi
+rectangle "GPUI ImageAssetLoader\nresvg 按原始颜色栅格化" as Renderer
+rectangle "项目树\n文件/文件夹 20px" as Tree
+rectangle "运行配置对话框\n类型徽标 18–20px" as Dialog
+rectangle "标题栏与运行窗口\n类型图标 + 动作图标" as Run
+
+Assets --> Theme
+Theme --> Resolver
+Resolver --> IconApi
+IconApi --> Renderer
+Renderer --> Tree
+Renderer --> Dialog
+Renderer --> Run
+@enduml

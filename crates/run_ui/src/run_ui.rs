@@ -15,9 +15,14 @@ use workspace::{
 };
 use zed_actions::Spawn;
 
+use crate::run_icons::{
+    RUN_ACTION_ICON_SIDE, RUN_TYPE_TAB_ICON_SIDE, RunActionIcon, icon_size, type_icon,
+};
+
 mod config_modal;
 mod debug_config_modal;
 mod model;
+mod run_icons;
 mod service;
 #[cfg(test)]
 mod tests;
@@ -432,6 +437,8 @@ impl Render for RunPanel {
                 header = header
                     .child(
                         IconButton::new("run-rerun", IconName::Rerun)
+                            .polychrome_icon(RunActionIcon::Rerun.path())
+                            .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                             .tooltip(Tooltip::text(i18n::tr!("Rerun")))
                             .on_click(|_, window, cx| {
                                 window.dispatch_action(Box::new(Rerun), cx)
@@ -439,6 +446,8 @@ impl Render for RunPanel {
                     )
                     .child(
                         IconButton::new("run-stop", IconName::Stop)
+                            .polychrome_icon(RunActionIcon::Stop.path())
+                            .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                             .tooltip(Tooltip::text(i18n::tr!("Stop")))
                             .on_click(|_, window, cx| {
                                 window.dispatch_action(Box::new(Stop), cx)
@@ -494,11 +503,7 @@ impl Render for RunPanel {
                     }))
                     .child(div().size(px(8.)).rounded_full().bg(tab.status.color()))
                     .when_some(tab.run_type, |tab, run_type| {
-                        tab.child(
-                            Label::new(run_type.short_label())
-                                .size(LabelSize::XSmall)
-                                .color(Color::Muted),
-                        )
+                        tab.child(type_icon(run_type, RUN_TYPE_TAB_ICON_SIDE))
                     })
                     .child(Label::new(label).size(LabelSize::Small))
                     .when_some(tab.exit_code, |tab, code| {

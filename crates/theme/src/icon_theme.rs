@@ -55,11 +55,43 @@ pub struct IconDefinition {
 
 const FILE_STEMS_BY_ICON_KEY: &[(&str, &[&str])] = &[
     ("docker", &["Containerfile", "Dockerfile", ".dockerignore"]),
+    ("makefile", &["GNUmakefile", "Makefile", "makefile"]),
+    ("license", &["COPYING", "LICENSE", "LICENCE"]),
+    (
+        "npm",
+        &["package.json", "package-lock.json", "npm-shrinkwrap.json"],
+    ),
+    ("pnpm", &["pnpm-lock.yaml"]),
+    ("yarn", &["yarn.lock"]),
+    ("maven", &["pom.xml"]),
+    (
+        "gradle",
+        &[
+            "build.gradle",
+            "build.gradle.kts",
+            "settings.gradle",
+            "settings.gradle.kts",
+        ],
+    ),
+    ("tsconfig", &["tsconfig.json"]),
+    ("javascript", &["jsconfig.json"]),
+    (
+        "vite",
+        &[
+            "vite.config.ts",
+            "vite.config.mts",
+            "vite.config.cts",
+            "vite.config.js",
+            "vite.config.mjs",
+            "vite.config.cjs",
+        ],
+    ),
     ("ruby", &["Podfile"]),
     ("heroku", &["Procfile"]),
 ];
 
 const FILE_SUFFIXES_BY_ICON_KEY: &[(&str, &[&str])] = &[
+    ("archive", &["7z", "gz", "rar", "tar", "tgz", "zip"]),
     ("astro", &["astro"]),
     (
         "audio",
@@ -100,8 +132,7 @@ const FILE_SUFFIXES_BY_ICON_KEY: &[(&str, &[&str])] = &[
     (
         "document",
         &[
-            "doc", "docx", "mdx", "odp", "ods", "odt", "pdf", "ppt", "pptx", "rtf", "txt", "xls",
-            "xlsx",
+            "doc", "docx", "mdx", "odp", "ods", "odt", "ppt", "pptx", "rtf", "txt", "xls", "xlsx",
         ],
     ),
     ("editorconfig", &["editorconfig"]),
@@ -183,6 +214,7 @@ const FILE_SUFFIXES_BY_ICON_KEY: &[(&str, &[&str])] = &[
     ("nix", &["nix"]),
     ("ocaml", &["ml", "mli", "mlx"]),
     ("odin", &["odin"]),
+    ("pdf", &["pdf"]),
     ("php", &["php"]),
     (
         "prettier",
@@ -242,7 +274,10 @@ const FILE_SUFFIXES_BY_ICON_KEY: &[(&str, &[&str])] = &[
     ("svelte", &["svelte"]),
     ("swift", &["swift"]),
     ("tcl", &["tcl"]),
-    ("template", &["hbs", "plist", "xml"]),
+    ("template", &["hbs"]),
+    ("xml", &["plist", "wxs", "xml", "xsd", "xsl", "xslt"]),
+    ("powershell", &["bat", "cmd", "ps1", "psd1", "psm1"]),
+    ("properties", &["properties"]),
     (
         "terminal",
         &[
@@ -256,7 +291,6 @@ const FILE_SUFFIXES_BY_ICON_KEY: &[(&str, &[&str])] = &[
             "fish",
             "nu",
             "profile",
-            "ps1",
             "sh",
             "zlogin",
             "zlogout",
@@ -300,98 +334,115 @@ const FILE_SUFFIXES_BY_ICON_KEY: &[(&str, &[&str])] = &[
 
 /// A mapping of a file type identifier to its corresponding icon.
 const FILE_ICONS: &[(&str, &str)] = &[
-    ("astro", "icons/file_icons/astro.svg"),
-    ("audio", "icons/file_icons/audio.svg"),
-    ("ballerina", "icons/file_icons/ballerina.svg"),
-    ("bicep", "icons/file_icons/file.svg"),
-    ("bun", "icons/file_icons/bun.svg"),
-    ("c", "icons/file_icons/c.svg"),
-    ("cairo", "icons/file_icons/cairo.svg"),
-    ("code", "icons/file_icons/code.svg"),
-    ("coffeescript", "icons/file_icons/coffeescript.svg"),
-    ("cpp", "icons/file_icons/cpp.svg"),
-    ("crystal", "icons/file_icons/file.svg"),
-    ("csharp", "icons/file_icons/file.svg"),
-    ("csproj", "icons/file_icons/file.svg"),
-    ("css", "icons/file_icons/css.svg"),
-    ("cue", "icons/file_icons/file.svg"),
-    ("dart", "icons/file_icons/dart.svg"),
-    ("default", "icons/file_icons/file.svg"),
-    ("diff", "icons/file_icons/diff.svg"),
-    ("docker", "icons/file_icons/docker.svg"),
-    ("document", "icons/file_icons/book.svg"),
-    ("editorconfig", "icons/file_icons/editorconfig.svg"),
-    ("elixir", "icons/file_icons/elixir.svg"),
-    ("elm", "icons/file_icons/elm.svg"),
-    ("erlang", "icons/file_icons/erlang.svg"),
-    ("eslint", "icons/file_icons/eslint.svg"),
-    ("font", "icons/file_icons/font.svg"),
-    ("fsharp", "icons/file_icons/fsharp.svg"),
-    ("fsproj", "icons/file_icons/file.svg"),
-    ("gitlab", "icons/file_icons/gitlab.svg"),
-    ("gleam", "icons/file_icons/gleam.svg"),
-    ("go", "icons/file_icons/go.svg"),
-    ("graphql", "icons/file_icons/graphql.svg"),
-    ("haskell", "icons/file_icons/haskell.svg"),
-    ("hcl", "icons/file_icons/hcl.svg"),
-    ("helm", "icons/file_icons/helm.svg"),
-    ("heroku", "icons/file_icons/heroku.svg"),
-    ("html", "icons/file_icons/html.svg"),
-    ("image", "icons/file_icons/image.svg"),
-    ("ipynb", "icons/file_icons/jupyter.svg"),
-    ("java", "icons/file_icons/java.svg"),
-    ("javascript", "icons/file_icons/javascript.svg"),
-    ("json", "icons/file_icons/code.svg"),
-    ("julia", "icons/file_icons/julia.svg"),
-    ("kdl", "icons/file_icons/kdl.svg"),
-    ("kotlin", "icons/file_icons/kotlin.svg"),
-    ("lock", "icons/file_icons/lock.svg"),
-    ("log", "icons/file_icons/info.svg"),
-    ("lua", "icons/file_icons/lua.svg"),
-    ("luau", "icons/file_icons/luau.svg"),
-    ("markdown", "icons/file_icons/book.svg"),
-    ("metal", "icons/file_icons/metal.svg"),
-    ("nim", "icons/file_icons/nim.svg"),
-    ("nix", "icons/file_icons/nix.svg"),
-    ("ocaml", "icons/file_icons/ocaml.svg"),
-    ("odin", "icons/file_icons/odin.svg"),
-    ("phoenix", "icons/file_icons/phoenix.svg"),
-    ("php", "icons/file_icons/php.svg"),
-    ("prettier", "icons/file_icons/prettier.svg"),
-    ("prisma", "icons/file_icons/prisma.svg"),
-    ("puppet", "icons/file_icons/puppet.svg"),
-    ("python", "icons/file_icons/python.svg"),
-    ("r", "icons/file_icons/r.svg"),
-    ("react", "icons/file_icons/react.svg"),
-    ("roc", "icons/file_icons/roc.svg"),
-    ("ruby", "icons/file_icons/ruby.svg"),
-    ("rust", "icons/file_icons/rust.svg"),
-    ("sass", "icons/file_icons/sass.svg"),
-    ("scala", "icons/file_icons/scala.svg"),
-    ("settings", "icons/file_icons/settings.svg"),
-    ("solidity", "icons/file_icons/file.svg"),
-    ("storage", "icons/file_icons/database.svg"),
-    ("stylelint", "icons/file_icons/javascript.svg"),
-    ("surrealql", "icons/file_icons/surrealql.svg"),
-    ("svelte", "icons/file_icons/html.svg"),
-    ("swift", "icons/file_icons/swift.svg"),
-    ("tcl", "icons/file_icons/tcl.svg"),
-    ("template", "icons/file_icons/html.svg"),
-    ("terminal", "icons/file_icons/terminal.svg"),
-    ("terraform", "icons/file_icons/terraform.svg"),
-    ("toml", "icons/file_icons/toml.svg"),
-    ("typescript", "icons/file_icons/typescript.svg"),
-    ("v", "icons/file_icons/v.svg"),
-    ("vbproj", "icons/file_icons/file.svg"),
-    ("vcs", "icons/file_icons/git.svg"),
-    ("video", "icons/file_icons/video.svg"),
-    ("vs_sln", "icons/file_icons/file.svg"),
-    ("vs_suo", "icons/file_icons/file.svg"),
-    ("vue", "icons/file_icons/vue.svg"),
-    ("vyper", "icons/file_icons/vyper.svg"),
-    ("wgsl", "icons/file_icons/wgsl.svg"),
-    ("yaml", "icons/file_icons/yaml.svg"),
-    ("zig", "icons/file_icons/zig.svg"),
+    ("archive", "icons/color/file_icons/archive.svg"),
+    ("astro", "icons/color/file_icons/astro.svg"),
+    ("audio", "icons/color/file_icons/audio.svg"),
+    ("ballerina", "icons/color/file_icons/ballerina.svg"),
+    ("backup", "icons/color/file_icons/archive.svg"),
+    ("bicep", "icons/color/file_icons/bicep.svg"),
+    ("bun", "icons/color/file_icons/bun.svg"),
+    ("c", "icons/color/file_icons/c.svg"),
+    ("cairo", "icons/color/file_icons/cairo.svg"),
+    ("code", "icons/color/file_icons/default.svg"),
+    ("coffeescript", "icons/color/file_icons/coffeescript.svg"),
+    ("cpp", "icons/color/file_icons/cpp.svg"),
+    ("crystal", "icons/color/file_icons/crystal.svg"),
+    ("csharp", "icons/color/file_icons/csharp.svg"),
+    ("csproj", "icons/color/file_icons/visualstudio.svg"),
+    ("css", "icons/color/file_icons/css.svg"),
+    ("cue", "icons/color/file_icons/cue.svg"),
+    ("dart", "icons/color/file_icons/dart.svg"),
+    ("default", "icons/color/file_icons/default.svg"),
+    ("diff", "icons/color/file_icons/diff.svg"),
+    ("docker", "icons/color/file_icons/docker.svg"),
+    ("document", "icons/color/file_icons/default.svg"),
+    ("editorconfig", "icons/color/file_icons/editorconfig.svg"),
+    ("elixir", "icons/color/file_icons/elixir.svg"),
+    ("elm", "icons/color/file_icons/elm.svg"),
+    ("erlang", "icons/color/file_icons/erlang.svg"),
+    ("eslint", "icons/color/file_icons/eslint.svg"),
+    ("font", "icons/color/file_icons/font.svg"),
+    ("fsharp", "icons/color/file_icons/fsharp.svg"),
+    ("fsproj", "icons/color/file_icons/visualstudio.svg"),
+    ("git", "icons/color/file_icons/git.svg"),
+    ("gitlab", "icons/color/file_icons/gitlab.svg"),
+    ("gleam", "icons/color/file_icons/gleam.svg"),
+    ("go", "icons/color/file_icons/go.svg"),
+    ("gradle", "icons/color/file_icons/gradle.svg"),
+    ("graphql", "icons/color/file_icons/graphql.svg"),
+    ("haskell", "icons/color/file_icons/haskell.svg"),
+    ("hcl", "icons/color/file_icons/hcl.svg"),
+    ("helm", "icons/color/file_icons/helm.svg"),
+    ("heroku", "icons/color/file_icons/heroku.svg"),
+    ("html", "icons/color/file_icons/html.svg"),
+    ("image", "icons/color/file_icons/image.svg"),
+    ("ipynb", "icons/color/file_icons/jupyter.svg"),
+    ("java", "icons/color/file_icons/java.svg"),
+    ("javascript", "icons/color/file_icons/javascript.svg"),
+    ("json", "icons/color/file_icons/json.svg"),
+    ("julia", "icons/color/file_icons/julia.svg"),
+    ("kdl", "icons/color/file_icons/default.svg"),
+    ("kotlin", "icons/color/file_icons/kotlin.svg"),
+    ("license", "icons/color/file_icons/license.svg"),
+    ("lock", "icons/color/file_icons/lock.svg"),
+    ("log", "icons/color/file_icons/log.svg"),
+    ("lua", "icons/color/file_icons/lua.svg"),
+    ("luau", "icons/color/file_icons/luau.svg"),
+    ("makefile", "icons/color/file_icons/makefile.svg"),
+    ("markdown", "icons/color/file_icons/markdown.svg"),
+    ("maven", "icons/color/file_icons/maven.svg"),
+    ("metal", "icons/color/file_icons/default.svg"),
+    ("nim", "icons/color/file_icons/nim.svg"),
+    ("nix", "icons/color/file_icons/nix.svg"),
+    ("npm", "icons/color/file_icons/npm.svg"),
+    ("ocaml", "icons/color/file_icons/ocaml.svg"),
+    ("odin", "icons/color/file_icons/odin.svg"),
+    ("phoenix", "icons/color/file_icons/default.svg"),
+    ("php", "icons/color/file_icons/php.svg"),
+    ("pdf", "icons/color/file_icons/pdf.svg"),
+    ("pnpm", "icons/color/file_icons/pnpm.svg"),
+    ("powershell", "icons/color/file_icons/powershell.svg"),
+    ("prettier", "icons/color/file_icons/prettier.svg"),
+    ("prisma", "icons/color/file_icons/prisma.svg"),
+    ("properties", "icons/color/file_icons/properties.svg"),
+    ("puppet", "icons/color/file_icons/puppet.svg"),
+    ("python", "icons/color/file_icons/python.svg"),
+    ("r", "icons/color/file_icons/r.svg"),
+    ("react", "icons/color/file_icons/react.svg"),
+    ("roc", "icons/color/file_icons/default.svg"),
+    ("ruby", "icons/color/file_icons/ruby.svg"),
+    ("rust", "icons/color/file_icons/rust.svg"),
+    ("sass", "icons/color/file_icons/sass.svg"),
+    ("scala", "icons/color/file_icons/scala.svg"),
+    ("settings", "icons/color/file_icons/settings.svg"),
+    ("solidity", "icons/color/file_icons/solidity.svg"),
+    ("storage", "icons/color/file_icons/storage.svg"),
+    ("stylelint", "icons/color/file_icons/stylelint.svg"),
+    ("surrealql", "icons/color/file_icons/default.svg"),
+    ("svelte", "icons/color/file_icons/svelte.svg"),
+    ("swift", "icons/color/file_icons/swift.svg"),
+    ("tcl", "icons/color/file_icons/tcl.svg"),
+    ("template", "icons/color/file_icons/html.svg"),
+    ("terminal", "icons/color/file_icons/console.svg"),
+    ("terraform", "icons/color/file_icons/terraform.svg"),
+    ("toml", "icons/color/file_icons/toml.svg"),
+    ("tsconfig", "icons/color/file_icons/tsconfig.svg"),
+    ("typescript", "icons/color/file_icons/typescript.svg"),
+    ("v", "icons/color/file_icons/default.svg"),
+    ("vbproj", "icons/color/file_icons/visualstudio.svg"),
+    ("vcs", "icons/color/file_icons/git.svg"),
+    ("video", "icons/color/file_icons/default.svg"),
+    ("visualstudio", "icons/color/file_icons/visualstudio.svg"),
+    ("vite", "icons/color/file_icons/vite.svg"),
+    ("vs_sln", "icons/color/file_icons/visualstudio.svg"),
+    ("vs_suo", "icons/color/file_icons/visualstudio.svg"),
+    ("vue", "icons/color/file_icons/vue.svg"),
+    ("vyper", "icons/color/file_icons/default.svg"),
+    ("wgsl", "icons/color/file_icons/default.svg"),
+    ("xml", "icons/color/file_icons/xml.svg"),
+    ("yaml", "icons/color/file_icons/yaml.svg"),
+    ("yarn", "icons/color/file_icons/yarn.svg"),
+    ("zig", "icons/color/file_icons/zig.svg"),
 ];
 
 /// Returns a mapping of file associations to icon keys.
@@ -411,16 +462,75 @@ fn icon_keys_by_association(
 /// The name of the default icon theme.
 pub const DEFAULT_ICON_THEME_NAME: &str = "Zed (Default)";
 
+const NAMED_DIRECTORIES: &[(&str, &[&str])] = &[
+    ("src", &["src"]),
+    ("core", &["core"]),
+    ("test", &["tests", "test", "__tests__", "spec", "specs"]),
+    ("scripts", &["scripts", "script"]),
+    ("tools", &["tools"]),
+    ("docs", &["docs", "doc"]),
+    ("examples", &["examples", "example"]),
+    ("config", &["config", "configs", ".config"]),
+    ("public", &["public"]),
+    ("components", &["components", "component"]),
+    ("views", &["views", "pages"]),
+    ("layout", &["layout", "layouts"]),
+    ("api", &["api"]),
+    ("server", &["server"]),
+    ("client", &["client", "frontend"]),
+    ("node", &["node_modules"]),
+    ("utils", &["utils", "util", "helpers", "helper"]),
+    ("lib", &["lib", "libs"]),
+    ("hooks", &["hooks", "composables"]),
+    ("store", &["store", "stores"]),
+    ("resource", &["resources", "resource"]),
+    ("images", &["assets", "images", "img"]),
+    ("css", &["styles", "css", "scss"]),
+    ("i18n", &["i18n", "locales", "locale"]),
+    ("proto", &["proto", "protos"]),
+    ("temp", &["temp", "tmp", ".tmp"]),
+    ("dist", &["dist"]),
+    ("github", &[".github"]),
+    ("git", &[".git"]),
+    ("typescript", &["typescript", "ts"]),
+    ("javascript", &["javascript", "js"]),
+    ("python", &["python"]),
+    ("java", &["java"]),
+    ("rust", &["rust"]),
+    ("go", &["go"]),
+];
+
+fn named_directory_icons() -> HashMap<String, DirectoryIcons> {
+    let mut icons = HashMap::default();
+    for (icon_name, directory_names) in NAMED_DIRECTORIES {
+        let collapsed =
+            SharedString::from(format!("icons/color/file_icons/folder_{icon_name}.svg"));
+        let expanded = SharedString::from(format!(
+            "icons/color/file_icons/folder_{icon_name}_open.svg"
+        ));
+        for directory_name in *directory_names {
+            icons.insert(
+                (*directory_name).to_string(),
+                DirectoryIcons {
+                    collapsed: Some(collapsed.clone()),
+                    expanded: Some(expanded.clone()),
+                },
+            );
+        }
+    }
+    icons
+}
+
 static DEFAULT_ICON_THEME: LazyLock<Arc<IconTheme>> = LazyLock::new(|| {
     Arc::new(IconTheme {
         id: "zed".into(),
         name: DEFAULT_ICON_THEME_NAME.into(),
         appearance: Appearance::Dark,
         directory_icons: DirectoryIcons {
-            collapsed: Some("icons/file_icons/folder.svg".into()),
-            expanded: Some("icons/file_icons/folder_open.svg".into()),
+            collapsed: Some("icons/color/file_icons/folder.svg".into()),
+            expanded: Some("icons/color/file_icons/folder_open.svg".into()),
         },
-        named_directory_icons: HashMap::default(),
+        named_directory_icons: named_directory_icons(),
         chevron_icons: ChevronIcons {
             collapsed: Some("icons/file_icons/chevron_right.svg".into()),
             expanded: Some("icons/file_icons/chevron_down.svg".into()),
@@ -441,4 +551,72 @@ static DEFAULT_ICON_THEME: LazyLock<Arc<IconTheme>> = LazyLock::new(|| {
 /// Returns the default icon theme.
 pub fn default_icon_theme() -> Arc<IconTheme> {
     DEFAULT_ICON_THEME.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn default_icon_theme_assets_exist_and_are_colored() {
+        let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let theme = default_icon_theme();
+        let mut paths = Vec::new();
+        if let Some(path) = &theme.directory_icons.collapsed {
+            paths.push(path.clone());
+        }
+        if let Some(path) = &theme.directory_icons.expanded {
+            paths.push(path.clone());
+        }
+        for directories in theme.named_directory_icons.values() {
+            if let Some(path) = &directories.collapsed {
+                paths.push(path.clone());
+            }
+            if let Some(path) = &directories.expanded {
+                paths.push(path.clone());
+            }
+        }
+        for definition in theme.file_icons.values() {
+            paths.push(definition.path.clone());
+        }
+
+        for path in paths {
+            assert!(
+                path.starts_with("icons/color/"),
+                "default icon theme should use a colored asset, got {path}"
+            );
+            let asset = assets.join(path.as_ref());
+            let contents = std::fs::read_to_string(&asset)
+                .unwrap_or_else(|error| panic!("failed to read {asset:?}: {error}"));
+            assert!(
+                contents.trim_start().starts_with("<svg"),
+                "{asset:?} is not an SVG asset"
+            );
+        }
+        assert!(theme.file_icons.contains_key("default"));
+        assert!(theme.file_icons.contains_key("npm"));
+        assert!(theme.file_icons.contains_key("powershell"));
+        assert!(theme.named_directory_icons.contains_key("src"));
+        assert!(theme.named_directory_icons.contains_key("tests"));
+    }
+
+    #[test]
+    fn default_icon_theme_associations_resolve_to_defined_icons() {
+        let theme = default_icon_theme();
+        let mut seen = std::collections::HashSet::new();
+        for (key, path) in FILE_ICONS {
+            assert!(seen.insert(*key), "duplicate file icon key: {key}");
+            assert!(path.starts_with("icons/color/file_icons/"));
+        }
+        for (key, _) in FILE_STEMS_BY_ICON_KEY
+            .iter()
+            .chain(FILE_SUFFIXES_BY_ICON_KEY.iter())
+        {
+            assert!(
+                theme.file_icons.contains_key(*key),
+                "association references missing file icon key: {key}"
+            );
+        }
+    }
 }

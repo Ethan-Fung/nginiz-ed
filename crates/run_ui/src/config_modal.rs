@@ -21,6 +21,10 @@ use workspace::{ModalView, Workspace};
 
 use crate::RunService;
 use crate::model::{LaunchMode, NpmPackageManager, RunType};
+use crate::run_icons::{
+    RUN_TYPE_ENTRY_ICON_SIDE, RUN_TYPE_GROUP_ICON_SIDE, RUN_TYPE_MENU_ICON_SIDE, icon_size,
+    type_icon, type_icon_path,
+};
 
 pub struct RunConfigForm {
     load_error: Option<SharedString>,
@@ -532,14 +536,6 @@ pub(crate) fn next_selection_after_delete(kinds: &[RunType], removed_index: usiz
         0
     } else {
         remaining_order[position.min(remaining_order.len() - 1)]
-    }
-}
-
-fn run_type_icon(kind: RunType) -> IconName {
-    match kind {
-        RunType::Command => IconName::RunCommand,
-        RunType::Npm => IconName::RunNpm,
-        RunType::SpringBoot => IconName::RunSpringBoot,
     }
 }
 
@@ -1258,7 +1254,7 @@ impl Render for RunConfigForm {
                         .gap_2()
                         .px_2()
                         .py_1()
-                        .child(Icon::new(run_type_icon(kind)).size(IconSize::Small))
+                        .child(type_icon(kind, RUN_TYPE_GROUP_ICON_SIDE))
                         .child(Label::new(kind.label()).size(LabelSize::Small)),
                 );
                 for index in indices {
@@ -1272,7 +1268,6 @@ impl Render for RunConfigForm {
                     let selected_background = cx.theme().colors().element_selected;
                     let hover_background = cx.theme().colors().element_hover;
                     let is_selected = index == selected;
-                    let icon = run_type_icon(entry.kind);
                     entry_list = entry_list.child(
                         h_flex()
                             .id(SharedString::from(format!("run-config-entry-{index}")))
@@ -1285,7 +1280,7 @@ impl Render for RunConfigForm {
                             .cursor_pointer()
                             .when(is_selected, |this| this.bg(selected_background))
                             .hover(move |this| this.bg(hover_background))
-                            .child(Icon::new(icon).size(IconSize::XSmall))
+                            .child(type_icon(entry.kind, RUN_TYPE_ENTRY_ICON_SIDE))
                             .child(Label::new(name).size(LabelSize::Small))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.selected = index;
@@ -1326,7 +1321,8 @@ impl Render for RunConfigForm {
                                     "Add {kind}",
                                     kind = kind.label()
                                 ))
-                                .icon(run_type_icon(kind))
+                                .custom_icon_path(type_icon_path(kind))
+                                .icon_size(icon_size(RUN_TYPE_MENU_ICON_SIDE))
                                 .handler(move |window, cx| {
                                     entity.update(cx, |this, cx| {
                                         this.add_entry(kind, window, cx);

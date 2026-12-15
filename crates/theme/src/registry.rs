@@ -303,18 +303,42 @@ impl ThemeRegistry {
             let mut file_suffixes = default_icon_theme.file_suffixes.clone();
             file_suffixes.extend(icon_theme.file_suffixes);
 
-            let mut named_directory_icons = default_icon_theme.named_directory_icons.clone();
-            named_directory_icons.extend(icon_theme.named_directory_icons.into_iter().map(
-                |(key, value)| {
-                    (
-                        key,
-                        DirectoryIcons {
-                            collapsed: value.collapsed.map(resolve_icon_path),
-                            expanded: value.expanded.map(resolve_icon_path),
-                        },
-                    )
-                },
-            ));
+            // The built-in named folders are a colored default, not a fallback for
+            // third-party themes. Keep an external theme's generic folders for names
+            // it does not override itself.
+            let fallback_directory_icons = DirectoryIcons {
+                collapsed: icon_theme
+                    .directory_icons
+                    .collapsed
+                    .as_ref()
+                    .map(|path| resolve_icon_path(path.clone())),
+                expanded: icon_theme
+                    .directory_icons
+                    .expanded
+                    .as_ref()
+                    .map(|path| resolve_icon_path(path.clone())),
+            };
+            let mut named_directory_icons: HashMap<String, DirectoryIcons> = default_icon_theme
+                .named_directory_icons
+                .keys()
+                .map(|name| (name.clone(), fallback_directory_icons.clone()))
+                .collect();
+            for (name, icons) in icon_theme.named_directory_icons {
+                let fallback = named_directory_icons
+                    .get(&name)
+                    .cloned()
+                    .unwrap_or_else(|| fallback_directory_icons.clone());
+                named_directory_icons.insert(
+                    name,
+                    DirectoryIcons {
+                        collapsed: icons
+                            .collapsed
+                            .map(resolve_icon_path)
+                            .or(fallback.collapsed),
+                        expanded: icons.expanded.map(resolve_icon_path).or(fallback.expanded),
+                    },
+                );
+            }
 
             let icon_theme = IconTheme {
                 id: uuid::Uuid::new_v4().to_string(),

@@ -19,6 +19,7 @@ pub struct IconButton {
     base: ButtonLike,
     shape: IconButtonShape,
     icon: IconName,
+    polychrome_icon: Option<SharedString>,
     icon_size: IconSize,
     icon_color: Color,
     hover_color: Option<Color>,
@@ -36,6 +37,7 @@ impl IconButton {
             base: ButtonLike::new(id),
             shape: IconButtonShape::Wide,
             icon,
+            polychrome_icon: None,
             icon_size: IconSize::default(),
             icon_color: Color::Default,
             hover_color: None,
@@ -84,6 +86,14 @@ impl IconButton {
 
     pub fn icon_size(mut self, icon_size: IconSize) -> Self {
         self.icon_size = icon_size;
+        self
+    }
+
+    /// Draw an embedded polychrome icon from `assets/` instead of the monochrome [`IconName`].
+    ///
+    /// The original `IconName` is still used for the debug selector and accessibility metadata.
+    pub fn polychrome_icon(mut self, path: impl Into<SharedString>) -> Self {
+        self.polychrome_icon = Some(path.into());
         self
     }
 
@@ -276,10 +286,16 @@ impl RenderOnce for IconButton {
             .filter(|_| !is_disabled && !is_selected)
             .map(|color| Color::Custom(color.color(cx).opacity(self.alpha.unwrap_or(1.0))));
 
-        let icon_element = Icon::new(icon)
-            .size(self.icon_size)
-            .color(icon_color)
-            .group_hover_color(hover_color);
+        let icon_element = if let Some(path) = self.polychrome_icon {
+            Icon::from_path(path)
+                .size(self.icon_size)
+                .opacity(if is_disabled { 0.38 } else { 1.0 })
+        } else {
+            Icon::new(icon)
+                .size(self.icon_size)
+                .color(icon_color)
+                .group_hover_color(hover_color)
+        };
 
         self.base
             .map(|this| match self.shape {
