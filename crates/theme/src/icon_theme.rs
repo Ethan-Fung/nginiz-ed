@@ -460,7 +460,7 @@ fn icon_keys_by_association(
 }
 
 /// The name of the default icon theme.
-pub const DEFAULT_ICON_THEME_NAME: &str = "Zed (Default)";
+pub const DEFAULT_ICON_THEME_NAME: &str = "IntelliJ Icons";
 
 const NAMED_DIRECTORIES: &[(&str, &[&str])] = &[
     ("src", &["src"]),
@@ -502,18 +502,13 @@ const NAMED_DIRECTORIES: &[(&str, &[&str])] = &[
 
 fn named_directory_icons() -> HashMap<String, DirectoryIcons> {
     let mut icons = HashMap::default();
-    for (icon_name, directory_names) in NAMED_DIRECTORIES {
-        let collapsed =
-            SharedString::from(format!("icons/color/file_icons/folder_{icon_name}.svg"));
-        let expanded = SharedString::from(format!(
-            "icons/color/file_icons/folder_{icon_name}_open.svg"
-        ));
+    for (_, directory_names) in NAMED_DIRECTORIES {
         for directory_name in *directory_names {
             icons.insert(
                 (*directory_name).to_string(),
                 DirectoryIcons {
-                    collapsed: Some(collapsed.clone()),
-                    expanded: Some(expanded.clone()),
+                    collapsed: Some("icons/folder.svg".into()),
+                    expanded: Some("icons/folder_open.svg".into()),
                 },
             );
         }
@@ -523,17 +518,17 @@ fn named_directory_icons() -> HashMap<String, DirectoryIcons> {
 
 static DEFAULT_ICON_THEME: LazyLock<Arc<IconTheme>> = LazyLock::new(|| {
     Arc::new(IconTheme {
-        id: "zed".into(),
+        id: "intellij".into(),
         name: DEFAULT_ICON_THEME_NAME.into(),
         appearance: Appearance::Dark,
         directory_icons: DirectoryIcons {
-            collapsed: Some("icons/color/file_icons/folder.svg".into()),
-            expanded: Some("icons/color/file_icons/folder_open.svg".into()),
+            collapsed: Some("icons/folder.svg".into()),
+            expanded: Some("icons/folder_open.svg".into()),
         },
         named_directory_icons: named_directory_icons(),
         chevron_icons: ChevronIcons {
-            collapsed: Some("icons/file_icons/chevron_right.svg".into()),
-            expanded: Some("icons/file_icons/chevron_down.svg".into()),
+            collapsed: Some("icons/chevron_right.svg".into()),
+            expanded: Some("icons/chevron_down.svg".into()),
         },
         file_stems: icon_keys_by_association(FILE_STEMS_BY_ICON_KEY),
         file_suffixes: icon_keys_by_association(FILE_SUFFIXES_BY_ICON_KEY),
@@ -559,41 +554,57 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn default_icon_theme_assets_exist_and_are_colored() {
+    fn default_icon_theme_assets_exist_and_use_site_maps() {
         let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let theme = default_icon_theme();
-        let mut paths = Vec::new();
+        let mut tinted_paths = Vec::new();
         if let Some(path) = &theme.directory_icons.collapsed {
-            paths.push(path.clone());
+            tinted_paths.push(path.clone());
         }
         if let Some(path) = &theme.directory_icons.expanded {
-            paths.push(path.clone());
+            tinted_paths.push(path.clone());
         }
         for directories in theme.named_directory_icons.values() {
             if let Some(path) = &directories.collapsed {
-                paths.push(path.clone());
+                tinted_paths.push(path.clone());
             }
             if let Some(path) = &directories.expanded {
-                paths.push(path.clone());
+                tinted_paths.push(path.clone());
             }
         }
-        for definition in theme.file_icons.values() {
-            paths.push(definition.path.clone());
+        if let Some(path) = &theme.chevron_icons.collapsed {
+            tinted_paths.push(path.clone());
         }
-
-        for path in paths {
+        if let Some(path) = &theme.chevron_icons.expanded {
+            tinted_paths.push(path.clone());
+        }
+        for path in tinted_paths {
             assert!(
-                path.starts_with("icons/color/"),
-                "default icon theme should use a colored asset, got {path}"
+                path.starts_with("icons/") && !path.starts_with("icons/color/"),
+                "folders and chevrons should use tinted site icons, got {path}"
             );
             let asset = assets.join(path.as_ref());
             let contents = std::fs::read_to_string(&asset)
                 .unwrap_or_else(|error| panic!("failed to read {asset:?}: {error}"));
-            assert!(
-                contents.trim_start().starts_with("<svg"),
-                "{asset:?} is not an SVG asset"
-            );
+            assert!(contents.contains("<svg"), "{asset:?} is not an SVG asset");
         }
+
+        let mut colored_paths = Vec::new();
+        for definition in theme.file_icons.values() {
+            colored_paths.push(definition.path.clone());
+        }
+        for path in colored_paths {
+            assert!(
+                path.starts_with("icons/color/"),
+                "file type icons should use the polychrome site channel, got {path}"
+            );
+            let asset = assets.join(path.as_ref());
+            let contents = std::fs::read_to_string(&asset)
+                .unwrap_or_else(|error| panic!("failed to read {asset:?}: {error}"));
+            assert!(contents.contains("<svg"), "{asset:?} is not an SVG asset");
+        }
+        assert_eq!(theme.name.as_ref(), "IntelliJ Icons");
+        assert_eq!(theme.id, "intellij");
         assert!(theme.file_icons.contains_key("default"));
         assert!(theme.file_icons.contains_key("npm"));
         assert!(theme.file_icons.contains_key("powershell"));

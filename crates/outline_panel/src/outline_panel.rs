@@ -47,9 +47,9 @@ use settings::{Settings, SettingsStore};
 use theme::{GlobalTheme, SyntaxTheme};
 use theme_settings::ThemeSettings;
 use ui::{
-    ContextMenu, FluentBuilder, HighlightedLabel, IconButton, IconButtonShape, IndentGuideColors,
-    IndentGuideLayout, KeyBinding, ListItem, ScrollAxes, Scrollbars, Tab, Tooltip, WithScrollbar,
-    prelude::*,
+    ContextMenu, FluentBuilder, HierarchyIcon, HighlightedLabel, IconButton, IconButtonShape,
+    IndentGuideColors, IndentGuideLayout, KeyBinding, ListItem, ScrollAxes, Scrollbars, Tab,
+    Tooltip, WithScrollbar, prelude::*,
 };
 use util::{RangeExt, ResultExt, TryFutureExt, debug_panic, rel_path::RelPath};
 use workspace::{
@@ -1817,7 +1817,10 @@ impl OutlinePanel {
                     menu.action(i18n::tr!("Fold Directory"), Box::new(FoldDirectory))
                 })
                 .separator()
-                .action(i18n::tr!("Copy Path"), Box::new(zed_actions::workspace::CopyPath))
+                .action(
+                    i18n::tr!("Copy Path"),
+                    Box::new(zed_actions::workspace::CopyPath),
+                )
                 .action(
                     i18n::tr!("Copy Relative Path"),
                     Box::new(zed_actions::workspace::CopyRelativePath),
@@ -2616,8 +2619,10 @@ impl OutlinePanel {
                 let color =
                     entry_git_aware_label_color(entry.git_summary, entry.is_ignored, is_active);
                 let icon = if settings.file_icons {
-                    FileIcons::get_icon(Path::new(&name), cx)
-                        .map(|icon_path| Icon::from_path(icon_path).color(color).into_any_element())
+                    FileIcons::get_icon(Path::new(&name), cx).map(|icon_path| {
+                        HierarchyIcon::new(Icon::from_path(icon_path).color(color))
+                            .into_any_element()
+                    })
                 } else {
                     None
                 };
@@ -2690,7 +2695,7 @@ impl OutlinePanel {
                                 None
                             }
                             .map(Icon::from_path)
-                            .map(|icon| icon.color(color).into_any_element());
+                            .map(|icon| HierarchyIcon::new(icon.color(color)).into_any_element());
                             (icon, name)
                         }
                         None => (None, "Untitled".to_string()),
@@ -2967,7 +2972,7 @@ impl OutlinePanel {
         });
         let icon = indicators
             .icon
-            .map(|path| Icon::from_path(path).color(color).into_any_element());
+            .map(|path| HierarchyIcon::new(Icon::from_path(path).color(color)).into_any_element());
         let (leading, trailing) = if file_icons || indicator == FolderIndicator::Both {
             (
                 chevron.unwrap_or_else(empty_icon),

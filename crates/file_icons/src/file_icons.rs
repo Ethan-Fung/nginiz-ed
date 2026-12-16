@@ -222,27 +222,21 @@ mod tests {
             assert_eq!(icon_only.chevron, None);
             assert_eq!(
                 icon_only.icon,
-                Some("icons/color/file_icons/folder.svg".into()),
+                Some("icons/folder.svg".into()),
                 "`icon` should draw the folder icon and no chevron"
             );
 
             let chevron_only =
                 FileIcons::get_folder_indicators(FolderIndicator::Chevron, false, &path, cx);
-            assert_eq!(
-                chevron_only.chevron,
-                Some("icons/file_icons/chevron_right.svg".into())
-            );
+            assert_eq!(chevron_only.chevron, Some("icons/chevron_right.svg".into()));
             assert_eq!(
                 chevron_only.icon, None,
                 "`chevron` should draw the chevron and no folder icon"
             );
 
             let both = FileIcons::get_folder_indicators(FolderIndicator::Both, false, &path, cx);
-            assert_eq!(
-                both.chevron,
-                Some("icons/file_icons/chevron_right.svg".into())
-            );
-            assert_eq!(both.icon, Some("icons/color/file_icons/folder.svg".into()));
+            assert_eq!(both.chevron, Some("icons/chevron_right.svg".into()));
+            assert_eq!(both.icon, Some("icons/folder.svg".into()));
         });
     }
 
@@ -257,24 +251,12 @@ mod tests {
         cx.update(|cx| {
             let collapsed =
                 FileIcons::get_folder_indicators(FolderIndicator::Both, false, &path, cx);
-            assert_eq!(
-                collapsed.chevron,
-                Some("icons/file_icons/chevron_right.svg".into())
-            );
-            assert_eq!(
-                collapsed.icon,
-                Some("icons/color/file_icons/folder.svg".into())
-            );
+            assert_eq!(collapsed.chevron, Some("icons/chevron_right.svg".into()));
+            assert_eq!(collapsed.icon, Some("icons/folder.svg".into()));
 
             let expanded = FileIcons::get_folder_indicators(FolderIndicator::Both, true, &path, cx);
-            assert_eq!(
-                expanded.chevron,
-                Some("icons/file_icons/chevron_down.svg".into())
-            );
-            assert_eq!(
-                expanded.icon,
-                Some("icons/color/file_icons/folder_open.svg".into())
-            );
+            assert_eq!(expanded.chevron, Some("icons/chevron_down.svg".into()));
+            assert_eq!(expanded.icon, Some("icons/folder_open.svg".into()));
         });
     }
 
@@ -320,7 +302,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_named_directories_use_colored_icons(cx: &mut gpui::TestAppContext) {
+    fn test_named_directories_use_site_folder_icons(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             theme::init(theme::LoadThemes::JustBase, cx);
         });
@@ -330,19 +312,16 @@ mod tests {
                 FileIcons::get_folder_icon(false, "web/src".as_ref(), cx).expect("src icon");
             let expanded =
                 FileIcons::get_folder_icon(true, "web/src".as_ref(), cx).expect("open src icon");
-            assert_eq!(collapsed.as_ref(), "icons/color/file_icons/folder_src.svg");
-            assert_eq!(
-                expanded.as_ref(),
-                "icons/color/file_icons/folder_src_open.svg"
-            );
+            assert_eq!(collapsed.as_ref(), "icons/folder.svg");
+            assert_eq!(expanded.as_ref(), "icons/folder_open.svg");
 
             assert_eq!(
                 FileIcons::get_folder_icon(false, "web/tests".as_ref(), cx).as_deref(),
-                Some("icons/color/file_icons/folder_test.svg")
+                Some("icons/folder.svg")
             );
             assert_eq!(
                 FileIcons::get_folder_icon(false, "plain-directory".as_ref(), cx).as_deref(),
-                Some("icons/color/file_icons/folder.svg")
+                Some("icons/folder.svg")
             );
         });
     }

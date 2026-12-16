@@ -9,22 +9,35 @@ skinparam rectangle {
 }
 skinparam ArrowColor #475569
 
-title 彩色图标的资产来源与渲染链路
+title 全量图标的来源分流、渲染通道与尺寸规范
 
-rectangle "彩色 SVG 资源\nassets/icons/color/**" as Assets
-rectangle "theme 默认图标主题\nFILE_ICONS\nnamed_directory_icons" as Theme
-rectangle "file_icons::FileIcons\n按文件名/后缀解析图标路径" as Resolver
-rectangle "ui::Icon::from_path\nicons/color/ 前缀 → 图片渲染" as IconApi
-rectangle "GPUI ImageAssetLoader\nresvg 按原始颜色栅格化" as Renderer
-rectangle "项目树\n文件/文件夹 20px" as Tree
-rectangle "运行配置对话框\n类型徽标 18–20px" as Dialog
-rectangle "标题栏与运行窗口\n类型图标 + 动作图标" as Run
+rectangle "IntelliJ Platform Icons 站点\n静态 SVG 快照（暗/亮变体）" as Site
+rectangle "assets/icons/intellij/manifest.json\n来源 URL · 哈希 · 许可头 · 变体 · 缺口" as Manifest
+rectangle "单色可着色根资源\nicons/<stem>.svg\nTinted：svg() + 主题前景色" as Tinted
+rectangle "彩色语义资源\nicons/color/**\nPolychrome：原色 + 外观选变体" as Poly
+rectangle "内置文件图标主题 IntelliJ Icons（默认）\n文件 / 文件夹 / 命名目录 / 展开态" as FileTheme
+rectangle "theme::FileIcons\ntheme 解析 + 外部主题覆盖/回退" as FileResolver
+rectangle "ui::IconName 内置角色表\n通用动作 / 状态 / 运行 / AI 等非文件角色" as Names
+rectangle "ui::Icon\nIcon::new(IconName) / Icon::from_path" as Icon
+rectangle "GPUI 渲染\nsvg() 蒙版着色 / resvg 保留原色" as Renderer
+rectangle "ui::HierarchyIcon\n20×20 槽位 + 居中 16×16 画布（每侧 2px）" as Hierarchy
+rectangle "ui::IconButton\n32×32 外框 + 24×24 画布 + 每侧 4px" as Button
+rectangle "目录层级内容图标\n项目树含拖拽 · Outline · Git 变更树 · 分组搜索" as TreeUsers
+rectangle "纯图标按钮\n标题栏 · 工具窗口切换 · 面板工具条 · 对话框 · 列表 · 搜索 · 通知" as ButtonUsers
 
-Assets --> Theme
-Theme --> Resolver
-Resolver --> IconApi
-IconApi --> Renderer
-Renderer --> Tree
-Renderer --> Dialog
-Renderer --> Run
+Site --> Manifest : 下载快照与来源登记
+Manifest --> Tinted
+Manifest --> Poly
+Poly --> FileTheme : 默认主题映射
+FileTheme --> FileResolver
+FileResolver --> Icon : 文件类路径
+Manifest --> Names : 非文件角色选型/兜底
+Names --> Icon : 单色 / 彩色角色
+Tinted --> Renderer : 蒙版着色
+Poly --> Renderer : 原色栅格化
+Icon --> Renderer
+Renderer --> Hierarchy : 单色/彩色图形 16px
+Renderer --> Button : 单色/彩色图形 24px
+Hierarchy --> TreeUsers
+Button --> ButtonUsers
 @enduml

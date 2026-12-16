@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none"><path stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.2" d="M4 6a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM4 6v7M12 13a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM10 6.5l-2-2 2-2"/><path stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.2" d="M8.5 4.389h2.357c.303 0 .594.117.808.325.215.209.335.491.335.786V10"/></svg>
+<!-- Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license. -->
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<circle cx="3.75" cy="12" r="2" stroke="#CED0D6"/>
+<circle cx="3.75" cy="4" r="2" stroke="#CED0D6"/>
+<path d="M3.75 6L3.75 10" stroke="#CED0D6"/>
+<circle cx="12.25" cy="12" r="2" stroke="#CED0D6"/>
+<path d="M12.25 10L12.25 5.6C12.25 4.71634 11.5337 4 10.65 4L8 4" stroke="#CED0D6"/>
+<path d="M9.75 6L7.75 4L9.75 2" stroke="#CED0D6" stroke-linecap="round"/>
+</svg>

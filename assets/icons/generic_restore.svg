@@ -1,4 +1,4 @@
+<!-- Copyright 2000-2022 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license. -->
 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M9.5 6.5H3.5V12.5H9.5V6.5Z" stroke="#DCE0E5" stroke-width="1.2"/>
-<path d="M10 8.5H12.5V3.5H7.5V6" stroke="#DCE0E5" stroke-width="1.2"/>
+<rect x="3.5" y="3.5" width="9" height="9" stroke="#CED0D6"/>
 </svg>

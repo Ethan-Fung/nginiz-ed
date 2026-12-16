@@ -60,9 +60,10 @@ use std::{
 use svg_preview::svg_preview_view::SvgPreviewView;
 use theme_settings::ThemeSettings;
 use ui::{
-    ContextMenu, DecoratedIcon, IconDecoration, IconDecorationKind, IndentGuideColors,
-    IndentGuideLayout, Indicator, KeyBinding, ListItem, ListItemSpacing, ProjectEmptyState,
-    ScrollAxes, ScrollableHandle, Scrollbars, StickyCandidate, Tooltip, WithScrollbar, prelude::*,
+    ContextMenu, DecoratedIcon, HierarchyIcon, IconDecoration, IconDecorationKind,
+    IndentGuideColors, IndentGuideLayout, Indicator, KeyBinding, ListItem, ListItemSpacing,
+    ProjectEmptyState, ScrollAxes, ScrollableHandle, Scrollbars, StickyCandidate, Tooltip,
+    WithScrollbar, prelude::*,
 };
 use util::{
     ResultExt, TryFutureExt,
@@ -1244,7 +1245,10 @@ impl ProjectPanel {
                 menu.context(self.focus_handle.clone()).map(|menu| {
                     if is_read_only {
                         menu.when(is_markdown, |menu| {
-                            menu.action(i18n::tr!("Open Markdown Preview"), Box::new(OpenMarkdownPreview))
+                            menu.action(
+                                i18n::tr!("Open Markdown Preview"),
+                                Box::new(OpenMarkdownPreview),
+                            )
                         })
                         .when(is_svg, |menu| {
                             menu.action(i18n::tr!("Open SVG Preview"), Box::new(OpenSvgPreview))
@@ -1263,47 +1267,75 @@ impl ProjectPanel {
                                 )
                             })
                             .when(is_local, |menu| {
-                                menu.action(i18n::tr!("Open in Default App"), Box::new(OpenWithSystem))
+                                menu.action(
+                                    i18n::tr!("Open in Default App"),
+                                    Box::new(OpenWithSystem),
+                                )
                             })
                             .action(i18n::tr!("Open in Terminal"), Box::new(OpenInTerminal))
                             .when(is_markdown, |menu| {
-                                menu.action(i18n::tr!("Open Markdown Preview"), Box::new(OpenMarkdownPreview))
+                                menu.action(
+                                    i18n::tr!("Open Markdown Preview"),
+                                    Box::new(OpenMarkdownPreview),
+                                )
                             })
                             .when(is_svg, |menu| {
                                 menu.action(i18n::tr!("Open SVG Preview"), Box::new(OpenSvgPreview))
                             })
                             .when(is_dir, |menu| {
-                                menu.separator()
-                                    .action(i18n::tr!("Find in Folder…"), Box::new(NewSearchInDirectory))
+                                menu.separator().action(
+                                    i18n::tr!("Find in Folder…"),
+                                    Box::new(NewSearchInDirectory),
+                                )
                             })
                             .when(is_unfoldable, |menu| {
-                                menu.action(i18n::tr!("Unfold Directory"), Box::new(UnfoldDirectory))
+                                menu.action(
+                                    i18n::tr!("Unfold Directory"),
+                                    Box::new(UnfoldDirectory),
+                                )
                             })
                             .when(is_foldable, |menu| {
                                 menu.action(i18n::tr!("Fold Directory"), Box::new(FoldDirectory))
                             })
                             .when(should_show_compare, |menu| {
-                                menu.separator()
-                                    .action(i18n::tr!("Compare Marked Files"), Box::new(CompareMarkedFiles))
+                                menu.separator().action(
+                                    i18n::tr!("Compare Marked Files"),
+                                    Box::new(CompareMarkedFiles),
+                                )
                             })
                             .separator()
                             .action(i18n::tr!("Cut"), Box::new(Cut))
                             .action(i18n::tr!("Copy"), Box::new(Copy))
                             .action(i18n::tr!("Duplicate"), Box::new(Duplicate))
-                            .action_disabled_when(!has_pasteable_content, i18n::tr!("Paste"), Box::new(Paste))
+                            .action_disabled_when(
+                                !has_pasteable_content,
+                                i18n::tr!("Paste"),
+                                Box::new(Paste),
+                            )
                             .when(!is_collab, |menu| {
                                 let can_undo = self.undo_manager.can_undo();
                                 let can_redo = self.undo_manager.can_redo();
 
-                                menu.action_disabled_when(!can_undo, i18n::tr!("Undo"), Box::new(Undo))
-                                    .action_disabled_when(!can_redo, i18n::tr!("Redo"), Box::new(Redo))
+                                menu.action_disabled_when(
+                                    !can_undo,
+                                    i18n::tr!("Undo"),
+                                    Box::new(Undo),
+                                )
+                                .action_disabled_when(
+                                    !can_redo,
+                                    i18n::tr!("Redo"),
+                                    Box::new(Redo),
+                                )
                             })
                             .when(is_remote, |menu| {
                                 menu.separator()
                                     .action(i18n::tr!("Download..."), Box::new(DownloadFromRemote))
                             })
                             .separator()
-                            .action(i18n::tr!("Copy Path"), Box::new(zed_actions::workspace::CopyPath))
+                            .action(
+                                i18n::tr!("Copy Path"),
+                                Box::new(zed_actions::workspace::CopyPath),
+                            )
                             .action(
                                 i18n::tr!("Copy Relative Path"),
                                 Box::new(zed_actions::workspace::CopyRelativePath),
@@ -1316,13 +1348,19 @@ impl ProjectPanel {
                                             Box::new(git::RestoreFile { skip_prompt: false }),
                                         )
                                     })
-                                    .action(i18n::tr!("Add to .gitignore"), Box::new(git::AddToGitignore))
+                                    .action(
+                                        i18n::tr!("Add to .gitignore"),
+                                        Box::new(git::AddToGitignore),
+                                    )
                                     .action(
                                         i18n::tr!("Add to .git/info/exclude"),
                                         Box::new(git::AddToGitInfoExclude),
                                     )
                                     .when(has_history, |menu| {
-                                        menu.action(i18n::tr!("View History"), Box::new(git::FileHistory))
+                                        menu.action(
+                                            i18n::tr!("View History"),
+                                            Box::new(git::FileHistory),
+                                        )
                                     })
                                     .when(!is_dir, |menu| {
                                         menu.action(
@@ -1336,13 +1374,20 @@ impl ProjectPanel {
                                     })
                             })
                             .when(!should_hide_rename, |menu| {
-                                menu.separator().action(i18n::tr!("Rename"), Box::new(Rename))
+                                menu.separator()
+                                    .action(i18n::tr!("Rename"), Box::new(Rename))
                             })
                             .when(!is_root && !is_collab, |menu| {
-                                menu.action(i18n::tr!("Trash"), Box::new(Trash { skip_prompt: false }))
+                                menu.action(
+                                    i18n::tr!("Trash"),
+                                    Box::new(Trash { skip_prompt: false }),
+                                )
                             })
                             .when(!is_root, |menu| {
-                                menu.action(i18n::tr!("Delete"), Box::new(Delete { skip_prompt: false }))
+                                menu.action(
+                                    i18n::tr!("Delete"),
+                                    Box::new(Delete { skip_prompt: false }),
+                                )
                             })
                             .when(!is_collab && is_root, |menu| {
                                 menu.separator()
@@ -1350,11 +1395,17 @@ impl ProjectPanel {
                                         i18n::tr!("Add Folders to Project…"),
                                         Box::new(workspace::AddFolderToProject),
                                     )
-                                    .action(i18n::tr!("Remove from Project"), Box::new(RemoveFromProject))
+                                    .action(
+                                        i18n::tr!("Remove from Project"),
+                                        Box::new(RemoveFromProject),
+                                    )
                             })
                             .when(is_dir && !is_root, |menu| {
                                 menu.separator()
-                                    .action(i18n::tr!("Expand All"), Box::new(ExpandSelectedEntryAndChildren))
+                                    .action(
+                                        i18n::tr!("Expand All"),
+                                        Box::new(ExpandSelectedEntryAndChildren),
+                                    )
                                     .action(
                                         i18n::tr!("Collapse All"),
                                         Box::new(CollapseSelectedEntryAndChildren),
@@ -6774,44 +6825,45 @@ impl ProjectPanel {
                         let decoration_color =
                             entry_diagnostic_aware_icon_decoration_and_color(diagnostic_severity)
                                 .map(|(_, color)| color);
-                        let decorated = |glyph: SharedString,
-                                         decoration_kind: IconDecorationKind,
-                                         color: Color,
-                                         glyph_size: IconSize| {
-                            DecoratedIcon::new(
-                                Icon::from_path(glyph)
-                                    .size(glyph_size)
-                                    .color(Color::Muted),
-                                Some(
-                                    IconDecoration::new(decoration_kind, bg_color, cx)
-                                        .group_name(Some(GROUP_NAME.into()))
-                                        .knockout_hover_color(bg_hover_color)
-                                        .color(color.color(cx))
-                                        .position(Point {
-                                            x: px(-2.),
-                                            y: px(-2.),
-                                        }),
-                                ),
-                            )
-                            .into_any_element()
-                        };
+                        let decorated =
+                            |glyph: SharedString,
+                             decoration_kind: IconDecorationKind,
+                             color: Color,
+                             glyph_size: IconSize| {
+                                DecoratedIcon::new(
+                                    Icon::from_path(glyph).size(glyph_size).color(Color::Muted),
+                                    Some(
+                                        IconDecoration::new(decoration_kind, bg_color, cx)
+                                            .group_name(Some(GROUP_NAME.into()))
+                                            .knockout_hover_color(bg_hover_color)
+                                            .color(color.color(cx))
+                                            .position(Point {
+                                                x: px(-2.),
+                                                y: px(-2.),
+                                            }),
+                                    ),
+                                )
+                                .into_any_element()
+                            };
 
                         let icon_slot = if let Some(icon) = &icon {
                             Some(match diagnostic_mark.zip(decoration_color) {
-                                Some((DiagnosticMark::OnIcon(decoration_kind), color)) => {
-                                    div().child(decorated(
+                                Some((DiagnosticMark::OnIcon(decoration_kind), color)) => div()
+                                    .size(icon_size.rems())
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(decorated(
                                         icon.clone(),
                                         decoration_kind,
                                         color,
-                                        icon_size,
+                                        IconSize::Medium,
                                     ))
-                                }
-                                _ => h_flex()
-                                    .child(
-                                        Icon::from_path(icon.to_string())
-                                            .size(icon_size)
-                                            .color(Color::Muted),
-                                    ),
+                                    .into_any_element(),
+                                _ => HierarchyIcon::new(
+                                    Icon::from_path(icon.to_string()).color(Color::Muted),
+                                )
+                                .into_any_element(),
                             })
                         } else if let Some(DiagnosticMark::Standalone(icon_name)) = diagnostic_mark
                         {
@@ -6821,7 +6873,8 @@ impl ProjectPanel {
                             Some(
                                 h_flex()
                                     .size(icon_size.rems())
-                                    .child(Icon::new(icon_name).color(color).size(IconSize::Small)),
+                                    .child(Icon::new(icon_name).color(color).size(IconSize::Small))
+                                    .into_any_element(),
                             )
                         } else if chevron.is_some() {
                             // The chevron already fills this slot; a spacer would double its width.
@@ -6831,19 +6884,15 @@ impl ProjectPanel {
                                 h_flex()
                                     .size(icon_size.rems())
                                     .invisible()
-                                    .flex_none(),
+                                    .flex_none()
+                                    .into_any_element(),
                             )
                         };
 
                         let chevron =
                             chevron.map(|chevron| match diagnostic_mark.zip(decoration_color) {
                                 Some((DiagnosticMark::OnChevron(decoration_kind), color)) => {
-                                    decorated(
-                                        chevron,
-                                        decoration_kind,
-                                        color,
-                                        IconSize::Medium,
-                                    )
+                                    decorated(chevron, decoration_kind, color, IconSize::Medium)
                                 }
                                 _ => Icon::from_path(chevron)
                                     .size(IconSize::Medium)
@@ -8309,7 +8358,6 @@ impl Render for ProjectPanel {
 impl Render for DraggedProjectEntryView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui_font = ThemeSettings::get_global(cx).ui_font.clone();
-        let icon_size = project_panel_icon_size();
         h_flex()
             .font(ui_font)
             .pl(self.click_offset.x + px(12.))
@@ -8331,12 +8379,10 @@ impl Render for DraggedProjectEntryView {
                                 h_flex()
                                     .gap_0p5()
                                     .when_some(self.chevron.clone(), |this, chevron| {
-                                        this.child(
-                                            Icon::from_path(chevron).size(IconSize::Medium),
-                                        )
+                                        this.child(Icon::from_path(chevron).size(IconSize::Medium))
                                     })
                                     .when_some(self.icon.clone(), |this, icon| {
-                                        this.child(Icon::from_path(icon).size(icon_size))
+                                        this.child(HierarchyIcon::new(Icon::from_path(icon)))
                                     }),
                             )
                             .child(Label::new(self.filename.clone()))

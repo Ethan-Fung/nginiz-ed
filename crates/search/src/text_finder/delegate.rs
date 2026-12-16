@@ -45,8 +45,8 @@ use smol::future::yield_now;
 use text::Anchor;
 use theme_settings::ThemeSettings;
 use ui::{
-    Disclosure, Divider, FluentBuilder, ListItem, ListItemSpacing, Toggleable, Tooltip, prelude::*,
-    text_for_keystroke,
+    Disclosure, Divider, FluentBuilder, HierarchyIcon, ListItem, ListItemSpacing, Toggleable,
+    Tooltip, prelude::*, text_for_keystroke,
 };
 use util::ResultExt;
 use workspace::SplitDirection;
@@ -1095,11 +1095,7 @@ impl Delegate {
                     .file_icons
                     .then(|| FileIcons::get_icon(path.path.as_std_path(), cx))
                     .flatten()
-                    .map(|icon| {
-                        Icon::from_path(icon)
-                            .color(Color::Muted)
-                            .size(IconSize::Small)
-                    });
+                    .map(|icon| HierarchyIcon::new(Icon::from_path(icon).color(Color::Muted)));
                 let is_collapsed = self.collapsed_paths.contains(path);
                 let toggle_path = path.clone();
                 let tooltip_focus_handle = self.focus_handle.clone();
