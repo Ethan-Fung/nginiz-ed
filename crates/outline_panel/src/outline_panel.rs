@@ -5589,6 +5589,10 @@ fn file_name(path: &Path) -> String {
 }
 
 impl Panel for OutlinePanel {
+    fn panel_title(&self, _cx: &App) -> SharedString {
+        i18n::tr!("Outline Panel")
+    }
+
     fn activation_focus_handle(&self, cx: &App) -> FocusHandle {
         self.filter_editor.focus_handle(cx)
     }

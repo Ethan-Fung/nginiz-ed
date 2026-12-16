@@ -5111,6 +5111,60 @@ impl EventEmitter<PanelEvent> for AgentPanel {}
 impl EventEmitter<AgentPanelEvent> for AgentPanel {}
 
 impl Panel for AgentPanel {
+    fn panel_title(&self, _cx: &App) -> SharedString {
+        i18n::tr!("Agent Panel")
+    }
+
+    fn render_title_bar_actions(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let focus_handle = self.focus_handle(cx);
+        let mut actions = Vec::new();
+        if self.has_open_project(cx) {
+            let new_thread_menu_builder = self.new_thread_menu_builder(cx);
+            let new_thread_menu = PopoverMenu::new("new_thread_menu")
+                .trigger_with_tooltip(
+                    IconButton::new("new_thread_menu_btn", IconName::Plus)
+                        .icon_size(IconSize::Small),
+                    move |_window, cx| {
+                        Tooltip::for_action_in(
+                            i18n::tr!("New Thread…"),
+                            &ToggleNewThreadMenu,
+                            &focus_handle,
+                            cx,
+                        )
+                    },
+                )
+                .anchor(Anchor::TopRight)
+                .with_handle(self.new_thread_menu_handle.clone())
+                .menu(move |window, cx| new_thread_menu_builder(window, cx));
+            actions.push(new_thread_menu.into_any_element());
+        }
+        let is_full_screen = self.is_zoomed(window, cx);
+        let (icon_name, tooltip_text) = if is_full_screen {
+            (IconName::Minimize, "Disable Full Screen")
+        } else {
+            (IconName::Maximize, "Enable Full Screen")
+        };
+        actions.push(
+            IconButton::new("toggle-full-screen", icon_name)
+                .icon_size(IconSize::Small)
+                .toggle_state(is_full_screen)
+                .tooltip(move |_, cx| Tooltip::for_action(tooltip_text, &ToggleZoom, cx))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.toggle_zoom(&ToggleZoom, window, cx);
+                }))
+                .into_any_element(),
+        );
+        actions.push(
+            self.render_panel_options_menu(window, cx)
+                .into_any_element(),
+        );
+        actions
+    }
+
     fn persistent_name() -> &'static str {
         "AgentPanel"
     }
@@ -5956,28 +6010,14 @@ impl AgentPanel {
         })
     }
 
-    fn render_toolbar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn new_thread_menu_builder(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Rc<dyn Fn(&mut Window, &mut App) -> Option<Entity<ContextMenu>>> {
         let agent_server_store = self.project.read(cx).agent_server_store().clone();
-
         let focus_handle = self.focus_handle(cx);
-
-        let can_create_entries = self.has_open_project(cx);
         let supports_terminal = self.supports_terminal(cx);
         let showing_terminal = matches!(self.visible_surface(), VisibleSurface::Terminal(_));
-
-        let (selected_agent_custom_icon, selected_agent_label) = if showing_terminal {
-            (None, SharedString::from("Terminal"))
-        } else if let Agent::Custom { id, .. } = &self.selected_agent {
-            let store = agent_server_store.read(cx);
-            let icon = store.agent_icon(&id);
-
-            let label = store
-                .agent_display_name(&id)
-                .unwrap_or_else(|| self.selected_agent.label());
-            (icon, label)
-        } else {
-            (None, self.selected_agent.label())
-        };
 
         let new_thread_menu_builder: Rc<
             dyn Fn(&mut Window, &mut App) -> Option<Entity<ContextMenu>>,
@@ -6165,6 +6205,27 @@ impl AgentPanel {
                 }))
             })
         };
+        new_thread_menu_builder
+    }
+
+    fn render_toolbar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let agent_server_store = self.project.read(cx).agent_server_store().clone();
+
+        let showing_terminal = matches!(self.visible_surface(), VisibleSurface::Terminal(_));
+
+        let (selected_agent_custom_icon, selected_agent_label) = if showing_terminal {
+            (None, SharedString::from("Terminal"))
+        } else if let Agent::Custom { id, .. } = &self.selected_agent {
+            let store = agent_server_store.read(cx);
+            let icon = store.agent_icon(&id);
+
+            let label = store
+                .agent_display_name(&id)
+                .unwrap_or_else(|| self.selected_agent.label());
+            (icon, label)
+        } else {
+            (None, self.selected_agent.label())
+        };
 
         let is_thread_loading = self
             .active_conversation_view()
@@ -6231,20 +6292,6 @@ impl AgentPanel {
             ToolbarMode::EmptyThread
         };
 
-        let is_full_screen = self.is_zoomed(window, cx);
-        let (icon_name, tooltip_text) = if is_full_screen {
-            (IconName::Minimize, "Disable Full Screen")
-        } else {
-            (IconName::Maximize, "Enable Full Screen")
-        };
-        let full_screen_button = IconButton::new("toggle-full-screen", icon_name)
-            .icon_size(IconSize::Small)
-            .toggle_state(is_full_screen)
-            .tooltip(move |_, cx| Tooltip::for_action(tooltip_text, &ToggleZoom, cx))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.toggle_zoom(&ToggleZoom, window, cx);
-            }));
-
         let max_content_width = AgentSettings::get_global(cx).max_content_width;
 
         let base_container = h_flex()
@@ -6264,25 +6311,6 @@ impl AgentPanel {
         });
 
         let toolbar_content = {
-            let new_thread_menu = PopoverMenu::new("new_thread_menu")
-                .trigger_with_tooltip(
-                    IconButton::new("new_thread_menu_btn", IconName::Plus)
-                        .icon_size(IconSize::Small),
-                    {
-                        move |_window, cx| {
-                            Tooltip::for_action_in(
-                                i18n::tr!("New Thread\u{2026}"),
-                                &ToggleNewThreadMenu,
-                                &focus_handle,
-                                cx,
-                            )
-                        }
-                    },
-                )
-                .anchor(Anchor::TopRight)
-                .with_handle(self.new_thread_menu_handle.clone())
-                .menu(move |window, cx| new_thread_menu_builder(window, cx));
-
             let sandbox_status = self
                 .active_conversation_view()
                 .and_then(|conversation_view| conversation_view.read(cx).root_thread_view())
@@ -6306,17 +6334,16 @@ impl AgentPanel {
                             None => self.render_title_view(window, cx),
                         }),
                 )
-                .child(
-                    h_flex()
-                        .px_1()
-                        .h_full()
-                        .flex_none()
-                        .gap_1()
-                        .children(sandbox_status)
-                        .when(can_create_entries, |this| this.child(new_thread_menu))
-                        .child(full_screen_button)
-                        .child(self.render_panel_options_menu(window, cx)),
-                )
+                .when_some(sandbox_status, |this, sandbox_status| {
+                    this.child(
+                        h_flex()
+                            .px_1()
+                            .h_full()
+                            .flex_none()
+                            .gap_1()
+                            .child(sandbox_status),
+                    )
+                })
                 .into_any_element()
         };
 

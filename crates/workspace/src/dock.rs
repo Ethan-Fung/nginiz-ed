@@ -8,21 +8,24 @@ use client::proto;
 use db::kvp::KeyValueStore;
 
 use gpui::{
-    Action, Anchor, AnyView, App, Axis, Context, Entity, EntityId, EventEmitter, FocusHandle,
-    Focusable, IntoElement, KeyContext, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement,
-    Render, SharedString, StyleRefinement, Styled, Subscription, WeakEntity, Window, deferred, div,
-    px,
+    Action, Anchor, AnyElement, AnyView, App, Axis, Context, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, FontWeight, IntoElement, KeyContext, MouseButton, MouseDownEvent,
+    MouseUpEvent, ParentElement, Render, SharedString, StyleRefinement, Styled, Subscription,
+    WeakEntity, Window, deferred, div, px,
 };
 use serde::{Deserialize, Serialize};
 use settings::{Settings, SettingsStore, TerminalDockPosition};
 use std::sync::Arc;
 use ui::{
-    ContextMenu, CountBadge, Divider, DividerColor, IconButton, Tooltip, prelude::*,
+    ContextMenu, CountBadge, Divider, DividerColor, IconButton, Tab, Tooltip, prelude::*,
     right_click_menu,
 };
 use util::ResultExt as _;
 
-pub(crate) const RESIZE_HANDLE_SIZE: Pixels = px(6.);
+pub(crate) const PANEL_GAP: Pixels = px(4.);
+pub(crate) const PANEL_CORNER_RADIUS: Pixels = px(6.);
+pub(crate) const PANEL_GAP_HITBOX_OVERDRAW: Pixels = px(2.);
+pub(crate) const PANEL_GAP_HITBOX_SIZE: Pixels = px(8.);
 
 pub enum PanelEvent {
     ZoomIn,
@@ -98,6 +101,16 @@ pub trait Panel: Focusable + EventEmitter<PanelEvent> + Render + Sized {
     fn hide_button_setting(&self, _: &App) -> Option<HideStatusItem> {
         None
     }
+    fn panel_title(&self, _cx: &App) -> SharedString {
+        Self::persistent_name().into()
+    }
+    fn render_title_bar_actions(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        Vec::new()
+    }
 }
 
 pub trait PanelHandle: Send + Sync {
@@ -130,6 +143,8 @@ pub trait PanelHandle: Send + Sync {
     fn activation_priority(&self, cx: &App) -> u32;
     fn enabled(&self, cx: &App) -> bool;
     fn hide_button_setting(&self, cx: &App) -> Option<HideStatusItem>;
+    fn panel_title(&self, cx: &App) -> SharedString;
+    fn render_title_bar_actions(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement>;
     fn move_to_next_position(&self, window: &mut Window, cx: &mut App) {
         let current_position = self.position(window, cx);
         let next_position = [
@@ -261,6 +276,14 @@ where
 
     fn hide_button_setting(&self, cx: &App) -> Option<HideStatusItem> {
         self.read(cx).hide_button_setting(cx)
+    }
+
+    fn panel_title(&self, cx: &App) -> SharedString {
+        self.read(cx).panel_title(cx)
+    }
+
+    fn render_title_bar_actions(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+        self.update(cx, |this, cx| this.render_title_bar_actions(window, cx))
     }
 }
 
@@ -402,7 +425,7 @@ fn resize_panel_entry(
     window: &mut Window,
     cx: &mut App,
 ) -> (&'static str, PanelSizeState) {
-    let size = size.map(|size| size.max(RESIZE_HANDLE_SIZE).round());
+    let size = size.map(|size| size.max(PANEL_GAP).round());
     let uses_flexible_width = panel_uses_flexible_width(position, entry.panel.as_ref(), window, cx);
     if uses_flexible_width {
         entry.size_state.flex = flex;
@@ -1217,7 +1240,7 @@ impl Dock {
     }
 
     pub fn clamp_panel_size(&mut self, max_size: Pixels, window: &Window, cx: &mut Context<Self>) {
-        let max_size = (max_size - RESIZE_HANDLE_SIZE).abs();
+        let max_size = (max_size - PANEL_GAP).abs();
         let mut clamped = false;
         for entry in &mut self.panel_entries {
             let uses_flexible_width =
@@ -1231,7 +1254,7 @@ impl Dock {
                 .size
                 .unwrap_or_else(|| entry.panel.default_size(window, cx));
             if size > max_size {
-                entry.size_state.size = Some(max_size.max(RESIZE_HANDLE_SIZE));
+                entry.size_state.size = Some(max_size.max(PANEL_GAP));
                 clamped = true;
             }
         }
@@ -1259,11 +1282,110 @@ impl Dock {
     }
 }
 
+impl Dock {
+    fn render_panel_shell(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let entry = self.visible_entry()?;
+        let panel = entry.panel.clone();
+        let title = panel.panel_title(cx);
+        let actions = panel.render_title_bar_actions(window, cx);
+        let hide_focus_handle = self.focus_handle.clone();
+        let hide_action = self.toggle_action();
+        let hide_button = IconButton::new(
+            format!("panel-hide-{}", panel.panel_key()),
+            IconName::EyeOff,
+        )
+        .icon_size(IconSize::Small)
+        .aria_label(i18n::tr!("Hide"))
+        .tooltip(Tooltip::text(i18n::tr!("Hide")))
+        .on_click(move |_, window, cx| {
+            window.focus(&hide_focus_handle, cx);
+            window.dispatch_action(hide_action.boxed_clone(), cx);
+        });
+        let hide_button = div()
+            .debug_selector(|| "panel-hide-button".into())
+            .child(hide_button);
+
+        let title_bar = h_flex()
+            .id(format!("panel-title-bar-{}", panel.panel_key()))
+            .debug_selector(|| "panel-title-bar".into())
+            .h(Tab::container_height(cx))
+            .w_full()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .pl_2()
+            .pr_1()
+            .bg(cx.theme().colors().tab_bar_background)
+            .border_b_1()
+            .border_color(cx.theme().colors().border)
+            .child(
+                div().flex_1().min_w(px(0.)).overflow_hidden().child(
+                    Label::new(title)
+                        .size(LabelSize::Small)
+                        .weight(FontWeight::MEDIUM)
+                        .truncate(),
+                ),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_0p5()
+                    .children(actions)
+                    .child(hide_button),
+            );
+
+        let panel_view = panel
+            .to_any()
+            .cached(StyleRefinement::default().v_flex().size_full());
+
+        Some(
+            v_flex()
+                .size_full()
+                .min_w(px(0.))
+                .min_h(px(0.))
+                .child(title_bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .min_w(px(0.))
+                        .min_h(px(0.))
+                        .child(panel_view),
+                )
+                .into_any_element(),
+        )
+    }
+
+    pub(crate) fn render_zoomed_panel(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let focus_handle = self.focus_handle.clone();
+        let shell = self.render_panel_shell(window, cx)?;
+        Some(
+            div()
+                .track_focus(&focus_handle)
+                .size_full()
+                .child(shell)
+                .into_any_element(),
+        )
+    }
+}
+
 impl Render for Dock {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dispatch_context = Self::dispatch_context(cx);
-        if let Some(entry) = self.visible_entry() {
+        if self.visible_entry().is_some() {
             let position = self.position;
+            let shell = self.render_panel_shell(window, cx);
+            let resizable = self.resizable(cx);
             let create_resize_handle = || {
                 let handle = div()
                     .id("resize-handle")
@@ -1296,28 +1418,28 @@ impl Render for Dock {
                     DockPosition::Left => deferred(
                         handle
                             .absolute()
-                            .right(-RESIZE_HANDLE_SIZE / 2.)
+                            .right(-(PANEL_GAP + PANEL_GAP_HITBOX_OVERDRAW))
                             .top(px(0.))
                             .h_full()
-                            .w(RESIZE_HANDLE_SIZE)
+                            .w(PANEL_GAP_HITBOX_SIZE)
                             .cursor_col_resize(),
                     ),
                     DockPosition::Bottom => deferred(
                         handle
                             .absolute()
-                            .top(-RESIZE_HANDLE_SIZE / 2.)
+                            .top(-(PANEL_GAP + PANEL_GAP_HITBOX_OVERDRAW))
                             .left(px(0.))
                             .w_full()
-                            .h(RESIZE_HANDLE_SIZE)
+                            .h(PANEL_GAP_HITBOX_SIZE)
                             .cursor_row_resize(),
                     ),
                     DockPosition::Right => deferred(
                         handle
                             .absolute()
                             .top(px(0.))
-                            .left(-RESIZE_HANDLE_SIZE / 2.)
+                            .left(-(PANEL_GAP + PANEL_GAP_HITBOX_OVERDRAW))
                             .h_full()
-                            .w(RESIZE_HANDLE_SIZE)
+                            .w(PANEL_GAP_HITBOX_SIZE)
                             .cursor_col_resize(),
                     ),
                 }
@@ -1330,7 +1452,7 @@ impl Render for Dock {
                 .focus_follows_mouse(WorkspaceSettings::get_global(cx).focus_follows_mouse, cx)
                 .flex()
                 .bg(cx.theme().colors().panel_background)
-                .border_color(cx.theme().colors().border)
+                .rounded(PANEL_CORNER_RADIUS)
                 .overflow_hidden()
                 .map(|this| match self.position().axis() {
                     // Width and height are always set on the workspace wrapper in
@@ -1338,27 +1460,8 @@ impl Render for Dock {
                     Axis::Horizontal => this.w_full().h_full().flex_row(),
                     Axis::Vertical => this.h_full().w_full().flex_col(),
                 })
-                .map(|this| match self.position() {
-                    DockPosition::Left => this.border_r_1(),
-                    DockPosition::Right => this.border_l_1(),
-                    DockPosition::Bottom => this.border_t_1(),
-                })
-                .child(
-                    div()
-                        .map(|this| match self.position().axis() {
-                            Axis::Horizontal => this.w_full().h_full(),
-                            Axis::Vertical => this.h_full().w_full(),
-                        })
-                        .child(
-                            entry
-                                .panel
-                                .to_any()
-                                .cached(StyleRefinement::default().v_flex().size_full()),
-                        ),
-                )
-                .when(self.resizable(cx), |this| {
-                    this.child(create_resize_handle())
-                })
+                .children(shell)
+                .when(resizable, |this| this.child(create_resize_handle()))
         } else {
             div()
                 .id("dock-panel")

@@ -10285,6 +10285,10 @@ impl editor::Addon for GitPanelAddon {
 }
 
 impl Panel for GitPanel {
+    fn panel_title(&self, _cx: &App) -> SharedString {
+        i18n::tr!("Git Panel")
+    }
+
     fn activation_focus_handle(&self, cx: &App) -> FocusHandle {
         if self.active_tab == GitPanelTab::Changes
             && self.active_repository.is_some()

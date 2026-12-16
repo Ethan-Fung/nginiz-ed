@@ -1,0 +1,14 @@
+@startuml
+title 图 2：停靠工具面板所在停靠区的显示、隐藏与放大状态
+
+skinparam shadowing false
+[*] --> 隐藏 : 工作区恢复且面板默认不打开
+[*] --> 显示 : 工作区恢复且面板默认打开
+
+隐藏 --> 显示 : 状态栏面板按钮 / 切换命令 / open_panel\n激活对应面板并序列化布局
+显示 --> 隐藏 : 标题栏「隐藏」按钮 / 当前状态栏按钮 / toggle_dock\n收起整块停靠区，保留面板内部状态
+显示 --> 放大 : 面板 Zoom In（ToggleZoom）\nDock 收到 PanelEvent::ZoomIn
+放大 --> 显示 : 面板 Zoom Out 或退出放大\nDock 收到 PanelEvent::ZoomOut
+放大 --> 隐藏 : 标题栏「隐藏」按钮 / toggle_dock\n退出放大并收起停靠区
+隐藏 --> 隐藏 : 点击其它隐藏入口或重复切换命令\n无可见面板可收起，保持隐藏
+@enduml

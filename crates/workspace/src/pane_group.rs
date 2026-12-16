@@ -1,6 +1,7 @@
 use crate::{
     AnyActiveCall, AppState, CollaboratorId, FollowerState, Pane, ParticipantLocation, Workspace,
     WorkspaceSettings,
+    dock::{PANEL_CORNER_RADIUS, PANEL_GAP},
     notifications::DetachAndPromptErr,
     pane_group::element::pane_axis,
     workspace_settings::{PaneSplitDirectionHorizontal, PaneSplitDirectionVertical},
@@ -22,6 +23,45 @@ use ui::prelude::*;
 pub const HANDLE_HITBOX_SIZE: f32 = 4.0;
 const HORIZONTAL_MIN_SIZE: f32 = 80.;
 const VERTICAL_MIN_SIZE: f32 = 100.;
+
+fn available_pane_axis_length(total: Pixels, child_count: usize) -> Pixels {
+    (total - PANEL_GAP * child_count.saturating_sub(1) as f32).max(px(1.))
+}
+
+fn pane_axis_child_bounds(
+    container_bounds: Bounds<Pixels>,
+    axis: Axis,
+    flexes: &[f32],
+) -> Vec<Bounds<Pixels>> {
+    let child_count = flexes.len();
+    if child_count == 0 {
+        return Vec::new();
+    }
+    let available = available_pane_axis_length(container_bounds.size.along(axis), child_count);
+    let space_per_flex = available / child_count as f32;
+    let mut origin = container_bounds.origin;
+    let mut bounds = Vec::with_capacity(child_count);
+    for (index, flex) in flexes.iter().enumerate() {
+        let child_size = container_bounds
+            .size
+            .apply_along(axis, |_| space_per_flex * *flex)
+            .map(|value| value.round());
+        bounds.push(Bounds {
+            origin,
+            size: child_size,
+        });
+        origin = origin.apply_along(axis, |value| {
+            value
+                + child_size.along(axis)
+                + if index + 1 < child_count {
+                    PANEL_GAP
+                } else {
+                    px(0.)
+                }
+        });
+    }
+    bounds
+}
 
 /// One or many panes, arranged in a horizontal or vertical axis due to a split.
 /// Panes have all their tabs and capabilities preserved, and can be split again or resized.
@@ -524,12 +564,10 @@ impl Member {
                 let pane = div()
                     .relative()
                     .size_full()
+                    .rounded(PANEL_CORNER_RADIUS)
+                    .overflow_hidden()
                     .when(is_maximized, |this| {
-                        this.bg(cx.theme().colors().background)
-                            .border_1()
-                            .border_color(cx.theme().colors().border)
-                            .shadow_lg()
-                            .overflow_hidden()
+                        this.bg(cx.theme().colors().background).shadow_lg()
                     })
                     .child(
                         AnyView::from(pane.clone())
@@ -542,6 +580,7 @@ impl Member {
                                 .size_full()
                                 .left_0()
                                 .top_0()
+                                .rounded(PANEL_CORNER_RADIUS)
                                 .border_2()
                                 .border_color(color),
                         )
@@ -787,6 +826,7 @@ impl PaneAxis {
             Axis::Vertical => px(VERTICAL_MIN_SIZE),
         };
         let mut flexes = self.flexes.lock();
+        let available_size = available_pane_axis_length(container_size.along(axis), flexes.len());
 
         let ix = if found_pane {
             self.members.iter().position(|m| {
@@ -806,9 +846,7 @@ impl PaneAxis {
 
         let ix = ix.unwrap_or(0);
 
-        let size = move |ix, flexes: &[f32]| {
-            container_size.along(axis) * (flexes[ix] / flexes.len() as f32)
-        };
+        let size = move |ix, flexes: &[f32]| available_size * (flexes[ix] / flexes.len() as f32);
 
         // Don't allow resizing to less than the minimum size, if elements are already too small
         if min_size - px(1.) > size(ix, flexes.as_slice()) {
@@ -816,7 +854,7 @@ impl PaneAxis {
         }
 
         let flex_changes = |pixel_dx, target_ix, next: isize, flexes: &[f32]| {
-            let flex_change = flexes.len() as f32 * pixel_dx / container_size.along(axis);
+            let flex_change = flexes.len() as f32 * pixel_dx / available_size;
             let current_target_flex = flexes[target_ix] + flex_change;
             let next_target_flex = flexes[(target_ix as isize + next) as usize] - flex_change;
             (current_target_flex, next_target_flex)
@@ -891,9 +929,16 @@ impl PaneAxis {
         let bounding_boxes = self.bounding_boxes.lock();
 
         for (idx, member) in self.members.iter().enumerate() {
-            if let Some(coordinates) = bounding_boxes[idx]
-                && coordinates.contains(&coordinate)
-            {
+            // Adjacent pane bounds are separated by `PANEL_GAP`, so direction lookups that
+            // probe exactly one gap beyond a pane edge land on the neighbouring pane's
+            // inclusive right/bottom edge. Treat those edges as inside the neighbour.
+            let inside_inclusive = bounding_boxes[idx].is_some_and(|coordinates| {
+                coordinate.x >= coordinates.origin.x
+                    && coordinate.x <= coordinates.origin.x + coordinates.size.width
+                    && coordinate.y >= coordinates.origin.y
+                    && coordinate.y <= coordinates.origin.y + coordinates.size.height
+            });
+            if inside_inclusive {
                 return match member {
                     Member::Pane(found) => Some(found),
                     Member::Axis(axis) => axis.pane_at_pixel_position(coordinate),
@@ -1089,10 +1134,11 @@ mod element {
     use crate::Workspace;
 
     use crate::WorkspaceSettings;
+    use crate::dock::{PANEL_CORNER_RADIUS, PANEL_GAP_HITBOX_OVERDRAW, PANEL_GAP_HITBOX_SIZE};
 
-    use super::{HANDLE_HITBOX_SIZE, HORIZONTAL_MIN_SIZE, VERTICAL_MIN_SIZE};
-
-    const DIVIDER_SIZE: f32 = 1.0;
+    use super::{
+        HORIZONTAL_MIN_SIZE, VERTICAL_MIN_SIZE, available_pane_axis_length, pane_axis_child_bounds,
+    };
 
     pub(super) fn pane_axis(
         axis: Axis,
@@ -1141,7 +1187,6 @@ mod element {
 
     struct PaneAxisHandleLayout {
         hitbox: Hitbox,
-        divider_bounds: Bounds<Pixels>,
     }
 
     impl PaneAxisElement {
@@ -1172,11 +1217,12 @@ mod element {
             };
             let mut flexes = flexes.lock();
             debug_assert!(flex_values_in_bounds(flexes.as_slice()));
+            let available_size =
+                available_pane_axis_length(container_size.along(axis), flexes.len());
 
             // Math to convert a flex value to a pixel value
-            let size = move |ix, flexes: &[f32]| {
-                container_size.along(axis) * (flexes[ix] / flexes.len() as f32)
-            };
+            let size =
+                move |ix, flexes: &[f32]| available_size * (flexes[ix] / flexes.len() as f32);
 
             // Don't allow resizing to less than the minimum size, if elements are already too small
             if min_size - px(1.) > size(ix, flexes.as_slice()) {
@@ -1191,7 +1237,7 @@ mod element {
             // This takes a pixel change, and computes the flex changes that correspond to this pixel change
             // as well as the next one, for some reason
             let flex_changes = |pixel_dx, target_ix, next: isize, flexes: &[f32]| {
-                let flex_change = pixel_dx / container_size.along(axis);
+                let flex_change = pixel_dx * flexes.len() as f32 / available_size;
                 let current_target_flex = flexes[target_ix] + flex_change;
                 let next_target_flex = flexes[(target_ix as isize + next) as usize] - flex_change;
                 (current_target_flex, next_target_flex)
@@ -1255,28 +1301,20 @@ mod element {
 
         fn layout_handle(
             axis: Axis,
-            pane_bounds: Bounds<Pixels>,
+            container_bounds: Bounds<Pixels>,
+            gap_origin: Point<Pixels>,
             window: &mut Window,
             _cx: &mut App,
         ) -> PaneAxisHandleLayout {
             let handle_bounds = Bounds {
-                origin: pane_bounds.origin.apply_along(axis, |origin| {
-                    origin + pane_bounds.size.along(axis) - px(HANDLE_HITBOX_SIZE / 2.)
-                }),
-                size: pane_bounds
+                origin: gap_origin.apply_along(axis, |origin| origin - PANEL_GAP_HITBOX_OVERDRAW),
+                size: container_bounds
                     .size
-                    .apply_along(axis, |_| px(HANDLE_HITBOX_SIZE)),
-            };
-            let divider_bounds = Bounds {
-                origin: pane_bounds
-                    .origin
-                    .apply_along(axis, |origin| origin + pane_bounds.size.along(axis)),
-                size: pane_bounds.size.apply_along(axis, |_| px(DIVIDER_SIZE)),
+                    .apply_along(axis, |_| PANEL_GAP_HITBOX_SIZE),
             };
 
             PaneAxisHandleLayout {
                 hitbox: window.insert_hitbox(handle_bounds, HitboxBehavior::BlockMouse),
-                divider_bounds,
             }
         }
     }
@@ -1331,10 +1369,7 @@ mod element {
             debug_assert!(flexes.len() == len);
             debug_assert!(flex_values_in_bounds(flexes.as_slice()));
 
-            let total_flex = len as f32;
-
-            let mut origin = bounds.origin;
-            let space_per_flex = bounds.size.along(self.axis) / total_flex;
+            let child_bounds = pane_axis_child_bounds(bounds, self.axis, &flexes);
 
             let mut bounding_boxes = self.bounding_boxes.lock();
             bounding_boxes.clear();
@@ -1343,24 +1378,14 @@ mod element {
                 dragged_handle,
                 children: Vec::new(),
             };
-            for (ix, mut child) in mem::take(&mut self.children).into_iter().enumerate() {
-                let child_flex = flexes[ix];
-
-                let child_size = bounds
-                    .size
-                    .apply_along(self.axis, |_| space_per_flex * child_flex)
-                    .map(|d| d.round());
-
-                let child_bounds = Bounds {
-                    origin,
-                    size: child_size,
-                };
-
+            for (ix, (mut child, child_bounds)) in mem::take(&mut self.children)
+                .into_iter()
+                .zip(child_bounds)
+                .enumerate()
+            {
                 bounding_boxes.push(Some(child_bounds));
-                child.layout_as_root(child_size.into(), window, cx);
-                child.prepaint_at(origin, window, cx);
-
-                origin = origin.apply_along(self.axis, |val| val + child_size.along(self.axis));
+                child.layout_as_root(child_bounds.size.into(), window, cx);
+                child.prepaint_at(child_bounds.origin, window, cx);
 
                 let is_leaf_pane = self.is_leaf_pane_mask.get(ix).copied().unwrap_or(true);
 
@@ -1374,11 +1399,11 @@ mod element {
 
             for (ix, child_layout) in layout.children.iter_mut().enumerate() {
                 if ix < len - 1 {
+                    let gap_origin = child_layout.bounds.origin.apply_along(self.axis, |origin| {
+                        origin + child_layout.bounds.size.along(self.axis)
+                    });
                     child_layout.handle = Some(Self::layout_handle(
-                        self.axis,
-                        child_layout.bounds,
-                        window,
-                        cx,
+                        self.axis, bounds, gap_origin, window, cx,
                     ));
                 }
             }
@@ -1418,24 +1443,16 @@ mod element {
 
             for (ix, child) in &mut layout.children.iter_mut().enumerate() {
                 if overlay_opacity.is_some() || overlay_border.is_some() {
-                    // the overlay has to be painted in origin+1px with size width-1px
-                    // in order to accommodate the divider between panels
-                    let overlay_bounds = Bounds {
-                        origin: child
-                            .bounds
-                            .origin
-                            .apply_along(Axis::Horizontal, |val| val + px(1.)),
-                        size: child
-                            .bounds
-                            .size
-                            .apply_along(Axis::Horizontal, |val| val - px(1.)),
-                    };
+                    let overlay_bounds = child.bounds;
 
                     if overlay_opacity.is_some()
                         && child.is_leaf_pane
                         && self.active_pane_ix != Some(ix)
                     {
-                        window.paint_quad(gpui::fill(overlay_bounds, overlay_background));
+                        window.paint_quad(
+                            gpui::fill(overlay_bounds, overlay_background)
+                                .corner_radii(PANEL_CORNER_RADIUS),
+                        );
                     }
 
                     if let Some(border) = overlay_border
@@ -1444,7 +1461,7 @@ mod element {
                     {
                         window.paint_quad(gpui::quad(
                             overlay_bounds,
-                            0.,
+                            PANEL_CORNER_RADIUS,
                             gpui::transparent_black(),
                             border,
                             cx.theme().colors().border_selected,
@@ -1468,11 +1485,6 @@ mod element {
                     } else {
                         window.set_cursor_style(cursor_style, &handle.hitbox);
                     }
-
-                    window.paint_quad(gpui::fill(
-                        handle.divider_bounds,
-                        cx.theme().colors().pane_group_border,
-                    ));
 
                     window.on_mouse_event({
                         let dragged_handle = layout.dragged_handle.clone();
@@ -1540,5 +1552,71 @@ mod element {
 
     fn flex_values_in_bounds(flexes: &[f32]) -> bool {
         (flexes.iter().copied().sum::<f32>() - flexes.len() as f32).abs() < 0.001
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, px, size};
+
+    #[test]
+    fn panel_rounded_titlebar_layout_constants() {
+        assert_eq!(PANEL_GAP, px(4.));
+        assert_eq!(PANEL_CORNER_RADIUS, px(6.));
+        assert_eq!(crate::dock::PANEL_GAP_HITBOX_OVERDRAW, px(2.));
+        assert_eq!(crate::dock::PANEL_GAP_HITBOX_SIZE, px(8.));
+    }
+
+    #[test]
+    fn panel_rounded_titlebar_gap_bounds_horizontally() {
+        let container = Bounds {
+            origin: point(px(10.), px(20.)),
+            size: size(px(108.), px(50.)),
+        };
+        let bounds = pane_axis_child_bounds(container, Axis::Horizontal, &[1., 1., 1.]);
+        assert_eq!(bounds.len(), 3);
+        assert_eq!(bounds[0].origin, point(px(10.), px(20.)));
+        assert_eq!(bounds[0].size, size(px(33.), px(50.)));
+        assert_eq!(bounds[1].origin.x - bounds[0].right(), px(4.));
+        assert_eq!(bounds[2].origin.x - bounds[1].right(), px(4.));
+        assert!(bounds[2].right() <= container.right());
+    }
+
+    #[test]
+    fn panel_rounded_titlebar_gap_bounds_vertically() {
+        let container = Bounds {
+            origin: point(px(30.), px(20.)),
+            size: size(px(40.), px(80.)),
+        };
+        let bounds = pane_axis_child_bounds(container, Axis::Vertical, &[1.5, 0.5]);
+        assert_eq!(bounds.len(), 2);
+        assert_eq!(bounds[0].size, size(px(40.), px(57.)));
+        assert_eq!(bounds[1].size, size(px(40.), px(19.)));
+        assert_eq!(bounds[1].origin.y - bounds[0].bottom(), px(4.));
+        assert_eq!(bounds[1].bottom(), container.bottom());
+    }
+
+    #[test]
+    fn panel_rounded_titlebar_single_and_tiny_containers() {
+        let single_container = Bounds {
+            origin: point(px(5.), px(6.)),
+            size: size(px(50.), px(40.)),
+        };
+        let single = pane_axis_child_bounds(single_container, Axis::Horizontal, &[1.]);
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0], single_container);
+
+        assert_eq!(available_pane_axis_length(px(100.), 3), px(92.));
+        assert_eq!(available_pane_axis_length(px(2.), 3), px(1.));
+        let tiny_container = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(5.), px(20.)),
+        };
+        let tiny = pane_axis_child_bounds(tiny_container, Axis::Horizontal, &[1., 1., 1.]);
+        assert_eq!(tiny.len(), 3);
+        assert!(tiny.iter().all(|bounds| bounds.size.width >= px(0.)));
+        assert_eq!(tiny[1].origin.x - tiny[0].right(), px(4.));
+        assert_eq!(tiny[2].origin.x - tiny[1].right(), px(4.));
     }
 }

@@ -1,9 +1,9 @@
 use anyhow::Result;
 use collections::HashMap;
 use gpui::{
-    Action, App, AsyncWindowContext, Context, DismissEvent, Entity, EntityId, EventEmitter,
-    FocusHandle, Focusable, Global, IntoElement, ParentElement, Pixels, Render, SharedString,
-    Styled, Subscription, Task, WeakEntity, Window, div, px, rgb,
+    Action, AnyElement, App, AsyncWindowContext, Context, DismissEvent, Entity, EntityId,
+    EventEmitter, FocusHandle, Focusable, Global, IntoElement, ParentElement, Pixels, Render,
+    SharedString, Styled, Subscription, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui::AppContext as _;
 use schemars::JsonSchema;
@@ -312,6 +312,141 @@ impl Focusable for RunPanel {
 }
 
 impl Panel for RunPanel {
+    fn panel_title(&self, _cx: &App) -> SharedString {
+        i18n::tr!("Run")
+    }
+
+    fn render_title_bar_actions(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (has_instances, running, configuration_count) = {
+            let service = self.service.read(cx);
+            (
+                !service.instances().is_empty(),
+                service.running_instance_count(),
+                service.configurations().len(),
+            )
+        };
+        let mut actions = Vec::new();
+        if has_instances {
+            actions.push(
+                div()
+                    .debug_selector(|| "run-rerun".into())
+                    .child(
+                        IconButton::new("run-rerun", IconName::Rerun)
+                            .polychrome_icon(RunActionIcon::Rerun.path())
+                            .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
+                            .tooltip(Tooltip::text(i18n::tr!("Rerun")))
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(Rerun), cx)),
+                    )
+                    .into_any_element(),
+            );
+            if running > 0 {
+                actions.push(
+                    div()
+                        .debug_selector(|| "run-stop".into())
+                        .child(
+                            IconButton::new("run-stop", IconName::Stop)
+                                .polychrome_icon(RunActionIcon::Stop.path())
+                                .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
+                                .tooltip(Tooltip::text(i18n::tr!("Stop")))
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(Stop), cx)
+                                }),
+                        )
+                        .into_any_element(),
+                );
+            }
+            actions.push(
+                div()
+                    .debug_selector(|| "run-clear".into())
+                    .child(
+                        IconButton::new("run-clear", IconName::Eraser)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text(i18n::tr!("Clear")))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(ClearOutput), cx)
+                            }),
+                    )
+                    .into_any_element(),
+            );
+            actions.push(
+                div()
+                    .debug_selector(|| "run-close-others".into())
+                    .child(
+                        IconButton::new("run-close-others", IconName::ListX)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text(i18n::tr!("Close Others")))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(CloseOthers), cx)
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        actions.push(
+            div()
+                .debug_selector(|| "run-refresh".into())
+                .child(
+                    IconButton::new("run-refresh", IconName::ArrowCircle)
+                        .icon_size(IconSize::Small)
+                        .tooltip(Tooltip::text(i18n::tr!("Reload Run Configurations")))
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx)),
+                )
+                .into_any_element(),
+        );
+        if configuration_count == 0 {
+            actions.push(
+                div()
+                    .debug_selector(|| "run-add-config".into())
+                    .child(
+                        IconButton::new("run-add-config", IconName::Plus)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text(i18n::tr!("Add Configuration")))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(EditConfigurations), cx)
+                            }),
+                    )
+                    .into_any_element(),
+            );
+            actions.push(
+                div()
+                    .debug_selector(|| "run-select-task".into())
+                    .child(
+                        IconButton::new("run-select-task", IconName::ListTodo)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text(i18n::tr!("Select Task")))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(
+                                    Box::new(Spawn::ViaModal {
+                                        reveal_target: None,
+                                    }),
+                                    cx,
+                                )
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        } else {
+            actions.push(
+                div()
+                    .debug_selector(|| "run-edit-config".into())
+                    .child(
+                        IconButton::new("run-edit-config", IconName::Settings)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text(i18n::tr!("Configure")))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(EditConfigurations), cx)
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        actions
+    }
+
     fn persistent_name() -> &'static str {
         "RunPanel"
     }
@@ -406,121 +541,11 @@ impl Render for RunPanel {
             .map(|instance| instance.terminal.clone());
         let has_instances = !tabs_snapshot.is_empty();
 
-        let mut header = h_flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .child(Label::new(i18n::tr!("Run")).size(LabelSize::Small))
-            .child(
-                Label::new(i18n::tr!("{count} running", count = running))
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(div().flex_1());
-
-        // Instance-level actions follow the open tabs, not the configuration
-        // file: tasks started from the task picker still need stop, rerun and
-        // clear in projects that have no run.json at all.
-        if has_instances {
-            header = header
-                .child(
-                    div()
-                        .debug_selector(|| "run-rerun".into())
-                        .child(
-                            IconButton::new("run-rerun", IconName::Rerun)
-                                .polychrome_icon(RunActionIcon::Rerun.path())
-                                .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
-                                .tooltip(Tooltip::text(i18n::tr!("Rerun")))
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(Box::new(Rerun), cx)
-                                }),
-                        ),
-                )
-                .when(running > 0, |header| {
-                    header.child(
-                        div()
-                            .debug_selector(|| "run-stop".into())
-                            .child(
-                                IconButton::new("run-stop", IconName::Stop)
-                                    .polychrome_icon(RunActionIcon::Stop.path())
-                                    .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
-                                    .tooltip(Tooltip::text(i18n::tr!("Stop")))
-                                    .on_click(|_, window, cx| {
-                                        window.dispatch_action(Box::new(Stop), cx)
-                                    }),
-                            ),
-                    )
-                })
-                .child(
-                    div()
-                        .debug_selector(|| "run-clear".into())
-                        .child(
-                            Button::new("run-clear", i18n::tr!("Clear")).on_click(
-                                |_, window, cx| window.dispatch_action(Box::new(ClearOutput), cx),
-                            ),
-                        ),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| "run-close-others".into())
-                        .child(
-                            Button::new("run-close-others", i18n::tr!("Close Others")).on_click(
-                                |_, window, cx| {
-                                    window.dispatch_action(Box::new(CloseOthers), cx)
-                                },
-                            ),
-                        ),
-                );
-        }
-        header = header.child(
-            div()
-                .debug_selector(|| "run-refresh".into())
-                .child(
-                    IconButton::new("run-refresh", IconName::ArrowCircle)
-                        .tooltip(Tooltip::text(i18n::tr!("Reload Run Configurations")))
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx)),
-                ),
+        let header = h_flex().items_center().gap_2().px_2().py_1().child(
+            Label::new(i18n::tr!("{count} running", count = running))
+                .size(LabelSize::Small)
+                .color(Color::Muted),
         );
-        if configuration_count == 0 {
-            header = header
-                .child(
-                    div()
-                        .debug_selector(|| "run-add-config".into())
-                        .child(
-                            Button::new("run-add-config", i18n::tr!("Add Configuration"))
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(Box::new(EditConfigurations), cx)
-                                }),
-                        ),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| "run-select-task".into())
-                        .child(
-                            Button::new("run-select-task", i18n::tr!("Select Task")).on_click(
-                                |_, window, cx| {
-                                    window.dispatch_action(
-                                        Box::new(Spawn::ViaModal { reveal_target: None }),
-                                        cx,
-                                    )
-                                },
-                            ),
-                        ),
-                );
-        } else {
-            header = header.child(
-                div()
-                    .debug_selector(|| "run-edit-config".into())
-                    .child(
-                        Button::new("run-edit-config", i18n::tr!("Configure")).on_click(
-                            |_, window, cx| {
-                                window.dispatch_action(Box::new(EditConfigurations), cx)
-                            },
-                        ),
-                    ),
-            );
-        }
 
         let notice = error
             .map(|message| (Color::Error, IconName::XCircle, message))
