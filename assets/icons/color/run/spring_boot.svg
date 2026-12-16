@@ -1,6 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
-<defs><linearGradient id="springBg" x1="3" y1="2" x2="21" y2="23" gradientUnits="userSpaceOnUse"><stop stop-color="#65D37B"/><stop offset="1" stop-color="#209B59"/></linearGradient></defs>
-<rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="url(#springBg)"/>
-<path d="M7.3 16.7c.1-5.2 3.1-9 10-10.2-.1 6.9-3.4 10.2-10 10.2Z" fill="#F2FFF3"/>
-<path d="M7.3 16.7c2.3-3.4 5-6.1 8.4-8.2" fill="none" stroke="#9BE7A8" stroke-width="1.45" stroke-linecap="round"/>
+  <rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="#65D37B" fill-opacity=".16" stroke="#65D37B" stroke-width="1.55" />
+  <text x="12" y="14.8" fill="#FFFFFF" stroke="#263142" stroke-width=".75" paint-order="stroke" stroke-linejoin="round" font-family="Segoe UI,Arial,sans-serif" font-size="9" font-weight="700" text-anchor="middle" textLength="9" lengthAdjust="spacingAndGlyphs">SB</text>
+  <path d="M7.5 17.5h9" stroke="#65D37B" stroke-width="1.1" stroke-linecap="round" />
 </svg>

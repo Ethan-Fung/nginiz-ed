@@ -92,7 +92,7 @@ use crate::{
 
 const PROJECT_PANEL_KEY: &str = "ProjectPanel";
 const NEW_ENTRY_ID: ProjectEntryId = ProjectEntryId::MAX;
-const PROJECT_PANEL_ICON_SIDE: f32 = 20.;
+const PROJECT_PANEL_ICON_SIDE: f32 = 16.;
 
 fn project_panel_icon_size() -> IconSize {
     IconSize::Custom(rems_from_px(PROJECT_PANEL_ICON_SIDE))

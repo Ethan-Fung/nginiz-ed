@@ -1,1 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 500 500"><path fill="#0288d1" d="m236.249 36.066l-213.94 213.94l213.94 213.94v-84.36l-129.7-129.7l129.7-129.7z"/><path fill="#0288d1" d="m236.249 156.017l-93.622 93.62l93.622 93.622z"/><path fill="#00b8d4" d="m263.759 36.047l213.94 213.94l-213.94 213.94v-84.36l129.7-129.7l-129.7-129.7z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
+  <path d="M6.25 3.75h7.1l4.4 4.4v12.1H6.25Z" fill="#0288d1" fill-opacity=".16" stroke="#0288d1" stroke-width="1.55" stroke-linejoin="round" />
+  <path d="M13.35 3.95v4.3h4.2" fill="none" stroke="#0288d1" stroke-width="1.35" stroke-linejoin="round" />
+  <text x="12" y="15.4" fill="#FFFFFF" stroke="#263142" stroke-width=".75" paint-order="stroke" stroke-linejoin="round" font-family="Segoe UI,Arial,sans-serif" font-size="9" font-weight="700" text-anchor="middle" textLength="9" lengthAdjust="spacingAndGlyphs">F#</text>
+  <path d="M8.5 18h7" stroke="#0288d1" stroke-width="1.1" stroke-linecap="round" />
+</svg>
