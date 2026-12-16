@@ -1438,6 +1438,7 @@ impl Render for TerminalPanel {
                             app_state: workspace.app_state(),
                             project: workspace.project(),
                             workspace: &workspace.weak_handle(),
+                            card_backdrop: cx.theme().colors().panel_background,
                         },
                         window,
                         cx,

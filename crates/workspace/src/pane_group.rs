@@ -323,6 +323,7 @@ pub struct PaneRenderContext<'a> {
     pub active_pane: &'a Entity<Pane>,
     pub app_state: &'a Arc<AppState>,
     pub workspace: &'a WeakEntity<Workspace>,
+    pub card_backdrop: Hsla,
 }
 
 #[derive(Default)]
@@ -335,6 +336,9 @@ pub trait PaneLeaderDecorator {
     fn decorate(&self, pane: &Entity<Pane>, cx: &App) -> LeaderDecoration;
     fn active_pane(&self) -> &Entity<Pane>;
     fn workspace(&self) -> &WeakEntity<Workspace>;
+    fn card_backdrop(&self, cx: &App) -> Hsla {
+        crate::dock::panel_gutter_background(cx)
+    }
 }
 
 pub struct ActivePaneDecorator<'a> {
@@ -483,6 +487,10 @@ impl PaneLeaderDecorator for PaneRenderContext<'_> {
         }
     }
 
+    fn card_backdrop(&self, _cx: &App) -> Hsla {
+        self.card_backdrop
+    }
+
     fn active_pane(&self) -> &Entity<Pane> {
         self.active_pane
     }
@@ -560,6 +568,7 @@ impl Member {
 
                 let decoration = render_cx.decorate(pane, cx);
                 let is_active = pane == render_cx.active_pane();
+                let card_backdrop = render_cx.card_backdrop(cx);
 
                 let pane = div()
                     .relative()
@@ -585,7 +594,8 @@ impl Member {
                                 .border_color(color),
                         )
                     })
-                    .children(decoration.status_box);
+                    .children(decoration.status_box)
+                    .child(crate::dock::panel_corner_mask(card_backdrop));
 
                 PaneRenderResult {
                     element: div()
