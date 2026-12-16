@@ -48,7 +48,10 @@ use client::{
     proto::{self, ErrorCode, PanelId, PeerId},
 };
 use collections::{HashMap, HashSet, TypeIdHashMap, hash_map};
-use dock::{Dock, DockPosition, PANEL_CORNER_RADIUS, PANEL_GAP, PanelButtons, PanelHandle};
+use dock::{
+    Dock, DockPosition, PANEL_CORNER_RADIUS, PANEL_GAP, PanelButtons, PanelHandle,
+    panel_gutter_background,
+};
 use fs::Fs;
 use futures::{
     Future, FutureExt, StreamExt,
@@ -10161,6 +10164,7 @@ impl Render for Workspace {
 
         let theme = cx.theme().clone();
         let colors = theme.colors();
+        let gutter = panel_gutter_background(cx);
         let notification_entities = self
             .notifications
             .iter()
@@ -10175,6 +10179,7 @@ impl Render for Workspace {
             app_state: &self.app_state,
             project: &self.project,
             workspace: &self.weak_self,
+            card_backdrop: gutter,
         };
 
         div()
@@ -10240,7 +10245,7 @@ impl Render for Workspace {
                     .child(
                         div()
                             .id("workspace")
-                            .bg(colors.background)
+                            .bg(gutter)
                             .relative()
                             .flex_1()
                             .w_full()
@@ -10650,7 +10655,11 @@ impl Render for Workspace {
                                     .overflow_hidden()
                                     .rounded(PANEL_CORNER_RADIUS)
                                     .border_color(colors.border)
-                                    .bg(colors.background)
+                                    .bg(if self.zoomed_position.is_some() {
+                                        gutter
+                                    } else {
+                                        colors.background
+                                    })
                                     .child(zoomed_element)
                                     .inset_0()
                                     .shadow_lg();
@@ -16437,6 +16446,7 @@ mod tests {
                 app_state: &workspace.app_state,
                 project: &workspace.project,
                 workspace: &workspace.weak_self,
+                card_backdrop: panel_gutter_background(cx),
             },
             window,
             cx,

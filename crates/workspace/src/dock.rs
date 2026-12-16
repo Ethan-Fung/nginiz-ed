@@ -8,10 +8,10 @@ use client::proto;
 use db::kvp::KeyValueStore;
 
 use gpui::{
-    Action, Anchor, AnyElement, AnyView, App, Axis, Context, Entity, EntityId, EventEmitter,
-    FocusHandle, Focusable, FontWeight, IntoElement, KeyContext, MouseButton, MouseDownEvent,
-    MouseUpEvent, ParentElement, Render, SharedString, StyleRefinement, Styled, Subscription,
-    WeakEntity, Window, deferred, div, px,
+    Action, Anchor, AnyElement, AnyView, App, Axis, Bounds, Context, Entity, EntityId,
+    EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement, KeyContext, MouseButton,
+    MouseDownEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels, Render, SharedString,
+    StyleRefinement, Styled, Subscription, WeakEntity, Window, canvas, deferred, div, point, px,
 };
 use serde::{Deserialize, Serialize};
 use settings::{Settings, SettingsStore, TerminalDockPosition};
@@ -26,6 +26,100 @@ pub(crate) const PANEL_GAP: Pixels = px(4.);
 pub(crate) const PANEL_CORNER_RADIUS: Pixels = px(6.);
 pub(crate) const PANEL_GAP_HITBOX_OVERDRAW: Pixels = px(2.);
 pub(crate) const PANEL_GAP_HITBOX_SIZE: Pixels = px(8.);
+
+const PANEL_GUTTER_LIGHT_DARKEN: f32 = 0.05;
+const PANEL_GUTTER_DARK_DARKEN: f32 = 0.045;
+const CIRCLE_CORNER_CONTROL: f32 = 0.552_284_75;
+
+/// The exposed workspace color behind panel cards. Derive it from the darkest
+/// surface token so the 4px gutter stays visible regardless of whether a
+/// theme's background is lighter or darker than its panel surfaces.
+pub fn panel_gutter_background(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    let colors = theme.colors();
+    let darkest_surface = [
+        colors.background,
+        colors.panel_background,
+        colors.tab_bar_background,
+        colors.toolbar_background,
+        colors.editor_background,
+    ]
+    .into_iter()
+    .min_by(|a, b| a.l.total_cmp(&b.l))
+    .unwrap_or(colors.background);
+    theme.darken(
+        darkest_surface,
+        PANEL_GUTTER_LIGHT_DARKEN,
+        PANEL_GUTTER_DARK_DARKEN,
+    )
+}
+
+/// GPUI's `overflow_hidden` only clips to a rectangle, so opaque children paint
+/// square corners over their rounded container. Paint the area outside the
+/// card's rounded outline back to the surrounding color on top of those children.
+fn panel_corner_cutout_path(bounds: Bounds<Pixels>, radius: Pixels) -> Option<gpui::Path> {
+    let radius = radius
+        .min(bounds.size.width / 2.)
+        .min(bounds.size.height / 2.);
+    if radius <= px(0.) {
+        return None;
+    }
+
+    let left = bounds.origin.x;
+    let top = bounds.origin.y;
+    let right = left + bounds.size.width;
+    let bottom = top + bounds.size.height;
+    let control = radius * CIRCLE_CORNER_CONTROL;
+
+    let mut builder = PathBuilder::fill();
+    builder.move_to(point(left, top));
+    builder.line_to(point(right, top));
+    builder.line_to(point(right, bottom));
+    builder.line_to(point(left, bottom));
+    builder.close();
+
+    builder.move_to(point(left + radius, top));
+    builder.line_to(point(right - radius, top));
+    builder.cubic_bezier_to(
+        point(right, top + radius),
+        point(right - radius + control, top),
+        point(right, top + radius - control),
+    );
+    builder.line_to(point(right, bottom - radius));
+    builder.cubic_bezier_to(
+        point(right - radius, bottom),
+        point(right, bottom - radius + control),
+        point(right - radius + control, bottom),
+    );
+    builder.line_to(point(left + radius, bottom));
+    builder.cubic_bezier_to(
+        point(left, bottom - radius),
+        point(left + radius - control, bottom),
+        point(left, bottom - radius + control),
+    );
+    builder.line_to(point(left, top + radius));
+    builder.cubic_bezier_to(
+        point(left + radius, top),
+        point(left, top + radius - control),
+        point(left + radius - control, top),
+    );
+    builder.close();
+
+    builder.build().log_err()
+}
+
+pub(crate) fn panel_corner_mask(backdrop: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            if let Some(path) = panel_corner_cutout_path(bounds, PANEL_CORNER_RADIUS) {
+                window.paint_path(path, backdrop);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
 
 pub enum PanelEvent {
     ZoomIn,
@@ -1320,7 +1414,7 @@ impl Dock {
             .gap_2()
             .pl_2()
             .pr_1()
-            .bg(cx.theme().colors().tab_bar_background)
+            .bg(cx.theme().colors().panel_background)
             .border_b_1()
             .border_color(cx.theme().colors().border)
             .child(
@@ -1369,11 +1463,14 @@ impl Dock {
     ) -> Option<AnyElement> {
         let focus_handle = self.focus_handle.clone();
         let shell = self.render_panel_shell(window, cx)?;
+        let backdrop = panel_gutter_background(cx);
         Some(
             div()
                 .track_focus(&focus_handle)
                 .size_full()
+                .relative()
                 .child(shell)
+                .child(panel_corner_mask(backdrop))
                 .into_any_element(),
         )
     }
@@ -1385,6 +1482,7 @@ impl Render for Dock {
         if self.visible_entry().is_some() {
             let position = self.position;
             let shell = self.render_panel_shell(window, cx);
+            let backdrop = panel_gutter_background(cx);
             let resizable = self.resizable(cx);
             let create_resize_handle = || {
                 let handle = div()
@@ -1447,6 +1545,7 @@ impl Render for Dock {
 
             div()
                 .id("dock-panel")
+                .relative()
                 .key_context(dispatch_context)
                 .track_focus(&self.focus_handle(cx))
                 .focus_follows_mouse(WorkspaceSettings::get_global(cx).focus_follows_mouse, cx)
@@ -1462,6 +1561,7 @@ impl Render for Dock {
                 })
                 .children(shell)
                 .when(resizable, |this| this.child(create_resize_handle()))
+                .child(panel_corner_mask(backdrop))
         } else {
             div()
                 .id("dock-panel")
