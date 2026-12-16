@@ -1,5 +1,6 @@
 [profile.release]
 opt-level = "z"
+debug = false
 
 [profile.release.package]
 "*" = { opt-level = 3 }
