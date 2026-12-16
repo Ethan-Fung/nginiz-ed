@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
-  <path d="M6.25 3.75h7.1l4.4 4.4v12.1H6.25Z" fill="#f9a825" fill-opacity=".16" stroke="#f9a825" stroke-width="1.55" stroke-linejoin="round" />
-  <path d="M13.35 3.95v4.3h4.2" fill="none" stroke="#f9a825" stroke-width="1.35" stroke-linejoin="round" />
-  <text x="12" y="15.4" fill="#FFFFFF" stroke="#263142" stroke-width=".75" paint-order="stroke" stroke-linejoin="round" font-family="Segoe UI,Arial,sans-serif" font-size="9" font-weight="700" text-anchor="middle" textLength="12" lengthAdjust="spacingAndGlyphs">JSO</text>
-  <path d="M8.5 18h7" stroke="#f9a825" stroke-width="1.1" stroke-linecap="round" />
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 960 960"><path fill="#f9a825" d="M560-160v-80h120q17 0 28.5-11.5T720-280v-80q0-38 22-69t58-44v-14q-36-13-58-44t-22-69v-80q0-17-11.5-28.5T680-720H560v-80h120q50 0 85 35t35 85v80q0 17 11.5 28.5T840-560h40v160h-40q-17 0-28.5 11.5T800-360v80q0 50-35 85t-85 35zm-280 0q-50 0-85-35t-35-85v-80q0-17-11.5-28.5T120-400H80v-160h40q17 0 28.5-11.5T160-600v-80q0-50 35-85t85-35h120v80H280q-17 0-28.5 11.5T240-680v80q0 38-22 69t-58 44v14q36 13 58 44t22 69v80q0 17 11.5 28.5T280-240h120v80z"/></svg>

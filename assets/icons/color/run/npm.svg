@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
-  <rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="#F06464" fill-opacity=".16" stroke="#F06464" stroke-width="1.55" />
-  <text x="12" y="14.8" fill="#FFFFFF" stroke="#263142" stroke-width=".75" paint-order="stroke" stroke-linejoin="round" font-family="Segoe UI,Arial,sans-serif" font-size="9" font-weight="700" text-anchor="middle" textLength="12" lengthAdjust="spacingAndGlyphs">npm</text>
-  <path d="M7.5 17.5h9" stroke="#F06464" stroke-width="1.1" stroke-linecap="round" />
+<defs><linearGradient id="npmBg" x1="3" y1="2" x2="21" y2="23" gradientUnits="userSpaceOnUse"><stop stop-color="#F06464"/><stop offset="1" stop-color="#CB2E3B"/></linearGradient></defs>
+<rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="url(#npmBg)"/>
+<path d="M5.4 7h13.2v10h-3.3v-6.6h-2.4V17h-7.5V7Zm2.4 2.4v5.2h1.5V9.4H7.8Zm5.1 0v5.2h1.5V9.4h-1.5Zm3.3 0V14h1.5V9.4h-1.5Z" fill="#fff" fill-rule="evenodd"/>
 </svg>

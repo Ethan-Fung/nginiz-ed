@@ -2,10 +2,10 @@ use ui::{Icon, IconSize, prelude::*};
 
 use crate::model::RunType;
 
-pub(crate) const RUN_TYPE_TITLE_ICON_SIDE: f32 = 16.;
-pub(crate) const RUN_TYPE_GROUP_ICON_SIDE: f32 = 16.;
-pub(crate) const RUN_TYPE_ENTRY_ICON_SIDE: f32 = 16.;
-pub(crate) const RUN_TYPE_MENU_ICON_SIDE: f32 = 16.;
+pub(crate) const RUN_TYPE_TITLE_ICON_SIDE: f32 = 20.;
+pub(crate) const RUN_TYPE_GROUP_ICON_SIDE: f32 = 20.;
+pub(crate) const RUN_TYPE_ENTRY_ICON_SIDE: f32 = 18.;
+pub(crate) const RUN_TYPE_MENU_ICON_SIDE: f32 = 18.;
 pub(crate) const RUN_TYPE_TAB_ICON_SIDE: f32 = 16.;
 pub(crate) const RUN_ACTION_ICON_SIDE: f32 = 20.;
 
@@ -81,11 +81,12 @@ mod tests {
 
     #[test]
     fn run_configuration_type_icons_use_consistent_compact_sizes() {
-        // Type marks share the file tree scale; action controls keep a larger target.
-        assert_eq!(RUN_TYPE_TITLE_ICON_SIDE, 16.);
+        // Surface-specific sizes keep type marks legible without crowding rows or tabs.
+        assert_eq!(RUN_TYPE_TITLE_ICON_SIDE, 20.);
         assert_eq!(RUN_ACTION_ICON_SIDE, 20.);
-        assert_eq!(RUN_TYPE_GROUP_ICON_SIDE, 16.);
-        assert_eq!(RUN_TYPE_ENTRY_ICON_SIDE, 16.);
-        assert_eq!(RUN_TYPE_MENU_ICON_SIDE, 16.);
+        assert_eq!(RUN_TYPE_GROUP_ICON_SIDE, 20.);
+        assert_eq!(RUN_TYPE_ENTRY_ICON_SIDE, 18.);
+        assert_eq!(RUN_TYPE_MENU_ICON_SIDE, 18.);
+        assert_eq!(RUN_TYPE_TAB_ICON_SIDE, 16.);
     }
 }
