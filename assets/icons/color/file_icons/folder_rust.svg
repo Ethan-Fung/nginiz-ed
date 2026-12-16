@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
-  <path d="M3.5 7.5a1.5 1.5 0 0 1 1.5-1.5h4l1.8 1.8h8a1.5 1.5 0 0 1 1.5 1.5v1H3.5Z" fill="#ff7043" fill-opacity=".38" stroke="#ff7043" stroke-width="1.35" stroke-linejoin="round" />
-  <path d="M2.75 7.75a1.5 1.5 0 0 1 1.5-1.5h5l1.7 1.75h8.3a1.5 1.5 0 0 1 1.5 1.5v7.25a1.5 1.5 0 0 1-1.5 1.5H4.25a1.5 1.5 0 0 1-1.5-1.5Z" fill="#ff7043" fill-opacity=".22" stroke="#ff7043" stroke-width="1.55" stroke-linejoin="round" />
-  <path d="M6.25 11.1h11.5" stroke="#ff7043" stroke-opacity=".65" stroke-width=".8" stroke-linecap="round" />
-  <text x="12" y="16.1" fill="#ff7043" font-family="Segoe UI,Arial,sans-serif" font-size="8.5" font-weight="700" text-anchor="middle" textLength="11" lengthAdjust="spacingAndGlyphs">Rs</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 16 16"><path fill="#ff7043" d="m6.922 3.768l-.644-.536A1 1 0 0 0 5.638 3H2a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1H7.562a1 1 0 0 1-.64-.232"/><path fill="#ffe4d6" d="M15 12v.5a.5.5 0 0 1-1 0V12a1 1 0 0 0-1-1a1.5 1.5 0 0 0 1.498-1.58A1.558 1.557 0 0 0 12.915 8H7v1h1v4H7v1h4v-1h-1v-1h2c.41.41.149 1.154.59 1.685a.95.95 0 0 0 .73.315H16v-2Zm-3-2h-2V9h2a.5.5 0 0 1 0 1"/></svg>

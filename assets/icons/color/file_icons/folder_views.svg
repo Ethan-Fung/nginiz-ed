@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
-  <path d="M3.5 7.5a1.5 1.5 0 0 1 1.5-1.5h4l1.8 1.8h8a1.5 1.5 0 0 1 1.5 1.5v1H3.5Z" fill="#ff7043" fill-opacity=".38" stroke="#ff7043" stroke-width="1.35" stroke-linejoin="round" />
-  <path d="M2.75 7.75a1.5 1.5 0 0 1 1.5-1.5h5l1.7 1.75h8.3a1.5 1.5 0 0 1 1.5 1.5v7.25a1.5 1.5 0 0 1-1.5 1.5H4.25a1.5 1.5 0 0 1-1.5-1.5Z" fill="#ff7043" fill-opacity=".22" stroke="#ff7043" stroke-width="1.55" stroke-linejoin="round" />
-  <path d="M6.25 11.1h11.5" stroke="#ff7043" stroke-opacity=".65" stroke-width=".8" stroke-linecap="round" />
-  <text x="12" y="16.1" fill="#ff7043" font-family="Segoe UI,Arial,sans-serif" font-size="8.5" font-weight="700" text-anchor="middle" textLength="11" lengthAdjust="spacingAndGlyphs">VW</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 16 16"><path fill="#ff7043" d="m6.922 3.768l-.644-.536A1 1 0 0 0 5.638 3H2a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1H7.562a1 1 0 0 1-.64-.232"/><path fill="#ffccbc" d="m7 6l1 8l3.5 1l3.5-1l1-8zm4 2.95L9.33 10L11 11.051V12l-2.617-1.693v-.614L11 8Zm3.618 1.364L12 12v-.949L13.681 10L12 8.95V8l2.618 1.687z"/></svg>

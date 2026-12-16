@@ -30,6 +30,12 @@ use workspace::{
     register_project_item,
 };
 
+#[test]
+fn project_panel_icons_use_twenty_pixel_slots() {
+    // Twenty-pixel glyphs stay legible inside the existing 24-pixel project-tree rows.
+    assert_eq!(PROJECT_PANEL_ICON_SIDE, 20.);
+}
+
 #[gpui::test]
 async fn test_visible_list(cx: &mut gpui::TestAppContext) {
     init_test(cx);

@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
-  <path d="M3.5 7.5a1.5 1.5 0 0 1 1.5-1.5h4l1.8 1.8h8a1.5 1.5 0 0 1 1.5 1.5v1H3.5Z" fill="#0277bd" fill-opacity=".38" stroke="#0277bd" stroke-width="1.35" stroke-linejoin="round" />
-  <path d="M2.75 7.75a1.5 1.5 0 0 1 1.5-1.5h5l1.7 1.75h8.3a1.5 1.5 0 0 1 1.5 1.5v7.25a1.5 1.5 0 0 1-1.5 1.5H4.25a1.5 1.5 0 0 1-1.5-1.5Z" fill="#0277bd" fill-opacity=".22" stroke="#0277bd" stroke-width="1.55" stroke-linejoin="round" />
-  <path d="M6.25 11.1h11.5" stroke="#0277bd" stroke-opacity=".65" stroke-width=".8" stroke-linecap="round" />
-  <text x="12" y="16.1" fill="#0277bd" font-family="Segoe UI,Arial,sans-serif" font-size="8.5" font-weight="700" text-anchor="middle" textLength="11" lengthAdjust="spacingAndGlyphs">DOC</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 16 16"><path fill="#0277bd" d="m6.922 3.768l-.644-.536A1 1 0 0 0 5.638 3H2a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1H7.562a1 1 0 0 1-.64-.232"/><path fill="#b3e5fc" d="M12 5H8.5a.5.5 0 0 0-.5.5v8a.5.5 0 0 0 .5.5h6a.5.5 0 0 0 .5-.5V8Zm0 8H9v-1h3zm2-2H9v-1h5zm-2.414-2.586V6L14 8.414Z"/></svg>

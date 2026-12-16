@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
-  <path d="M6.25 3.75h7.1l4.4 4.4v12.1H6.25Z" fill="#fbc02d" fill-opacity=".16" stroke="#fbc02d" stroke-width="1.55" stroke-linejoin="round" />
-  <path d="M13.35 3.95v4.3h4.2" fill="none" stroke="#fbc02d" stroke-width="1.35" stroke-linejoin="round" />
-  <text x="12" y="15.4" fill="#FFFFFF" stroke="#263142" stroke-width=".75" paint-order="stroke" stroke-linejoin="round" font-family="Segoe UI,Arial,sans-serif" font-size="9" font-weight="700" text-anchor="middle" textLength="12" lengthAdjust="spacingAndGlyphs">BIC</text>
-  <path d="M8.5 18h7" stroke="#fbc02d" stroke-width="1.1" stroke-linecap="round" />
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24"><path fill="#fbc02d" d="M3 18S4.15 6.885 7 3l5 1l-1 3H9v7h1c1.9-2.915 5.783-3.98 8.157-2.915c4.475 1.915 2.998 5.967.148 7.905C16.025 20.548 10.113 23.05 3 18"/></svg>

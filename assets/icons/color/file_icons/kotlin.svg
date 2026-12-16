@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
-  <path d="M6.25 3.75h7.1l4.4 4.4v12.1H6.25Z" fill="#7c4dff" fill-opacity=".16" stroke="#7c4dff" stroke-width="1.55" stroke-linejoin="round" />
-  <path d="M13.35 3.95v4.3h4.2" fill="none" stroke="#7c4dff" stroke-width="1.35" stroke-linejoin="round" />
-  <text x="12" y="15.4" fill="#FFFFFF" stroke="#263142" stroke-width=".75" paint-order="stroke" stroke-linejoin="round" font-family="Segoe UI,Arial,sans-serif" font-size="9" font-weight="700" text-anchor="middle" textLength="9" lengthAdjust="spacingAndGlyphs">Kt</text>
-  <path d="M8.5 18h7" stroke="#7c4dff" stroke-width="1.1" stroke-linecap="round" />
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24"><defs><linearGradient id="SVGO9IkJb7f" x1="1.725" x2="22.185" y1="22.67" y2="1.982" gradientTransform="translate(1.306 1.129)scale(.89324)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7c4dff"/><stop offset=".5" stop-color="#d500f9"/><stop offset="1" stop-color="#ef5350"/></linearGradient></defs><path fill="url(#SVGO9IkJb7f)" d="M2.975 2.976v18.048h18.05v-.03l-4.478-4.511l-4.48-4.515l4.48-4.515l4.443-4.477z"/></svg>
