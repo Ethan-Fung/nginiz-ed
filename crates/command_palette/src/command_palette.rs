@@ -17,19 +17,17 @@ use command_palette_hooks::{
 use command_palette_settings::CommandPaletteSettings;
 
 use fuzzy_nucleo::{StringMatch, StringMatchCandidate};
-use i18n::translate_action_label;
 use gpui::{
     Action, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
     ParentElement, Render, Styled, Task, TaskExt, WeakEntity, Window, actions,
 };
+use i18n::translate_action_label;
 use persistence::CommandPaletteDB;
 use picker::Direction;
 use picker::{Picker, PickerDelegate};
 use postage::{sink::Sink, stream::Stream};
 use settings::Settings;
-use ui::{
-    ButtonLike, HighlightedLabel, KeyBinding, ListItem, ListItemSpacing, Tooltip, prelude::*,
-};
+use ui::{HighlightedLabel, KeyBinding, ListItem, ListItemSpacing, Tooltip, prelude::*};
 use util::ResultExt;
 use workspace::{ModalView, Workspace, WorkspaceSettings};
 use zed_actions::{OpenZedUrl, command_palette::Toggle};
@@ -463,32 +461,13 @@ impl CommandPaletteDelegate {
                 window.prevent_default();
             })
             .child(
-                ButtonLike::new(("remove-command-history", ix))
+                IconButton::new(("remove-command-history", ix), IconName::HistoryRerun)
                     .aria_label(i18n::tr!("Remove from Command History"))
+                    .icon_color(Color::Muted)
                     .tooltip(Tooltip::for_action_title(
                         i18n::tr!("Remove from Command History"),
                         &RemoveSelected,
                     ))
-                    .child(
-                        h_flex()
-                            .relative()
-                            .child(
-                                h_flex()
-                                    .group_hover("command-history-button", |this| this.invisible())
-                                    .child(
-                                        Icon::new(IconName::HistoryRerun)
-                                            .color(Color::Muted)
-                                            .size(IconSize::Small),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .absolute()
-                                    .inset_0()
-                                    .visible_on_hover("command-history-button")
-                                    .child(Icon::new(IconName::Close).size(IconSize::Small)),
-                            ),
-                    )
                     .on_click(cx.listener(move |picker, _, window, cx| {
                         window.prevent_default();
                         picker
@@ -627,14 +606,9 @@ impl PickerDelegate for CommandPaletteDelegate {
                     .iter()
                     .map(|command| command.search_name.clone())
                     .collect::<Vec<_>>();
-                let matches = find_command_matches(
-                    names,
-                    search_names,
-                    &query,
-                    used_commands,
-                    &executor,
-                )
-                .await;
+                let matches =
+                    find_command_matches(names, search_names, &query, used_commands, &executor)
+                        .await;
 
                 let intercept_result = if is_zed_link {
                     CommandInterceptResult {
@@ -923,13 +897,9 @@ async fn find_command_matches(
         .map(|(index, name)| StringMatchCandidate::new(index, name))
         .collect::<Vec<_>>();
 
-    let mut matches = fuzzy_nucleo::match_strings_async(
-        &candidates,
-        query,
-        match_options(),
-        executor.clone(),
-    )
-    .await;
+    let mut matches =
+        fuzzy_nucleo::match_strings_async(&candidates, query, match_options(), executor.clone())
+            .await;
 
     // English search aliases: a Chinese query never matches them, so only run
     // the second pass for ASCII queries.
@@ -1977,9 +1947,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn localized_command_matches_rank_english_alias_by_final_score(
-        cx: &mut TestAppContext,
-    ) {
+    async fn localized_command_matches_rank_english_alias_by_final_score(cx: &mut TestAppContext) {
         let commands = vec![
             Command {
                 name: SharedString::from("很长的中文名称g包含i零散t字母"),

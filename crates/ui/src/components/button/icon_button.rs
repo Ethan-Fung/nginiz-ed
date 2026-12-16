@@ -7,6 +7,10 @@ use crate::{
 };
 use crate::{IconName, IconSize};
 
+pub const PURE_ICON_BUTTON_SIDE: f32 = 32.;
+pub const PURE_ICON_BUTTON_CANVAS: f32 = 24.;
+pub const PURE_ICON_BUTTON_PADDING: f32 = 4.;
+
 /// The shape of an [`IconButton`].
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
 pub enum IconButtonShape {
@@ -17,10 +21,10 @@ pub enum IconButtonShape {
 #[derive(IntoElement, RegisterComponent)]
 pub struct IconButton {
     base: ButtonLike,
-    shape: IconButtonShape,
+    _shape: IconButtonShape,
     icon: IconName,
     polychrome_icon: Option<SharedString>,
-    icon_size: IconSize,
+    _icon_size: IconSize,
     icon_color: Color,
     hover_color: Option<Color>,
     selected_icon: Option<IconName>,
@@ -35,10 +39,10 @@ impl IconButton {
     pub fn new(id: impl Into<ElementId>, icon: IconName) -> Self {
         let mut this = Self {
             base: ButtonLike::new(id),
-            shape: IconButtonShape::Wide,
+            _shape: IconButtonShape::Wide,
             icon,
             polychrome_icon: None,
-            icon_size: IconSize::default(),
+            _icon_size: IconSize::default(),
             icon_color: Color::Default,
             hover_color: None,
             selected_icon: None,
@@ -53,7 +57,7 @@ impl IconButton {
     }
 
     pub fn shape(mut self, shape: IconButtonShape) -> Self {
-        self.shape = shape;
+        self._shape = shape;
         self
     }
 
@@ -85,7 +89,7 @@ impl IconButton {
     }
 
     pub fn icon_size(mut self, icon_size: IconSize) -> Self {
-        self.icon_size = icon_size;
+        self._icon_size = icon_size;
         self
     }
 
@@ -261,7 +265,7 @@ impl VisibleOnHover for IconButton {
 
 impl RenderOnce for IconButton {
     #[allow(refining_impl_trait)]
-    fn render(self, window: &mut Window, cx: &mut App) -> ButtonLike {
+    fn render(self, _window: &mut Window, cx: &mut App) -> ButtonLike {
         let is_disabled = self.base.disabled;
         let is_selected = self.base.selected;
 
@@ -286,31 +290,32 @@ impl RenderOnce for IconButton {
             .filter(|_| !is_disabled && !is_selected)
             .map(|color| Color::Custom(color.color(cx).opacity(self.alpha.unwrap_or(1.0))));
 
+        let canvas = IconSize::Custom(rems_from_px(PURE_ICON_BUTTON_CANVAS));
         let icon_element = if let Some(path) = self.polychrome_icon {
             Icon::from_path(path)
-                .size(self.icon_size)
+                .size(canvas)
+                .opacity(if is_disabled { 0.38 } else { 1.0 })
+        } else if icon.asset().polychrome {
+            Icon::new(icon)
+                .size(canvas)
                 .opacity(if is_disabled { 0.38 } else { 1.0 })
         } else {
             Icon::new(icon)
-                .size(self.icon_size)
+                .size(canvas)
                 .color(icon_color)
                 .group_hover_color(hover_color)
         };
 
-        self.base
-            .map(|this| match self.shape {
-                IconButtonShape::Square => {
-                    let size = self.icon_size.square(window, cx);
-                    this.width(size).height(size.into())
-                }
-                IconButtonShape::Wide => this,
-            })
-            .child(match self.indicator {
-                Some(indicator) => IconWithIndicator::new(icon_element, Some(indicator))
-                    .indicator_border_color(self.indicator_border_color)
-                    .into_any_element(),
-                None => icon_element.into_any_element(),
-            })
+        let mut base = self.base;
+        base.width = Some(rems_from_px(PURE_ICON_BUTTON_SIDE).into());
+        base.height = Some(rems_from_px(PURE_ICON_BUTTON_SIDE).into());
+        base.content_padding = Some(rems_from_px(PURE_ICON_BUTTON_PADDING));
+        base.child(match self.indicator {
+            Some(indicator) => IconWithIndicator::new(icon_element, Some(indicator))
+                .indicator_border_color(self.indicator_border_color)
+                .into_any_element(),
+            None => icon_element.into_any_element(),
+        })
     }
 }
 
@@ -497,5 +502,40 @@ impl Component for IconButton {
                 ),
             ])
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, px};
+
+    use super::*;
+
+    struct FixedGeometryView;
+
+    impl Render for FixedGeometryView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().child(
+                IconButton::new("geometry", IconName::Archive)
+                    .shape(IconButtonShape::Square)
+                    .size(ButtonSize::Compact)
+                    .icon_size(IconSize::XSmall),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn icon_button_ignores_legacy_small_size_overrides(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings_store = settings::SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+        });
+        let (_view, cx) = cx.add_window_view(|_, _| FixedGeometryView);
+        let bounds = cx
+            .debug_bounds("ICON-Archive")
+            .expect("fixed geometry icon button bounds");
+        assert_eq!(bounds.size.width, px(PURE_ICON_BUTTON_SIDE));
+        assert_eq!(bounds.size.height, px(PURE_ICON_BUTTON_SIDE));
     }
 }

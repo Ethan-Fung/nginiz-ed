@@ -9,8 +9,8 @@ use zed_actions::Spawn;
 use crate::model::RunConfiguration;
 use crate::service::{RunService, RunServiceEvent};
 use crate::run_icons::{
-    RUN_ACTION_ICON_SIDE, RUN_TYPE_MENU_ICON_SIDE, RUN_TYPE_TITLE_ICON_SIDE, RunActionIcon,
-    icon_size, type_icon, type_icon_path,
+    RUN_TYPE_MENU_ICON_SIDE, RUN_TYPE_TITLE_ICON_SIDE, RunActionIcon, icon_size, type_icon,
+    type_icon_path,
 };
 use crate::{Debug, EditConfigurations, Run, Stop, service_for_id};
 
@@ -280,7 +280,6 @@ impl Render for RunWidget {
                         if rerun { IconName::Rerun } else { IconName::PlayFilled },
                     )
                     .polychrome_icon(run_action.path())
-                    .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                     .tooltip(Tooltip::text(if rerun {
                         i18n::tr!("Rerun")
                     } else {
@@ -292,7 +291,6 @@ impl Render for RunWidget {
                 .child(
                     IconButton::new("run-widget-debug", IconName::Debug)
                         .polychrome_icon(RunActionIcon::Debug.path())
-                        .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                         .tooltip(Tooltip::text(i18n::tr!("Debug")))
                         .disabled(!enabled)
                     .on_click(|_, window, cx| {
@@ -313,7 +311,6 @@ impl Render for RunWidget {
                                 .child(
                                     IconButton::new("run-widget-stop", IconName::Stop)
                                         .polychrome_icon(RunActionIcon::Stop.path())
-                                        .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                                         .tooltip(Tooltip::text(i18n::tr!("Stop")))
                                         .on_click(|_, window, cx| {
                                             window.dispatch_action(Box::new(Stop), cx)

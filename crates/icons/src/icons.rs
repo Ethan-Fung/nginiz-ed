@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock},
+};
 
 use serde::{Deserialize, Serialize};
 use strum::{EnumIter, EnumString, IntoStaticStr};
@@ -305,12 +308,120 @@ pub enum IconName {
     ZedSrcExtension,
 }
 
+#[derive(Debug, Clone)]
+pub struct IconAsset {
+    pub polychrome: bool,
+    pub canonical: Arc<str>,
+    pub light: Option<Arc<str>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct IconVariants {
+    pub dark: Arc<str>,
+    pub light: Option<Arc<str>>,
+}
+
+#[derive(Deserialize)]
+struct RawManifest {
+    icons: HashMap<String, RawAsset>,
+    file_icons: HashMap<String, RawAsset>,
+    run_icons: HashMap<String, RawAsset>,
+}
+
+#[derive(Deserialize)]
+struct RawAsset {
+    channel: String,
+    canonical: String,
+    light: Option<String>,
+}
+
+struct AssetRegistry {
+    icons: HashMap<String, IconAsset>,
+    polychrome: HashMap<String, IconVariants>,
+}
+
+static ASSET_REGISTRY: LazyLock<AssetRegistry> = LazyLock::new(|| {
+    let raw: RawManifest =
+        match serde_json::from_str(include_str!("../../../assets/icons/intellij/manifest.json")) {
+            Ok(raw) => raw,
+            Err(_) => {
+                return AssetRegistry {
+                    icons: HashMap::new(),
+                    polychrome: HashMap::new(),
+                };
+            }
+        };
+
+    let mut icons = HashMap::with_capacity(raw.icons.len());
+    let mut polychrome = HashMap::new();
+    for (name, raw_asset) in raw.icons {
+        let canonical: Arc<str> = Arc::from(raw_asset.canonical);
+        let light = raw_asset.light.map(Arc::<str>::from);
+        let is_polychrome = raw_asset.channel == "polychrome";
+        if is_polychrome {
+            polychrome.insert(
+                canonical.to_string(),
+                IconVariants {
+                    dark: canonical.clone(),
+                    light: light.clone(),
+                },
+            );
+        }
+        icons.insert(
+            name,
+            IconAsset {
+                polychrome: is_polychrome,
+                canonical,
+                light,
+            },
+        );
+    }
+    for raw_asset in raw
+        .file_icons
+        .into_values()
+        .chain(raw.run_icons.into_values())
+    {
+        if raw_asset.channel != "polychrome" {
+            continue;
+        }
+        let canonical: Arc<str> = Arc::from(raw_asset.canonical);
+        polychrome.insert(
+            canonical.to_string(),
+            IconVariants {
+                dark: canonical,
+                light: raw_asset.light.map(Arc::<str>::from),
+            },
+        );
+    }
+    AssetRegistry { icons, polychrome }
+});
+
 impl IconName {
-    /// Returns the path to this icon.
+    /// Returns the canonical path to this icon. Polychrome icons resolve their
+    /// light-appearance companion through [`polychrome_variants`].
     pub fn path(&self) -> Arc<str> {
         let file_stem: &'static str = self.into();
+        if let Some(asset) = ASSET_REGISTRY.icons.get(file_stem) {
+            return asset.canonical.clone();
+        }
         format!("icons/{file_stem}.svg").into()
     }
+
+    pub fn asset(&self) -> IconAsset {
+        let file_stem: &'static str = self.into();
+        if let Some(asset) = ASSET_REGISTRY.icons.get(file_stem) {
+            return asset.clone();
+        }
+        IconAsset {
+            polychrome: false,
+            canonical: self.path(),
+            light: None,
+        }
+    }
+}
+
+pub fn polychrome_variants(path: &str) -> Option<IconVariants> {
+    ASSET_REGISTRY.polychrome.get(path).cloned()
 }
 
 #[cfg(test)]
@@ -352,5 +463,100 @@ mod tests {
         }
 
         Ok(())
+    }
+
+    #[test]
+    fn test_manifest_covers_bundled_intellij_assets() {
+        let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../../assets/icons/intellij/manifest.json"))
+                .expect("bundled icon manifest must be valid JSON");
+
+        let mut listed_paths = std::collections::HashSet::new();
+        for group in ["icons", "file_icons", "run_icons"] {
+            let entries = manifest[group]
+                .as_object()
+                .expect("manifest group must be an object");
+            assert!(
+                !entries.is_empty(),
+                "manifest group {group} must not be empty"
+            );
+            for (role, entry) in entries {
+                let canonical = entry["canonical"].as_str().expect("canonical path");
+                assert!(
+                    assets.join(canonical).is_file(),
+                    "{group}/{role} canonical asset missing: {canonical}"
+                );
+                listed_paths.insert(canonical.to_string());
+                if let Some(light) = entry["light"].as_str() {
+                    assert!(
+                        assets.join(light).is_file(),
+                        "{group}/{role} light variant missing: {light}"
+                    );
+                    listed_paths.insert(light.to_string());
+                }
+                let url = entry["source_url"].as_str().expect("source URL");
+                assert!(
+                    url.starts_with("https://intellij-icons.jetbrains.design/icons/"),
+                    "{group}/{role} has non-IntelliJ source: {url}"
+                );
+                assert!(matches!(
+                    entry["license_header"].as_str(),
+                    Some("present" | "missing")
+                ));
+            }
+        }
+
+        for icon in IconName::iter() {
+            let asset = icon.asset();
+            assert!(
+                assets.join(asset.canonical.as_ref()).is_file(),
+                "{icon:?} canonical asset is missing"
+            );
+            let variants = crate::polychrome_variants(asset.canonical.as_ref());
+            assert_eq!(
+                asset.polychrome,
+                variants.is_some(),
+                "{icon:?} polychrome classification must match manifest"
+            );
+            if let Some(variants) = variants {
+                assert!(
+                    assets.join(variants.dark.as_ref()).is_file(),
+                    "{icon:?} dark variant is missing"
+                );
+                if let Some(light) = variants.light {
+                    assert!(
+                        assets.join(light.as_ref()).is_file(),
+                        "{icon:?} light variant is missing"
+                    );
+                }
+            }
+        }
+
+        for directory in ["icons/color/file_icons", "icons/color/run"] {
+            for entry in std::fs::read_dir(assets.join(directory)).expect("colored icon directory")
+            {
+                let path = entry.expect("colored icon entry").path();
+                if path.extension().is_none_or(|extension| extension != "svg") {
+                    continue;
+                }
+                let relative = format!(
+                    "{}/{}",
+                    directory,
+                    path.file_name().expect("file name").to_string_lossy()
+                );
+                assert!(
+                    listed_paths.contains(&relative),
+                    "bundled colored icon is missing from provenance manifest: {relative}"
+                );
+            }
+        }
+
+        assert!(!assets.join("icons/file_icons").exists());
+        assert!(
+            !assets
+                .join("icons/color/file_icons/LICENSE-material-icon-theme.txt")
+                .exists()
+        );
     }
 }

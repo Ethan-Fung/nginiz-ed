@@ -489,6 +489,7 @@ pub struct ButtonLike {
     pub(super) active_background: Option<Hsla>,
     pub(super) width: Option<DefiniteLength>,
     pub(super) height: Option<Length>,
+    pub(super) content_padding: Option<Rems>,
     pub(super) layer: Option<ElevationIndex>,
     tab_index: Option<isize>,
     pub(super) size: ButtonSize,
@@ -526,6 +527,7 @@ impl ButtonLike {
             active_background: None,
             width: None,
             height: None,
+            content_padding: None,
             size: ButtonSize::Default,
             rounding: Some(ButtonLikeRounding::ALL),
             aria_label: None,
@@ -754,6 +756,7 @@ impl ParentElement for ButtonLike {
 
 impl RenderOnce for ButtonLike {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let content_padding = self.content_padding;
         let style = self
             .selected_style
             .filter(|_| self.selected)
@@ -813,12 +816,17 @@ impl RenderOnce for ButtonLike {
                     .when(rounding.bottom_left, |this| this.rounded_bl_sm())
             })
             .gap(DynamicSpacing::Base04.rems(cx))
-            .map(|this| match self.size {
-                ButtonSize::Large | ButtonSize::Medium => this.px(DynamicSpacing::Base08.rems(cx)),
-                ButtonSize::Default | ButtonSize::Compact => {
-                    this.px(DynamicSpacing::Base04.rems(cx))
-                }
-                ButtonSize::None => this.px_px(),
+            .map(|this| match content_padding {
+                Some(padding) => this.px(padding),
+                None => match self.size {
+                    ButtonSize::Large | ButtonSize::Medium => {
+                        this.px(DynamicSpacing::Base08.rems(cx))
+                    }
+                    ButtonSize::Default | ButtonSize::Compact => {
+                        this.px(DynamicSpacing::Base04.rems(cx))
+                    }
+                    ButtonSize::None => this.px_px(),
+                },
             })
             .border_color(style.enabled(self.layer, cx).border_color)
             .bg(style.enabled(self.layer, cx).background)

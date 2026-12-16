@@ -97,7 +97,7 @@ use theme_settings::ThemeSettings;
 use time::OffsetDateTime;
 use ui::{
     ButtonLike, Checkbox, Chip, ContextMenu, ContextMenuEntry, Divider, DocumentationSide,
-    ElevationIndex, IndentGuideColors, KeyBinding, PopoverMenu, PopoverMenuHandle,
+    ElevationIndex, HierarchyIcon, IndentGuideColors, KeyBinding, PopoverMenu, PopoverMenuHandle,
     ProjectEmptyState, ScrollAxes, Scrollbars, SplitButton, Tab, TintColor, Tooltip, WithScrollbar,
     prelude::*,
 };
@@ -336,7 +336,7 @@ impl Render for DraggedGitEntryView {
                             this.child(Label::new(format!("{} entries", self.entry_count)))
                         } else {
                             this.when_some(self.icon.clone(), |this, icon| {
-                                this.child(Icon::from_path(icon))
+                                this.child(HierarchyIcon::new(Icon::from_path(icon)))
                             })
                             .child(Label::new(self.filename.clone()))
                         }
@@ -9393,7 +9393,6 @@ impl GitPanel {
                 let icon = file_icon
                     .map(Icon::from_path)
                     .unwrap_or_else(|| Icon::new(IconName::File))
-                    .size(IconSize::Small)
                     .color(Color::Muted);
                 let reserves_chevron_slot =
                     tree_view && folder_indicator.shows_chevron() && folder_indicator.shows_icon();
@@ -9408,10 +9407,10 @@ impl GitPanel {
                                     .invisible()
                                     .flex_none(),
                             )
-                            .child(icon),
+                            .child(HierarchyIcon::new(icon)),
                     )
                 } else {
-                    this.child(icon)
+                    this.child(HierarchyIcon::new(icon))
                 }
             })
             .when(status_style != StatusStyle::LabelColor, |el| {
@@ -9664,6 +9663,7 @@ impl GitPanel {
                         .unwrap_or_else(|| Icon::new(fallback))
                         .size(IconSize::Small)
                         .color(Color::Muted)
+                        .into_any_element()
                 };
 
                 let mut indicators = Vec::new();
@@ -9674,10 +9674,12 @@ impl GitPanel {
                     ));
                 }
                 if folder_indicator.shows_icon() {
-                    indicators.push(render_indicator(
-                        folder_indicators.icon,
-                        fallback_folder_icon,
-                    ));
+                    let icon = folder_indicators
+                        .icon
+                        .map(Icon::from_path)
+                        .unwrap_or_else(|| Icon::new(fallback_folder_icon))
+                        .color(Color::Muted);
+                    indicators.push(HierarchyIcon::new(icon).into_any_element());
                 }
                 indicators
             }))

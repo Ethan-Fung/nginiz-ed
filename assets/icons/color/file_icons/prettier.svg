@@ -1,1 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 16 16"><path fill="#f44336" d="M2 8h4v1H2zm0 6h4v1H2zm9-10h3v1h-3zM2 2h3v1H2z"/><path fill="#f9a825" d="M9 2h3v1H9zm1 4h4v1h-4zm-5 6h1v1H5zm-3-2h6v1H2z"/><path fill="#26a69a" d="M2 12h3v1H2zm7-4h5v1H9zM2 4h4v1H2zm3-2h4v1H5z"/><path fill="#ba68c8" d="M2 6h3v1H2zm7-2h2v1H9zm-1 6h4v1H8z"/></svg>
+
+<!-- Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <rect width="8" height="1" x="3" y="1" fill="#548AF7" rx=".5"/>
+  <rect width="5" height="1" x="3" y="3" fill="#548AF7" rx=".5"/>
+  <rect width="3" height="1" x="3" y="5" fill="#A571E6" rx=".5"/>
+  <rect width="4" height="1" x="9" y="3" fill="#A571E6" rx=".5"/>
+  <rect width="4" height="1" x="10" y="5" fill="#D6AE58" rx=".5"/>
+  <rect width="4" height="1" x="9" y="7" fill="#548AF7" rx=".5"/>
+  <rect width="3" height="1" x="3" y="7" fill="#DB5C5C" rx=".5"/>
+  <rect width="1" height="1" x="7" y="7" fill="#D6AE58" rx=".5"/>
+  <rect width="2" height="1" x="3" y="11" fill="#548AF7" rx=".5"/>
+  <rect width="1" height="1" x="6" y="11" fill="#A571E6" rx=".5"/>
+  <rect width="4" height="1" x="3" y="13" fill="#DB5C5C" rx=".5"/>
+  <rect width="6" height="1" x="5" y="9" fill="#D6AE58" rx=".5"/>
+  <rect width="1" height="1" x="3" y="9" fill="#A571E6" rx=".5"/>
+</svg>

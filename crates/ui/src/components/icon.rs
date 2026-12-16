@@ -12,9 +12,43 @@ use gpui::{
 };
 pub use icon_decoration::*;
 pub use icons::*;
+use theme::Appearance;
 
 use crate::traits::transformable::Transformable;
 use crate::{Indicator, prelude::*};
+
+pub const HIERARCHY_ICON_SLOT: f32 = 20.;
+pub const HIERARCHY_ICON_CANVAS: f32 = 16.;
+pub const HIERARCHY_ICON_PADDING: f32 = 2.;
+
+/// A file, folder, or file-type icon inside a tree-like hierarchy. The outer
+/// slot is fixed so rows, drag previews, and decorations share one geometry.
+#[derive(IntoElement)]
+pub struct HierarchyIcon {
+    icon: Icon,
+}
+
+impl HierarchyIcon {
+    pub fn new(icon: Icon) -> Self {
+        Self { icon }
+    }
+}
+
+impl RenderOnce for HierarchyIcon {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        div()
+            .debug_selector(|| "hierarchy-icon".to_owned())
+            .size(rems_from_px(HIERARCHY_ICON_SLOT))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                self.icon
+                    .size(IconSize::Custom(rems_from_px(HIERARCHY_ICON_CANVAS))),
+            )
+    }
+}
 
 #[derive(IntoElement)]
 pub enum AnyIcon {
@@ -139,7 +173,10 @@ enum IconSource {
     ///
     /// Unlike [`IconSource::Embedded`], this is rasterized as an image so its
     /// original colors are preserved instead of being replaced by `text_color`.
-    EmbeddedImage(SharedString),
+    EmbeddedImage {
+        dark: SharedString,
+        light: SharedString,
+    },
     /// An image file located at the specified path.
     ///
     /// Currently our SVG renderer is missing support for rendering polychrome SVGs.
@@ -163,8 +200,19 @@ pub struct Icon {
 
 impl Icon {
     pub fn new(icon: IconName) -> Self {
+        let asset = icon.asset();
+        let source = if asset.polychrome {
+            let dark: SharedString = asset.canonical.into();
+            let light: SharedString = match asset.light {
+                Some(path) => path.into(),
+                None => dark.clone(),
+            };
+            IconSource::EmbeddedImage { dark, light }
+        } else {
+            IconSource::Embedded(asset.canonical.into())
+        };
         Self {
-            source: IconSource::Embedded(icon.path().into()),
+            source,
             color: Color::default(),
             group_hover_color: None,
             size: IconSize::default().rems(),
@@ -180,8 +228,18 @@ impl Icon {
     /// - Other paths are treated as external raster images (from icon themes)
     pub fn from_path(path: impl Into<SharedString>) -> Self {
         let path = path.into();
-        let source = if path.starts_with("icons/color/") {
-            IconSource::EmbeddedImage(path)
+        let source = if let Some(variants) = icons::polychrome_variants(path.as_ref()) {
+            let dark: SharedString = variants.dark.into();
+            let light: SharedString = match variants.light {
+                Some(light) => light.into(),
+                None => dark.clone(),
+            };
+            IconSource::EmbeddedImage { dark, light }
+        } else if path.starts_with("icons/color/") {
+            IconSource::EmbeddedImage {
+                dark: path.clone(),
+                light: path,
+            }
         } else if path.starts_with("icons/") {
             IconSource::Embedded(path)
         } else {
@@ -269,7 +327,12 @@ impl RenderOnce for Icon {
         let color = self.color.color(cx);
         let svg = match self.source {
             IconSource::Embedded(path) => svg().path(path),
-            IconSource::EmbeddedImage(path) => {
+            IconSource::EmbeddedImage { dark, light } => {
+                let path = if cx.theme().appearance() == Appearance::Light {
+                    light
+                } else {
+                    dark
+                };
                 return img(path)
                     .size(self.size)
                     .flex_none()
@@ -417,5 +480,63 @@ impl Component for Icon {
                 )]),
             ])
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{PURE_ICON_BUTTON_CANVAS, PURE_ICON_BUTTON_PADDING, PURE_ICON_BUTTON_SIDE};
+    use gpui::{TestAppContext, px};
+
+    #[test]
+    fn icon_size_tokens_match_the_approved_geometry() {
+        assert_eq!(
+            HIERARCHY_ICON_SLOT,
+            HIERARCHY_ICON_CANVAS + 2. * HIERARCHY_ICON_PADDING
+        );
+        assert_eq!(
+            (
+                HIERARCHY_ICON_SLOT,
+                HIERARCHY_ICON_CANVAS,
+                HIERARCHY_ICON_PADDING
+            ),
+            (20., 16., 2.)
+        );
+        assert_eq!(
+            PURE_ICON_BUTTON_SIDE,
+            PURE_ICON_BUTTON_CANVAS + 2. * PURE_ICON_BUTTON_PADDING
+        );
+        assert_eq!(
+            (
+                PURE_ICON_BUTTON_SIDE,
+                PURE_ICON_BUTTON_CANVAS,
+                PURE_ICON_BUTTON_PADDING
+            ),
+            (32., 24., 4.)
+        );
+    }
+
+    struct HierarchySlotView;
+
+    impl Render for HierarchySlotView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().child(HierarchyIcon::new(Icon::new(IconName::FileRust)))
+        }
+    }
+
+    #[gpui::test]
+    fn hierarchy_icon_occupies_a_20_pixel_slot(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings_store = settings::SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+        });
+        let (_view, cx) = cx.add_window_view(|_, _| HierarchySlotView);
+        let bounds = cx
+            .debug_bounds("hierarchy-icon")
+            .expect("hierarchy icon slot bounds");
+        assert_eq!(bounds.size.width, px(HIERARCHY_ICON_SLOT));
+        assert_eq!(bounds.size.height, px(HIERARCHY_ICON_SLOT));
     }
 }

@@ -1,5 +1,9 @@
-<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M7.99993 13.4804C11.0267 13.4804 13.4803 11.0267 13.4803 7.99999C13.4803 4.97325 11.0267 2.51959 7.99993 2.51959C4.97319 2.51959 2.51953 4.97325 2.51953 7.99999C2.51953 11.0267 4.97319 13.4804 7.99993 13.4804Z" stroke="black" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M8 3C6.71611 4.34807 6 6.13836 6 7.99999C6 9.86163 6.71611 11.6519 8 13C9.28387 11.6519 10 9.86163 10 7.99999C10 6.13836 9.28387 4.34807 8 3Z" stroke="black" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M3.24121 7.04827C4.52425 8.27022 6.22817 8.95178 7.99999 8.95178C9.77182 8.95178 11.4757 8.27022 12.7588 7.04827" stroke="black" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+<!-- Copyright 2000-2022 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license. -->
+<svg fill="none" width="14" height="14" viewBox="0 0 14 14" xmlns="http://www.w3.org/2000/svg">
+  <g transform="matrix(.857 0 0 .857 .143 .143)" stroke="#9DA0A8">
+    <circle cx="8" cy="8" r="6.5"/>
+    <path d="m10.5 8c0 1.88-0.328 3.56-0.838 4.75-0.256 0.596-0.547 1.05-0.845 1.34-0.296 0.292-0.571 0.406-0.817 0.406s-0.52-0.114-0.817-0.406c-0.298-0.294-0.59-0.745-0.845-1.34-0.51-1.19-0.838-2.87-0.838-4.75s0.328-3.56 0.838-4.75c0.256-0.596 0.547-1.05 0.845-1.34 0.296-0.292 0.571-0.406 0.817-0.406s0.52 0.114 0.817 0.406c0.298 0.294 0.59 0.745 0.845 1.34 0.51 1.19 0.838 2.87 0.838 4.75z"/>
+    <path d="m14.2 5.5h-12.4"/>
+    <path d="m14.2 10.5h-12.4"/>
+  </g>
 </svg>
