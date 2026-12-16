@@ -48,7 +48,7 @@ use client::{
     proto::{self, ErrorCode, PanelId, PeerId},
 };
 use collections::{HashMap, HashSet, TypeIdHashMap, hash_map};
-use dock::{Dock, DockPosition, PanelButtons, PanelHandle, RESIZE_HANDLE_SIZE};
+use dock::{Dock, DockPosition, PANEL_CORNER_RADIUS, PANEL_GAP, PanelButtons, PanelHandle};
 use fs::Fs;
 use futures::{
     Future, FutureExt, StreamExt,
@@ -2804,15 +2804,13 @@ impl Workspace {
             let opposite = self.opposite_dock_panel_and_size_state(position, window, cx);
             if let Some(opposite_flex) = opposite.as_ref().and_then(|(_, s)| s.flex) {
                 let total_flex = flex + center_column_count + opposite_flex;
-                return Some((flex / total_flex * workspace_width).max(RESIZE_HANDLE_SIZE));
+                return Some((flex / total_flex * workspace_width).max(PANEL_GAP));
             } else {
                 let opposite_fixed = opposite
                     .map(|(panel, s)| s.size.unwrap_or_else(|| panel.default_size(window, cx)))
                     .unwrap_or_default();
-                let available = (workspace_width - opposite_fixed).max(RESIZE_HANDLE_SIZE);
-                return Some(
-                    (flex / (flex + center_column_count) * available).max(RESIZE_HANDLE_SIZE),
-                );
+                let available = (workspace_width - opposite_fixed).max(PANEL_GAP);
+                return Some((flex / (flex + center_column_count) * available).max(PANEL_GAP));
             }
         }
 
@@ -2848,7 +2846,7 @@ impl Workspace {
             let opposite_width = opposite
                 .map(|(panel, s)| s.size.unwrap_or_else(|| panel.default_size(window, cx)))
                 .unwrap_or_default();
-            let available = (workspace_width - opposite_width).max(RESIZE_HANDLE_SIZE);
+            let available = (workspace_width - opposite_width).max(PANEL_GAP);
             let remaining = (available - size).max(px(1.));
             Some((size * center_column_count / remaining).max(0.0))
         }
@@ -9395,7 +9393,7 @@ impl Workspace {
 
     fn resize_left_dock(&mut self, new_size: Pixels, window: &mut Window, cx: &mut App) {
         let workspace_width = self.bounds.size.width;
-        let mut size = new_size.min(workspace_width - RESIZE_HANDLE_SIZE);
+        let mut size = new_size.min(workspace_width - PANEL_GAP);
 
         self.right_dock.read_with(cx, |right_dock, cx| {
             let right_dock_size = right_dock
@@ -9414,7 +9412,7 @@ impl Workspace {
 
     fn resize_right_dock(&mut self, new_size: Pixels, window: &mut Window, cx: &mut App) {
         let workspace_width = self.bounds.size.width;
-        let mut size = new_size.min(workspace_width - RESIZE_HANDLE_SIZE);
+        let mut size = new_size.min(workspace_width - PANEL_GAP);
         self.left_dock.read_with(cx, |left_dock, cx| {
             let left_dock_size = left_dock
                 .stored_active_panel_size(window, cx)
@@ -9430,7 +9428,7 @@ impl Workspace {
     }
 
     fn resize_bottom_dock(&mut self, new_size: Pixels, window: &mut Window, cx: &mut App) {
-        let size = new_size.min(self.bounds.bottom() - RESIZE_HANDLE_SIZE - self.bounds.top());
+        let size = new_size.min(self.bounds.bottom() - PANEL_GAP - self.bounds.top());
         self.bottom_dock.update(cx, |bottom_dock, cx| {
             bottom_dock.resize_panel_sizes(Some(size), None, window, cx);
         });
@@ -10333,6 +10331,12 @@ impl Render for Workspace {
                                 ))
                             })
                             .child({
+                                let left_dock_visible = self.left_dock.read(cx).is_open()
+                                    && self.zoomed_position != Some(DockPosition::Left);
+                                let right_dock_visible = self.right_dock.read(cx).is_open()
+                                    && self.zoomed_position != Some(DockPosition::Right);
+                                let bottom_dock_visible = self.bottom_dock.read(cx).is_open()
+                                    && self.zoomed_position != Some(DockPosition::Bottom);
                                 match bottom_dock_layout {
                                     BottomDockLayout::Full => div()
                                         .flex()
@@ -10344,6 +10348,9 @@ impl Render for Workspace {
                                                 .flex_row()
                                                 .flex_1()
                                                 .overflow_hidden()
+                                                .when(bottom_dock_visible, |this| {
+                                                    this.mb(PANEL_GAP)
+                                                })
                                                 .children(self.render_dock(
                                                     DockPosition::Left,
                                                     &self.left_dock,
@@ -10356,6 +10363,12 @@ impl Render for Workspace {
                                                         .flex_col()
                                                         .flex_1()
                                                         .overflow_hidden()
+                                                        .when(left_dock_visible, |this| {
+                                                            this.ml(PANEL_GAP)
+                                                        })
+                                                        .when(right_dock_visible, |this| {
+                                                            this.mr(PANEL_GAP)
+                                                        })
                                                         .child(
                                                             h_flex()
                                                                 .flex_1()
@@ -10402,11 +10415,15 @@ impl Render for Workspace {
                                                 .flex_col()
                                                 .flex_1()
                                                 .h_full()
+                                                .when(right_dock_visible, |this| this.mr(PANEL_GAP))
                                                 .child(
                                                     div()
                                                         .flex()
                                                         .flex_row()
                                                         .flex_1()
+                                                        .when(bottom_dock_visible, |this| {
+                                                            this.mb(PANEL_GAP)
+                                                        })
                                                         .children(self.render_dock(
                                                             DockPosition::Left,
                                                             &self.left_dock,
@@ -10419,6 +10436,9 @@ impl Render for Workspace {
                                                                 .flex_col()
                                                                 .flex_1()
                                                                 .overflow_hidden()
+                                                                .when(left_dock_visible, |this| {
+                                                                    this.ml(PANEL_GAP)
+                                                                })
                                                                 .child(
                                                                     h_flex()
                                                                         .flex_1()
@@ -10475,17 +10495,24 @@ impl Render for Workspace {
                                                 .flex_col()
                                                 .flex_1()
                                                 .h_full()
+                                                .when(left_dock_visible, |this| this.ml(PANEL_GAP))
                                                 .child(
                                                     div()
                                                         .flex()
                                                         .flex_row()
                                                         .flex_1()
+                                                        .when(bottom_dock_visible, |this| {
+                                                            this.mb(PANEL_GAP)
+                                                        })
                                                         .child(
                                                             div()
                                                                 .flex()
                                                                 .flex_col()
                                                                 .flex_1()
                                                                 .overflow_hidden()
+                                                                .when(right_dock_visible, |this| {
+                                                                    this.mr(PANEL_GAP)
+                                                                })
                                                                 .child(
                                                                     h_flex()
                                                                         .flex_1()
@@ -10542,9 +10569,14 @@ impl Render for Workspace {
                                                 .flex_col()
                                                 .flex_1()
                                                 .overflow_hidden()
+                                                .when(left_dock_visible, |this| this.ml(PANEL_GAP))
+                                                .when(right_dock_visible, |this| this.mr(PANEL_GAP))
                                                 .child(
                                                     h_flex()
                                                         .flex_1()
+                                                        .when(bottom_dock_visible, |this| {
+                                                            this.mb(PANEL_GAP)
+                                                        })
                                                         .when_some(
                                                             centered_paddings.0,
                                                             |this, p| this.child(p.border_r_1()),
@@ -10576,34 +10608,47 @@ impl Render for Workspace {
                             })
                             .children(self.zoomed.as_ref().and_then(|view| {
                                 let zoomed_view = view.upgrade()?;
-                                let zoomed_element = match zoomed_paddings {
-                                    (None, None) => zoomed_view.into_any_element(),
-                                    (left, right) => h_flex()
-                                        .size_full()
-                                        .when_some(left, |this, padding| {
-                                            this.child(padding.border_r_1().debug_selector(|| {
-                                                "zoomed_centered_layout_left_padding".into()
-                                            }))
+                                let zoomed_dock = self
+                                    .zoomed_position
+                                    .map(|position| self.dock_at_position(position).clone());
+                                let zoomed_element = zoomed_dock
+                                    .and_then(|dock| {
+                                        dock.update(cx, |dock, cx| {
+                                            dock.render_zoomed_panel(window, cx)
                                         })
-                                        .child(
-                                            div()
-                                                .size_full()
-                                                .debug_selector(|| {
-                                                    "zoomed_centered_layout_content".into()
-                                                })
-                                                .child(zoomed_view),
-                                        )
-                                        .when_some(right, |this, padding| {
-                                            this.child(padding.border_l_1().debug_selector(|| {
-                                                "zoomed_centered_layout_right_padding".into()
-                                            }))
-                                        })
-                                        .into_any_element(),
-                                };
+                                    })
+                                    .unwrap_or_else(|| match zoomed_paddings {
+                                        (None, None) => zoomed_view.into_any_element(),
+                                        (left, right) => h_flex()
+                                            .size_full()
+                                            .when_some(left, |this, padding| {
+                                                this.child(padding.border_r_1().debug_selector(
+                                                    || "zoomed_centered_layout_left_padding".into(),
+                                                ))
+                                            })
+                                            .child(
+                                                div()
+                                                    .size_full()
+                                                    .debug_selector(|| {
+                                                        "zoomed_centered_layout_content".into()
+                                                    })
+                                                    .child(zoomed_view),
+                                            )
+                                            .when_some(right, |this, padding| {
+                                                this.child(padding.border_l_1().debug_selector(
+                                                    || {
+                                                        "zoomed_centered_layout_right_padding"
+                                                            .into()
+                                                    },
+                                                ))
+                                            })
+                                            .into_any_element(),
+                                    });
                                 let overlay = div()
                                     .occlude()
                                     .absolute()
                                     .overflow_hidden()
+                                    .rounded(PANEL_CORNER_RADIUS)
                                     .border_color(colors.border)
                                     .bg(colors.background)
                                     .child(zoomed_element)
@@ -16726,7 +16771,7 @@ mod tests {
                 assert_eq!(
                     dock.stored_panel_size_state(&bottom_panel)
                         .and_then(|state| state.size),
-                    Some(max_size - dock::RESIZE_HANDLE_SIZE)
+                    Some(max_size - dock::PANEL_GAP)
                 );
             });
             workspace.right_dock().update(cx, |dock, cx| {
@@ -21751,5 +21796,196 @@ mod tests {
         fn set_zoomed(&mut self, zoomed: bool, _: &mut Window, _: &mut Context<Self>) {
             self.zoomed = zoomed;
         }
+    }
+
+    struct TitledTestPanel {
+        focus_handle: FocusHandle,
+        zoomed: bool,
+        action_clicks: usize,
+    }
+
+    impl EventEmitter<PanelEvent> for TitledTestPanel {}
+
+    impl Focusable for TitledTestPanel {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus_handle.clone()
+        }
+    }
+
+    impl Render for TitledTestPanel {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("titled-test-panel")
+                .size_full()
+                .track_focus(&self.focus_handle(cx))
+                .child(format!("action clicks: {}", self.action_clicks))
+        }
+    }
+
+    impl Panel for TitledTestPanel {
+        fn panel_title(&self, _cx: &App) -> SharedString {
+            "测试面板".into()
+        }
+
+        fn render_title_bar_actions(
+            &mut self,
+            _window: &mut Window,
+            cx: &mut Context<Self>,
+        ) -> Vec<gpui::AnyElement> {
+            vec![
+                div()
+                    .debug_selector(|| "test-panel-action".into())
+                    .child(
+                        ui::IconButton::new("test-panel-action", ui::IconName::Plus)
+                            .icon_size(ui::IconSize::Small)
+                            .on_click(cx.listener(|this: &mut Self, _, _, cx| {
+                                this.action_clicks += 1;
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            ]
+        }
+
+        fn persistent_name() -> &'static str {
+            "TitledTestPanel"
+        }
+
+        fn panel_key() -> &'static str {
+            "TitledTestPanel"
+        }
+
+        fn position(&self, _: &Window, _: &App) -> DockPosition {
+            DockPosition::Bottom
+        }
+
+        fn position_is_valid(&self, _: DockPosition) -> bool {
+            true
+        }
+
+        fn set_position(&mut self, _: DockPosition, _: &mut Window, _: &mut Context<Self>) {}
+
+        fn default_size(&self, _: &Window, _: &App) -> Pixels {
+            px(300.)
+        }
+
+        fn icon(&self, _: &Window, _: &App) -> Option<ui::IconName> {
+            Some(ui::IconName::Terminal)
+        }
+
+        fn icon_tooltip(&self, _: &Window, _: &App) -> Option<&'static str> {
+            Some("Titled Test Panel")
+        }
+
+        fn toggle_action(&self) -> Box<dyn Action> {
+            ToggleSecondTestPanel.boxed_clone()
+        }
+
+        fn activation_priority(&self) -> u32 {
+            200
+        }
+
+        fn is_zoomed(&self, _: &Window, _: &App) -> bool {
+            self.zoomed
+        }
+
+        fn set_zoomed(&mut self, zoomed: bool, _: &mut Window, _: &mut Context<Self>) {
+            self.zoomed = zoomed;
+        }
+    }
+
+    #[gpui::test]
+    async fn panel_rounded_titlebar_shows_actions_and_hide_rightmost(cx: &mut TestAppContext) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        let project = Project::test(fs, [], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
+        let workspace =
+            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+
+        let panel = workspace.update_in(cx, |workspace, window, cx| {
+            let panel = cx.new(|cx| TitledTestPanel {
+                focus_handle: cx.focus_handle(),
+                zoomed: false,
+                action_clicks: 0,
+            });
+            workspace.add_panel(panel.clone(), window, cx);
+            workspace.toggle_panel_focus::<TitledTestPanel>(window, cx);
+            panel
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            panel.read_with(cx, |panel, cx| panel.panel_title(cx)),
+            "测试面板"
+        );
+
+        let title_bar = cx
+            .debug_bounds("panel-title-bar")
+            .expect("the dock should render a unified title bar");
+        let action = cx
+            .debug_bounds("test-panel-action")
+            .expect("panel actions should render inside the title bar");
+        let hide = cx
+            .debug_bounds("panel-hide-button")
+            .expect("every dock panel should render a hide button");
+        assert!(title_bar.contains(&action.center()));
+        assert!(title_bar.contains(&hide.center()));
+        assert!(
+            action.right() <= hide.left(),
+            "hide must be the rightmost button after panel actions"
+        );
+        assert!(
+            title_bar.right() - hide.right() < px(24.),
+            "hide should be pinned to the title bar's right edge"
+        );
+
+        cx.simulate_click(action.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(panel.read_with(cx, |panel, _| panel.action_clicks), 1);
+
+        cx.simulate_click(hide.center(), Modifiers::none());
+        cx.run_until_parked();
+        workspace.read_with(cx, |workspace, cx| {
+            assert!(!workspace.bottom_dock().read(cx).is_open());
+            assert_eq!(workspace.zoomed_position, None);
+        });
+        assert_eq!(
+            panel.read_with(cx, |panel, _| panel.action_clicks),
+            1,
+            "hiding the dock must preserve panel state"
+        );
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.open_panel::<TitledTestPanel>(window, cx);
+        });
+        cx.run_until_parked();
+        workspace.read_with(cx, |workspace, cx| {
+            let dock = workspace.bottom_dock().read(cx);
+            assert!(dock.is_open());
+            assert_eq!(
+                dock.active_panel().map(|panel| panel.panel_id()),
+                Some(panel.entity_id())
+            );
+        });
+
+        panel.update(cx, |_, cx| cx.emit(PanelEvent::ZoomIn));
+        cx.run_until_parked();
+        workspace.read_with(cx, |workspace, _| {
+            assert_eq!(workspace.zoomed_position, Some(DockPosition::Bottom));
+        });
+        let zoomed_action = cx
+            .debug_bounds("test-panel-action")
+            .expect("zoomed panel actions should remain visible");
+        let zoomed_hide = cx
+            .debug_bounds("panel-hide-button")
+            .expect("the zoomed panel should keep its hide button");
+        assert!(zoomed_action.right() <= zoomed_hide.left());
+        cx.simulate_click(zoomed_hide.center(), Modifiers::none());
+        cx.run_until_parked();
+        workspace.read_with(cx, |workspace, cx| {
+            assert!(!workspace.bottom_dock().read(cx).is_open());
+            assert_eq!(workspace.zoomed_position, None);
+        });
     }
 }

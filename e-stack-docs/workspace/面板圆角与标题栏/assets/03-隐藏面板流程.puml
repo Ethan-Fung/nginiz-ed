@@ -1,0 +1,23 @@
+@startuml
+title 图 3：点击标题栏最右「隐藏」按钮后的处理流程
+
+skinparam shadowing false
+start
+:用户点击当前面板标题栏最右的「隐藏」按钮
+（图标 EyeOff，提示文案「隐藏」）;
+:把焦点移到所在 Dock 的 focus_handle
+（与点击状态栏当前面板按钮一致）;
+:派发 ToggleLeftDock / ToggleRightDock / ToggleBottomDock;
+:Workspace::toggle_dock(position) 计算 was_visible;
+if (停靠区可见或处于放大？) then (是)
+  :保存最后打开的停靠区位置;
+  :dock.set_open(false)，通知面板 set_active(false);
+  :若面板持有焦点则把焦点交还活动编辑标签组;
+else (否)
+endif
+:若 workspace.zoomed_position == position
+则清除 workspace.zoomed 与 zoomed_position;
+:cx.notify() 并 serialize_workspace 持久化布局;
+:渲染时该停靠区不占位，相邻面板间仍只有一道 4px 间隙;
+stop
+@enduml

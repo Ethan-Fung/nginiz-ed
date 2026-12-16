@@ -1,0 +1,26 @@
+@startuml
+title 图 1：面板外壳、标题栏与停靠/拆分间距的结构
+
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam rectangle {
+  BackgroundColor #F5F8FC
+  BorderColor #888888
+}
+
+package "workspace（窗口、面板与命令中枢）" {
+  component "Workspace::render\n按 BottomDockLayout 组装左/右/下停靠区与中央编辑区\n只在相邻可见面板之间留 4px 间隙" as WS
+  component "Dock::render\n圆角面板卡片 + 统一标题栏 + 隐藏按钮\n标题栏由外壳统一渲染" as Dock
+  component "PanelHandle / Panel trait\npanel_title\nrender_title_bar_actions" as PanelTrait
+  component "内置 8 个停靠工具面板\n项目 / 终端 / 运行 / 调试 / Git / 代理 / 大纲 / 协作" as Panels
+  component "PaneGroup / PaneAxisElement\n每个标签组为 6px 圆角卡片\n相邻标签组之间 4px 留白并承载拖拽热区" as PaneGroup
+  component "Pane\n标签栏 + 当前项目项视图\n以 rounded(6px) + overflow_hidden 裁剪" as Pane
+}
+
+WS --> Dock : 放置可见停靠区的面板卡片
+WS --> PaneGroup : 放置中央编辑区
+Dock --> PanelTrait : 读取标题并收集面板操作按钮
+PanelTrait --> Panels : 各面板实现标题与自有按钮
+PaneGroup --> Pane : 叶子标签组卡片
+Dock ..> Pane : 标题栏在最上方，内容区在其下
+@enduml

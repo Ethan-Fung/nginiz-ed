@@ -3930,6 +3930,10 @@ impl Render for CollabPanel {
 impl EventEmitter<PanelEvent> for CollabPanel {}
 
 impl Panel for CollabPanel {
+    fn panel_title(&self, _cx: &App) -> SharedString {
+        i18n::tr!("Collab Panel")
+    }
+
     fn activation_focus_handle(&self, cx: &App) -> FocusHandle {
         let status = *self.client.status().borrow();
         let is_collaboration_disabled = self.is_collaboration_disabled_by_organization(cx);
