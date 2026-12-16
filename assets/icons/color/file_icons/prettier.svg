@@ -1,1 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 16 16"><path fill="#f44336" d="M2 8h4v1H2zm0 6h4v1H2zm9-10h3v1h-3zM2 2h3v1H2z"/><path fill="#f9a825" d="M9 2h3v1H9zm1 4h4v1h-4zm-5 6h1v1H5zm-3-2h6v1H2z"/><path fill="#26a69a" d="M2 12h3v1H2zm7-4h5v1H9zM2 4h4v1H2zm3-2h4v1H5z"/><path fill="#ba68c8" d="M2 6h3v1H2zm7-2h2v1H9zm-1 6h4v1H8z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
+  <path d="M6.25 3.75h7.1l4.4 4.4v12.1H6.25Z" fill="#f44336" fill-opacity=".16" stroke="#f44336" stroke-width="1.55" stroke-linejoin="round" />
+  <path d="M13.35 3.95v4.3h4.2" fill="none" stroke="#f44336" stroke-width="1.35" stroke-linejoin="round" />
+  <text x="12" y="15.4" fill="#FFFFFF" stroke="#263142" stroke-width=".75" paint-order="stroke" stroke-linejoin="round" font-family="Segoe UI,Arial,sans-serif" font-size="9" font-weight="700" text-anchor="middle" textLength="12" lengthAdjust="spacingAndGlyphs">PRE</text>
+  <path d="M8.5 18h7" stroke="#f44336" stroke-width="1.1" stroke-linecap="round" />
+</svg>

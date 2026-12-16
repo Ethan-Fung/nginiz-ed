@@ -1,1 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 16 16"><path fill="#fbc02d" d="m6.922 3.768l-.644-.536A1 1 0 0 0 5.638 3H2a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1H7.562a1 1 0 0 1-.64-.232"/><path fill="#fffde7" d="M10 9H8v1h3V7h-1zm4 0V7h-1v3h3V9Zm-6 4h2v2h1v-3H8Zm5 0v2h1v-2h2v-1h-3z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
+  <path d="M3.5 7.5a1.5 1.5 0 0 1 1.5-1.5h4l1.8 1.8h8a1.5 1.5 0 0 1 1.5 1.5v1H3.5Z" fill="#fbc02d" fill-opacity=".38" stroke="#fbc02d" stroke-width="1.35" stroke-linejoin="round" />
+  <path d="M2.75 7.75a1.5 1.5 0 0 1 1.5-1.5h5l1.7 1.75h8.3a1.5 1.5 0 0 1 1.5 1.5v7.25a1.5 1.5 0 0 1-1.5 1.5H4.25a1.5 1.5 0 0 1-1.5-1.5Z" fill="#fbc02d" fill-opacity=".22" stroke="#fbc02d" stroke-width="1.55" stroke-linejoin="round" />
+  <path d="M6.25 11.1h11.5" stroke="#fbc02d" stroke-opacity=".65" stroke-width=".8" stroke-linecap="round" />
+  <text x="12" y="16.1" fill="#fbc02d" font-family="Segoe UI,Arial,sans-serif" font-size="8.5" font-weight="700" text-anchor="middle" textLength="11" lengthAdjust="spacingAndGlyphs">API</text>
+</svg>

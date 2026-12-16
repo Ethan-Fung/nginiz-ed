@@ -1,1 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 32 32"><path fill="#5c6bc0" d="m2 10l8 4V6L2 2zm10 5l8 4v-8l-8-4zm0 11l8 4v-8l-8-4zm10-14v8l8-4V8z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
+  <path d="M6.25 3.75h7.1l4.4 4.4v12.1H6.25Z" fill="#5c6bc0" fill-opacity=".16" stroke="#5c6bc0" stroke-width="1.55" stroke-linejoin="round" />
+  <path d="M13.35 3.95v4.3h4.2" fill="none" stroke="#5c6bc0" stroke-width="1.35" stroke-linejoin="round" />
+  <text x="12" y="15.4" fill="#FFFFFF" stroke="#263142" stroke-width=".75" paint-order="stroke" stroke-linejoin="round" font-family="Segoe UI,Arial,sans-serif" font-size="9" font-weight="700" text-anchor="middle" textLength="12" lengthAdjust="spacingAndGlyphs">TER</text>
+  <path d="M8.5 18h7" stroke="#5c6bc0" stroke-width="1.1" stroke-linecap="round" />
+</svg>
