@@ -74,7 +74,7 @@ pipeline {
                         error "BUILD_NUMBER '${env.BUILD_NUMBER}' 必须是正整数"
                     }
                     env.VERSION = sh(script: './script/jenkins/version.sh', returnStdout: true).trim()
-                    def expectedVersionPattern = "^[0-9]+\\.[0-9]+\\.[0-9]+-${env.NGINIZ_CHANNEL}\\.${env.BUILD_NUMBER}$"
+                    def expectedVersionPattern = '^[0-9]+\\.[0-9]+\\.[0-9]+-' + env.NGINIZ_CHANNEL + '\\.' + env.BUILD_NUMBER + '$'
                     if (!(env.VERSION ==~ expectedVersionPattern)) {
                         error "版本号 '${env.VERSION}' 必须等于由基础版本、NGINIZ_CHANNEL=${env.NGINIZ_CHANNEL} 与 BUILD_NUMBER=${env.BUILD_NUMBER} 生成的 <ver>-<channel>.<BUILD_NUMBER>"
                     }
