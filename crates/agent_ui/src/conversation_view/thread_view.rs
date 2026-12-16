@@ -6523,13 +6523,18 @@ impl ThreadView {
             Speed::Fast => (IconName::FastForward, "Response Speed: Fast"),
             Speed::Ultrafast => (IconName::FastForwardUltrafast, "Response Speed: Ultrafast"),
         };
-        let button = IconButton::new("response-speed", icon)
+        let button = ButtonLike::new("response-speed")
+            .selected_style(ButtonStyle::Tinted(TintColor::Accent))
             .aria_label(label)
-            .icon_color(if speed == Speed::Standard {
-                Color::Disabled
-            } else {
-                Color::Accent
-            });
+            .child(
+                Icon::new(icon)
+                    .size(IconSize::Small)
+                    .color(if speed == Speed::Standard {
+                        Color::Disabled
+                    } else {
+                        Color::Accent
+                    }),
+            );
         let focus = self.message_editor.focus_handle(cx);
         let view = cx.entity().downgrade();
         PopoverMenu::new("response-speed-menu")
