@@ -7,6 +7,7 @@ pub(crate) const RUN_TYPE_GROUP_ICON_SIDE: f32 = 20.;
 pub(crate) const RUN_TYPE_ENTRY_ICON_SIDE: f32 = 18.;
 pub(crate) const RUN_TYPE_MENU_ICON_SIDE: f32 = 18.;
 pub(crate) const RUN_TYPE_TAB_ICON_SIDE: f32 = 16.;
+pub(crate) const RUN_ACTION_ICON_SIDE: f32 = 20.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunActionIcon {
@@ -49,7 +50,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn colored_run_icons_are_site_assets_for_every_type_and_action() {
+    fn colored_run_icons_exist_for_every_type_and_action() {
         let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let mut paths = vec![
             type_icon_path(RunType::Command),
@@ -68,7 +69,15 @@ mod tests {
             let asset = assets.join(path);
             let contents = std::fs::read_to_string(&asset)
                 .unwrap_or_else(|error| panic!("failed to read {asset:?}: {error}"));
-            assert!(contents.contains("<svg"), "{path} is not an SVG asset");
+            assert!(contents.contains("<svg"));
+            assert!(
+                contents.contains("fill=\"#")
+                    || contents.contains("stroke=\"#")
+                    || contents.contains("linearGradient"),
+                "{path} should carry site colors instead of relying on the theme foreground"
+            );
+            assert!(!contents.contains("currentColor"));
+            assert!(!contents.contains("\"black\""));
         }
     }
 
@@ -76,6 +85,7 @@ mod tests {
     fn run_configuration_type_icons_use_consistent_compact_sizes() {
         // Surface-specific sizes keep type marks legible without crowding rows or tabs.
         assert_eq!(RUN_TYPE_TITLE_ICON_SIDE, 20.);
+        assert_eq!(RUN_ACTION_ICON_SIDE, 20.);
         assert_eq!(RUN_TYPE_GROUP_ICON_SIDE, 20.);
         assert_eq!(RUN_TYPE_ENTRY_ICON_SIDE, 18.);
         assert_eq!(RUN_TYPE_MENU_ICON_SIDE, 18.);

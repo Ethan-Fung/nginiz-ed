@@ -21,9 +21,9 @@ rectangle "ui::IconName 内置角色表\n通用动作 / 状态 / 运行 / AI 等
 rectangle "ui::Icon\nIcon::new(IconName) / Icon::from_path" as Icon
 rectangle "GPUI 渲染\nsvg() 蒙版着色 / resvg 保留原色" as Renderer
 rectangle "ui::HierarchyIcon\n20×20 槽位 + 居中 16×16 画布（每侧 2px）" as Hierarchy
-rectangle "ui::IconButton\n32×32 外框 + 24×24 画布 + 每侧 4px" as Button
+rectangle "ui::IconButton（恢复基线）\n沿用调用点既有尺寸/布局，不做全局放大" as Button
 rectangle "目录层级内容图标\n项目树含拖拽 · Outline · Git 变更树 · 分组搜索" as TreeUsers
-rectangle "纯图标按钮\n标题栏 · 工具窗口切换 · 面板工具条 · 对话框 · 列表 · 搜索 · 通知" as ButtonUsers
+rectangle "非层级按钮与图标\n标题栏 · 工具窗口 · 面板工具条 · 对话框 · 列表 · 搜索 · 通知\n只换站点图形，尺寸回滚基线" as ButtonUsers
 
 Site --> Manifest : 下载快照与来源登记
 Manifest --> Tinted
@@ -37,7 +37,7 @@ Tinted --> Renderer : 蒙版着色
 Poly --> Renderer : 原色栅格化
 Icon --> Renderer
 Renderer --> Hierarchy : 单色/彩色图形 16px
-Renderer --> Button : 单色/彩色图形 24px
+Renderer --> Button : 单色/彩色图形按基线尺寸绘制
 Hierarchy --> TreeUsers
 Button --> ButtonUsers
 @enduml

@@ -486,11 +486,10 @@ impl Component for Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{PURE_ICON_BUTTON_CANVAS, PURE_ICON_BUTTON_PADDING, PURE_ICON_BUTTON_SIDE};
     use gpui::{TestAppContext, px};
 
     #[test]
-    fn icon_size_tokens_match_the_approved_geometry() {
+    fn hierarchy_icon_tokens_match_the_approved_geometry() {
         assert_eq!(
             HIERARCHY_ICON_SLOT,
             HIERARCHY_ICON_CANVAS + 2. * HIERARCHY_ICON_PADDING
@@ -502,18 +501,6 @@ mod tests {
                 HIERARCHY_ICON_PADDING
             ),
             (20., 16., 2.)
-        );
-        assert_eq!(
-            PURE_ICON_BUTTON_SIDE,
-            PURE_ICON_BUTTON_CANVAS + 2. * PURE_ICON_BUTTON_PADDING
-        );
-        assert_eq!(
-            (
-                PURE_ICON_BUTTON_SIDE,
-                PURE_ICON_BUTTON_CANVAS,
-                PURE_ICON_BUTTON_PADDING
-            ),
-            (32., 24., 4.)
         );
     }
 

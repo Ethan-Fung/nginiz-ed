@@ -15,7 +15,9 @@ use workspace::{
 };
 use zed_actions::Spawn;
 
-use crate::run_icons::{RUN_TYPE_TAB_ICON_SIDE, RunActionIcon, type_icon};
+use crate::run_icons::{
+    RUN_ACTION_ICON_SIDE, RUN_TYPE_TAB_ICON_SIDE, RunActionIcon, icon_size, type_icon,
+};
 
 mod config_modal;
 mod debug_config_modal;
@@ -428,6 +430,7 @@ impl Render for RunPanel {
                         .child(
                             IconButton::new("run-rerun", IconName::Rerun)
                                 .polychrome_icon(RunActionIcon::Rerun.path())
+                                .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                                 .tooltip(Tooltip::text(i18n::tr!("Rerun")))
                                 .on_click(|_, window, cx| {
                                     window.dispatch_action(Box::new(Rerun), cx)
@@ -441,6 +444,7 @@ impl Render for RunPanel {
                             .child(
                                 IconButton::new("run-stop", IconName::Stop)
                                     .polychrome_icon(RunActionIcon::Stop.path())
+                                    .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                                     .tooltip(Tooltip::text(i18n::tr!("Stop")))
                                     .on_click(|_, window, cx| {
                                         window.dispatch_action(Box::new(Stop), cx)
