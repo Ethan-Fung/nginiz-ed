@@ -2,13 +2,18 @@ use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, sync::Mutex, time:
 
 use gpui::{
     AppContext as _, Entity, Focusable as _, Modifiers, SharedString, TestAppContext,
-    VisualTestContext, point, px,
+    VisualTestContext, point, px, size,
 };
 use editor::RowExt as _;
 use project::{FakeFs, Fs as _, Project, task_store::TaskStore};
 use serde_json::json;
 use task::{SpawnInTerminal, TaskContext, TaskVariables, VariableName};
+use terminal::{
+    TerminalBuilder,
+    terminal_settings::{AlternateScroll, CursorShape},
+};
 use util::path;
+use util::paths::PathStyle;
 use workspace::{AppState, MultiWorkspace, Workspace};
 
 use crate::config_modal::{
@@ -593,6 +598,89 @@ async fn run_log_view_keeps_editor_scrollbar_width(cx: &mut TestAppContext) {
         style.scrollbar_width,
         ui::EDITOR_SCROLLBAR_WIDTH,
         "the run console must give its editor the standard scrollbar lane so vertical and horizontal scrollbars can be laid out"
+    );
+}
+
+#[gpui::test]
+async fn run_log_idle_redraw_does_not_rescan_terminal_history(cx: &mut TestAppContext) {
+    init_test(cx);
+
+    let mut terminal_for_test = None;
+    let (log_view, cx) = cx.add_window_view(|window, cx| {
+        let terminal = cx.new(|cx| {
+            TerminalBuilder::new_display_only(
+                CursorShape::default(),
+                AlternateScroll::On,
+                Some(1_000),
+                0,
+                cx.background_executor(),
+                PathStyle::local(),
+            )
+            .subscribe(cx)
+        });
+        terminal.update(cx, |terminal, cx| {
+            let output = (0..160)
+                .map(|index| format!("idle-line-{index:03} filler filler filler\r\n"))
+                .collect::<String>();
+            terminal.write_output(output.as_bytes(), cx);
+        });
+        terminal_for_test = Some(terminal.clone());
+        RunLogView::new(terminal, true, window, cx)
+    });
+    cx.run_until_parked();
+
+    let initial_scans = log_view.read_with(cx, |log_view, _| log_view.full_history_scan_count());
+    assert!(initial_scans > 0, "initial render must extract terminal output");
+
+    let editor = log_view.read_with(cx, |log_view, _| log_view.editor().clone());
+    editor.update_in(cx, |editor, window, cx| {
+        let _was_scrolled = editor.set_scroll_position(point(0., 40.), window, cx);
+    });
+    cx.run_until_parked();
+    log_view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(
+        log_view.read_with(cx, |log_view, _| log_view.full_history_scan_count()),
+        initial_scans,
+        "scroll and an idle redraw must reuse the extracted log"
+    );
+
+    for bounds in [
+        size(px(900.), px(600.)),
+        size(px(1_000.), px(600.)),
+        size(px(1_000.), px(700.)),
+    ] {
+        cx.simulate_resize(bounds);
+        cx.run_until_parked();
+        assert_eq!(
+            log_view.read_with(cx, |log_view, _| log_view.full_history_scan_count()),
+            initial_scans,
+            "panel width and height changes must not rescan unchanged terminal history"
+        );
+    }
+
+    assert!(
+        log_view
+            .read_with(cx, |log_view, cx| log_view.editor().read(cx).text(cx))
+            .contains("idle-line-159"),
+        "skipping idle extraction must preserve the final line"
+    );
+
+    let terminal = terminal_for_test.expect("test terminal should be available");
+    terminal.update(cx, |terminal, cx| {
+        terminal.write_output(b"new-line-after-idle\r\n", cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        log_view
+            .read_with(cx, |log_view, cx| log_view.editor().read(cx).text(cx))
+            .contains("new-line-after-idle"),
+        "terminal output events must refresh the cached editor text"
+    );
+    assert_eq!(
+        log_view.read_with(cx, |log_view, _| log_view.full_history_scan_count()),
+        initial_scans + 1,
+        "one output event must cause one history extraction"
     );
 }
 

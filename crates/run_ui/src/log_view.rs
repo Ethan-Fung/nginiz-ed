@@ -10,7 +10,10 @@ use gpui::{
     Subscription, TextStyle, UnderlineStyle, Window, canvas, div, px, relative,
 };
 use language::language_settings::SoftWrap;
-use terminal::{Cell, Color, IndexedCell, MouseInputMode, NamedColor, Terminal, TerminalBounds};
+use terminal::{
+    Cell, Color, Event as TerminalEvent, IndexedCell, MouseInputMode, NamedColor, Terminal,
+    TerminalBounds,
+};
 use terminal_view::terminal_element::convert_color;
 use theme::ActiveTheme;
 
@@ -200,7 +203,10 @@ pub(crate) struct RunLogView {
     editor: Entity<Editor>,
     word_wrap: bool,
     last_text: Option<String>,
+    needs_sync: bool,
     highlight_count: usize,
+    #[cfg(test)]
+    full_history_scan_count: usize,
     _terminal_subscription: Subscription,
 }
 
@@ -238,15 +244,23 @@ impl RunLogView {
             editor.set_soft_wrap_mode(soft_wrap_mode(word_wrap), cx);
             editor
         });
-        let terminal_subscription = cx.subscribe(&terminal, |_this, _terminal, _event, cx| {
-            cx.notify();
-        });
+        let terminal_subscription =
+            cx.subscribe(&terminal, |this, _terminal, event, cx| match event {
+                TerminalEvent::Wakeup | TerminalEvent::OutputReplaced => {
+                    this.needs_sync = true;
+                    cx.notify();
+                }
+                _ => {}
+            });
         Self {
             terminal,
             editor,
             word_wrap,
             last_text: None,
+            needs_sync: true,
             highlight_count: 0,
+            #[cfg(test)]
+            full_history_scan_count: 0,
             _terminal_subscription: terminal_subscription,
         }
     }
@@ -290,7 +304,8 @@ impl RunLogView {
             terminal.sync(MouseInputMode::LocalSelection, window, cx);
         });
         self.last_text = None;
-        self.sync_from_terminal(window, cx);
+        self.needs_sync = true;
+        self.sync_if_needed(window, cx);
         cx.notify();
     }
 
@@ -318,10 +333,22 @@ impl RunLogView {
         })
     }
 
+    fn sync_if_needed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.needs_sync {
+            // Clear before syncing so an event raised during sync can mark the view dirty again.
+            self.needs_sync = false;
+            self.sync_from_terminal(window, cx);
+        }
+    }
+
     fn sync_from_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal.update(cx, |terminal, cx| {
             terminal.sync(MouseInputMode::LocalSelection, window, cx);
         });
+        #[cfg(test)]
+        {
+            self.full_history_scan_count += 1;
+        }
         let extracted = self.terminal.read_with(cx, |terminal, _cx| {
             terminal.with_all_cells(|cells| extract_log(cells))
         });
@@ -419,6 +446,11 @@ impl RunLogView {
     }
 
     #[cfg(test)]
+    pub(crate) fn full_history_scan_count(&self) -> usize {
+        self.full_history_scan_count
+    }
+
+    #[cfg(test)]
     pub(crate) fn editor_style_for_test(cx: &App) -> EditorStyle {
         Self::editor_style(cx)
     }
@@ -434,7 +466,7 @@ fn soft_wrap_mode(enabled: bool) -> SoftWrap {
 
 impl Render for RunLogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_from_terminal(window, cx);
+        self.sync_if_needed(window, cx);
         let terminal = self.terminal.clone();
         div()
             .size_full()
