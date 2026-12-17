@@ -1,0 +1,42 @@
+@startuml
+title 图 3：点击标题栏三个新按钮后的处理分支与停点
+
+skinparam shadowing false
+start
+:用户单击项目面板标题栏的新按钮（定位 / 展开所选 / 全部收起）;
+
+if (点击的是「定位」？) then (是)
+  :读取 workspace.active_item(cx) 的 project_path;
+  if (有活动项 且 属于已打开项目 且 工作树可见？) then (是)
+    :reveal_entry：展开所有祖先目录、选中活动条目、滚动到可见;
+    if (reveal_entry 返回 Ok？) then (是)
+      :发射 PanelEvent::Activate：Dock 显示并聚焦项目面板;
+    else (否：记录错误)
+      :log_err 留痕，不修改树;
+    endif
+  else (否：无活动项 / 未保存 / 项目外 / 工作树不可见)
+    :仅发射 PanelEvent::Activate：显示并聚焦项目面板;
+  endif
+  stop
+endif
+
+if (点击的是「展开所选」？) then (是)
+  if (当前存在选中的文件夹？) then (是)
+    :复用 ExpandSelectedEntryAndChildren;
+    :递归把选中文件夹及全部后代目录加入 expanded_dir_ids\n（遵守既有忽略/隐藏过滤规则）;
+    :update_visible_entries + notify；选中项保持不变;
+  else (否：无选中或选中的是文件)
+    :无动作：不跳选、不展开、不改变树;
+  endif
+  stop
+endif
+
+if (存在可见工作树？) then (是)
+  :复用 CollapseAllEntries;
+  :单工作树保留根节点展开、收起其它目录；多工作树清空展开集合;
+  :update_visible_entries + notify；不打开/关闭编辑器标签页;
+else (否：空项目)
+  :无动作，不报错;
+endif
+stop
+@enduml
