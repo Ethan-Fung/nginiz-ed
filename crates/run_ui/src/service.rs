@@ -18,10 +18,12 @@ use task::{
     DebugScenario, ResolvedTask, SharedTaskContext, SpawnInTerminal, TaskContext, TaskTemplate,
     TaskVariables, VariableName,
 };
-use terminal_view::{TerminalView, terminal_panel::prepare_task_for_spawn};
+use terminal::Terminal;
+use terminal_view::terminal_panel::prepare_task_for_spawn;
 use util::ResultExt;
 use workspace::{TerminalProvider, Workspace};
 
+use crate::log_view::RunLogView;
 use crate::model::{
     InstanceSource, InstanceStatus, ParsedRunConfigurations, RUN_CONFIG_FILE, RunConfiguration,
     RunType, RunUiState, parse_run_configurations, run_state_key,
@@ -40,7 +42,8 @@ pub struct RunInstance {
     pub label: SharedString,
     pub status: InstanceStatus,
     pub exit_code: Option<i32>,
-    pub terminal: Entity<TerminalView>,
+    pub terminal: Entity<Terminal>,
+    pub(crate) log_view: Entity<RunLogView>,
     pub spawn: SpawnInTerminal,
     pub run_type: Option<RunType>,
     pub started_at: Instant,
@@ -911,8 +914,8 @@ impl RunService {
         .detach();
     }
 
-    /// Stops the selected configuration only; the panel button uses the same
-    /// action, so a running tab of another configuration is never touched.
+    /// Stops the top widget's selected configuration only. Tab toolbars stop
+    /// their own instance directly through `stop_instance`.
     pub fn stop_selected(&mut self, cx: &mut Context<Self>) {
         if let Some(label) = self.selected_configuration.clone() {
             let source = InstanceSource::Configuration(label);
@@ -950,11 +953,72 @@ impl RunService {
         if !instance.status.is_running() {
             return;
         }
-        instance.terminal.update(cx, |view, cx| view.kill_task(cx));
+        instance
+            .terminal
+            .update(cx, |terminal, _| terminal.kill_active_task());
         instance.status = InstanceStatus::Stopped;
         instance.exit_code = None;
         cx.emit(RunServiceEvent::InstancesChanged);
         cx.notify();
+    }
+
+    pub fn toggle_instance_word_wrap(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(log_view) = self
+            .instances
+            .iter()
+            .find(|instance| instance.id == id)
+            .map(|instance| instance.log_view.clone())
+        else {
+            return;
+        };
+        let enabled = !log_view.read(cx).word_wrap();
+        log_view.update(cx, |log_view, cx| {
+            log_view.set_word_wrap(enabled, window, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn scroll_instance_to_end(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(log_view) = self
+            .instances
+            .iter()
+            .find(|instance| instance.id == id)
+            .map(|instance| instance.log_view.clone())
+        else {
+            return;
+        };
+        log_view.update(cx, |log_view, cx| {
+            log_view.scroll_to_end(window, cx);
+        });
+    }
+
+    pub fn clear_instance_log(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(log_view) = self
+            .instances
+            .iter()
+            .find(|instance| instance.id == id)
+            .map(|instance| instance.log_view.clone())
+        else {
+            return;
+        };
+        log_view.update(cx, |log_view, cx| {
+            log_view.clear(window, cx);
+        });
     }
 
     pub fn remove_instance(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -980,14 +1044,6 @@ impl RunService {
             return;
         }
         self.remove_instance(id, cx);
-    }
-
-    pub fn close_finished_instances(&mut self, cx: &mut Context<Self>) {
-        let selected = self.selected_instance;
-        self.instances
-            .retain(|instance| instance.status.is_running() || Some(instance.id) == selected);
-        cx.emit(RunServiceEvent::InstancesChanged);
-        cx.notify();
     }
 
     pub fn rerun_instance(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -1066,9 +1122,14 @@ impl RunService {
         if let Some(index) = replace_index {
             if self.instances[index].status.is_running() {
                 let terminal = self.instances[index].terminal.clone();
-                terminal.update(cx, |view, cx| view.kill_task(cx));
+                terminal.update(cx, |terminal, _| terminal.kill_active_task());
             }
         }
+        let replaces_existing = replace_index.is_some();
+        let initial_word_wrap = replace_index
+            .and_then(|index| self.instances.get(index))
+            .map(|instance| instance.log_view.read(cx).word_wrap())
+            .unwrap_or(true);
 
         let label = if allows_concurrent {
             let counter = self.instance_counters.entry(key).or_insert(0);
@@ -1131,22 +1192,13 @@ impl RunService {
                 }
             };
 
-            let view = workspace_handle
-                .update_in(cx, |workspace, window, cx| {
-                    cx.new(|cx| {
-                        TerminalView::new(
-                            terminal.clone(),
-                            workspace.weak_handle(),
-                            workspace.database_id(),
-                            workspace.project().downgrade(),
-                            window,
-                            cx,
-                        )
-                    })
+            let log_view = workspace_handle
+                .update_in(cx, |_workspace, window, cx| {
+                    cx.new(|cx| RunLogView::new(terminal.clone(), initial_word_wrap, window, cx))
                 })
                 .log_err();
-            let Some(view) = view else {
-                let error = anyhow::anyhow!("failed to create the terminal view");
+            let Some(log_view) = log_view else {
+                let error = anyhow::anyhow!("failed to create the run log view");
                 let message =
                     SharedString::from(i18n::tr!("Failed to start: {error}", error = error));
                 this.update(cx, |this, cx| {
@@ -1168,12 +1220,13 @@ impl RunService {
                 .update(cx, |this, cx| {
                     this.attach_instance(
                         instance_id,
-                        replace_index,
+                        replaces_existing,
                         label.clone(),
                         source,
                         spawn_for_instance,
                         run_type,
-                        view,
+                        terminal.clone(),
+                        log_view,
                         token,
                         key_for_pending,
                         cx,
@@ -1303,12 +1356,13 @@ impl RunService {
     fn attach_instance(
         &mut self,
         id: u64,
-        replace_index: Option<usize>,
+        replace_existing: bool,
         label: SharedString,
         source: InstanceSource,
         spawn: SpawnInTerminal,
         run_type: Option<RunType>,
-        terminal: Entity<TerminalView>,
+        terminal: Entity<Terminal>,
+        log_view: Entity<RunLogView>,
         token: u64,
         pending_key: SharedString,
         cx: &mut Context<Self>,
@@ -1319,13 +1373,13 @@ impl RunService {
         // its terminal. If the newer start already attached, this older terminal
         // must be discarded: overwriting the slot with the stale token would
         // orphan the live process and prevent its debug session from starting.
-        let stale_replacement = replace_index.is_some()
+        let stale_replacement = replace_existing
             && self
                 .instances
                 .iter()
                 .any(|existing| existing.source == source && existing.token > token);
         if stale_replacement {
-            terminal.update(cx, |view, cx| view.kill_task(cx));
+            terminal.update(cx, |terminal, _| terminal.kill_active_task());
             return false;
         }
         let instance = RunInstance {
@@ -1335,26 +1389,27 @@ impl RunService {
             status: InstanceStatus::Running,
             exit_code: None,
             terminal,
+            log_view,
             spawn,
             run_type,
             started_at: Instant::now(),
             token,
             attach_failed: false,
         };
-        let replaces_matching = replace_index.is_some_and(|index| {
-            index < self.instances.len() && self.instances[index].source == instance.source
+        let existing_index = self.instances.iter().position(|existing| {
+            existing.id == id || (replace_existing && existing.source == instance.source)
         });
-        if replaces_matching {
-            if let Some(index) = replace_index {
-                self.instances[index] = instance;
-            }
+        if let Some(index) = existing_index {
+            self.instances[index] = instance;
         } else {
             self.instances.push(instance);
         }
         self.selected_instance = Some(id);
         if was_cancelled {
             if let Some(instance) = self.instances.iter_mut().find(|instance| instance.id == id) {
-                instance.terminal.update(cx, |view, cx| view.kill_task(cx));
+                instance
+                    .terminal
+                    .update(cx, |terminal, _| terminal.kill_active_task());
                 instance.status = InstanceStatus::Stopped;
             }
         }
@@ -1477,7 +1532,9 @@ impl RunService {
             .find(|instance| instance.id == id && instance.token == token)
             && instance.status.is_running()
         {
-            instance.terminal.update(cx, |view, cx| view.kill_task(cx));
+            instance
+                .terminal
+                .update(cx, |terminal, _| terminal.kill_active_task());
             instance.attach_failed = true;
             instance.status = InstanceStatus::Failed;
             instance.exit_code = None;
@@ -1964,11 +2021,11 @@ mod tests {
         (handle, bound_at, listener_slot)
     }
 
-    async fn create_detached_terminal_view(
+    async fn create_detached_terminal_and_log(
         cx: &mut VisualTestContext,
         workspace: &Entity<Workspace>,
         spawn: SpawnInTerminal,
-    ) -> Entity<TerminalView> {
+    ) -> (Entity<Terminal>, Entity<RunLogView>) {
         let project = workspace.read_with(cx, |workspace, _| workspace.project().clone());
         let is_windows = project.read_with(cx, |project, cx| project.path_style(cx).is_windows());
         let prepared = prepare_task_for_spawn(&spawn, &spawn.shell, is_windows);
@@ -1976,18 +2033,10 @@ mod tests {
             .update(cx, |project, cx| project.create_terminal_task(prepared, cx))
             .await
             .expect("detached terminal task should start");
-        workspace.update_in(cx, |workspace, window, cx| {
-            cx.new(|cx| {
-                TerminalView::new(
-                    terminal.clone(),
-                    workspace.weak_handle(),
-                    workspace.database_id(),
-                    workspace.project().downgrade(),
-                    window,
-                    cx,
-                )
-            })
-        })
+        let log_view = workspace.update_in(cx, |_workspace, window, cx| {
+            cx.new(|cx| RunLogView::new(terminal.clone(), true, window, cx))
+        });
+        (terminal, log_view)
     }
 
     #[test]
@@ -3693,10 +3742,10 @@ mod tests {
             assert_eq!(service.instances()[0].token, initial_token);
             assert_eq!(service.instances()[0].status, InstanceStatus::Stopped);
         });
-        // Terminal view for Debug#1 whose attach is released late.
-        let stale_terminal_view =
-            create_detached_terminal_view(cx, &workspace, spawn.clone()).await;
-        let stale_terminal_id = stale_terminal_view.entity_id();
+        // Terminal and log view for Debug#1 whose attach is released late.
+        let (stale_terminal, stale_log_view) =
+            create_detached_terminal_and_log(cx, &workspace, spawn.clone()).await;
+        let stale_terminal_id = stale_terminal.entity_id();
 
         // Debug#1 is still pending on the same slot when Stop cancels it.
         let key = InstanceSource::Configuration(SharedString::from("probe")).key();
@@ -3755,12 +3804,13 @@ mod tests {
         let accepted = service.update(cx, |service, cx| {
             service.attach_instance(
                 tab_id,
-                Some(0),
+                true,
                 label.clone(),
                 InstanceSource::Configuration(label),
                 spawn,
                 run_type,
-                stale_terminal_view.clone(),
+                stale_terminal,
+                stale_log_view,
                 stale_token,
                 key.clone(),
                 cx,

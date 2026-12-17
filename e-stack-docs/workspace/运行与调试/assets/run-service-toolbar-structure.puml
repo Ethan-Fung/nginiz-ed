@@ -1,0 +1,34 @@
+@startuml
+title 服务标签工具栏、只读日志与运行服务的组件关系
+skinparam componentStyle rectangle
+
+package "run_ui" {
+  [RunWidget（顶部控件）] as Widget
+  [RunPanel（运行窗口）] as Panel
+  [ServiceToolbar（选中标签的左侧工具栏）] as Toolbar
+  [RunLogView（只读日志视图）] as LogView
+  [RunService] as Service
+  [RunInstance] as Instance
+  [RunConfigForm] as Form
+}
+
+package "editor" {
+  [Editor（只读缓冲）] as Editor
+}
+
+package "terminal" {
+  [Terminal（进程宿主与输出网格）] as Terminal
+}
+
+Widget --> Service : 按顶部所选配置运行 / 调试 / 停止
+Panel --> Service : 读取实例列表与选中实例
+Panel --> Toolbar : 只为当前标签渲染
+Panel --> LogView : 只为当前标签渲染
+Toolbar --> Service : 按实例ID重跑 / 停止 / 切换换行 / 滚到末尾 / 清除
+Toolbar --> Form : 配置来源则预选，否则通用打开
+Service --> Instance : 持有
+Instance --> Terminal : 持有进程与全量输出网格
+Instance --> LogView : 持有
+LogView --> Terminal : 同步并提取逻辑行
+LogView --> Editor : 只读文本、软换行与 ANSI 高亮
+@enduml

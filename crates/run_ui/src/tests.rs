@@ -4,6 +4,7 @@ use gpui::{
     AppContext as _, Entity, Focusable as _, Modifiers, SharedString, TestAppContext,
     VisualTestContext, point, px,
 };
+use editor::RowExt as _;
 use project::{FakeFs, Fs as _, Project, task_store::TaskStore};
 use serde_json::json;
 use task::{SpawnInTerminal, TaskContext, TaskVariables, VariableName};
@@ -15,6 +16,7 @@ use crate::config_modal::{
     strip_copy_suffix, unique_copy_label, write_lane_is_registered_for_test,
 };
 use crate::debug_config_modal::DebugConfigModal;
+use crate::log_view::RunLogView;
 use crate::model::{InstanceStatus, RunType, parse_run_configurations};
 
 fn parse_one(value: serde_json::Value) -> crate::model::RunConfiguration {
@@ -758,7 +760,7 @@ async fn run_config_form_ignores_outside_click_and_closes_on_cancel(
         .read_with(cx, |workspace, cx| crate::service_for(workspace, cx))
         .expect("run service is registered");
     workspace.update_in(cx, |workspace, window, cx| {
-        RunConfigForm::show(workspace, service, window, cx);
+        RunConfigForm::show(workspace, service, None, window, cx);
     });
 
     let mut opened = false;
@@ -828,7 +830,7 @@ async fn run_config_form_applies_without_closing_and_confirm_closes(cx: &mut Tes
         .read_with(cx, |workspace, cx| crate::service_for(workspace, cx))
         .expect("run service is registered");
     workspace.update_in(cx, |workspace, window, cx| {
-        RunConfigForm::show(workspace, service, window, cx);
+        RunConfigForm::show(workspace, service, None, window, cx);
     });
     cx.run_until_parked();
     for _ in 0..100 {
@@ -916,7 +918,7 @@ async fn run_config_form_cancel_discards_changes(cx: &mut TestAppContext) {
         .read_with(cx, |workspace, cx| crate::service_for(workspace, cx))
         .expect("run service is registered");
     workspace.update_in(cx, |workspace, window, cx| {
-        RunConfigForm::show(workspace, service, window, cx);
+        RunConfigForm::show(workspace, service, None, window, cx);
     });
     cx.run_until_parked();
     for _ in 0..100 {
@@ -1511,6 +1513,10 @@ async fn run_panel_tracks_focus_and_toggles_back_to_the_center(cx: &mut TestAppC
 }
 
 fn long_running_task() -> SpawnInTerminal {
+    long_running_task_with_label("run-ui-long-task")
+}
+
+fn long_running_task_with_label(label: &str) -> SpawnInTerminal {
     let (command, args) = if cfg!(windows) {
         (
             "cmd.exe".to_string(),
@@ -1526,40 +1532,196 @@ fn long_running_task() -> SpawnInTerminal {
         ("sleep".to_string(), vec!["30".to_string()])
     };
     SpawnInTerminal {
-        id: task::TaskId("run-ui-long-task".to_string()),
-        full_label: "run-ui-long-task".to_string(),
-        label: "run-ui-long-task".to_string(),
+        id: task::TaskId(format!("{label}-task")),
+        full_label: label.to_string(),
+        label: label.to_string(),
         command: Some(command),
         args,
+        cwd: Some(std::env::temp_dir()),
         ..SpawnInTerminal::default()
     }
 }
 
-#[gpui::test]
-async fn run_panel_keeps_instance_actions_without_any_configurations(cx: &mut TestAppContext) {
-    cx.executor().allow_parking();
-    init_test(cx);
+fn echoing_task(label: &str, marker: &str) -> SpawnInTerminal {
+    let (command, args) = if cfg!(windows) {
+        (
+            "pwsh".to_string(),
+            vec![
+                "-NoProfile".to_string(),
+                "-Command".to_string(),
+                format!("Write-Output '{marker}'; Start-Sleep -Seconds 30"),
+            ],
+        )
+    } else {
+        (
+            "sh".to_string(),
+            vec![
+                "-c".to_string(),
+                format!("printf '%s\\n' '{marker}'; sleep 30"),
+            ],
+        )
+    };
+    SpawnInTerminal {
+        id: task::TaskId(format!("{label}-task")),
+        full_label: label.to_string(),
+        label: label.to_string(),
+        command: Some(command),
+        args,
+        cwd: Some(std::env::temp_dir()),
+        ..SpawnInTerminal::default()
+    }
+}
 
-    let fs = FakeFs::new(cx.executor());
-    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+fn open_run_panel(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+    service: &Entity<crate::RunService>,
+) {
     workspace.update_in(cx, |workspace, window, cx| {
         let panel = crate::RunPanel::new(workspace, service.clone(), window, cx);
         workspace.add_panel(panel, window, cx);
         workspace.open_panel::<crate::RunPanel>(window, cx);
     });
+}
+
+fn log_view_for(
+    cx: &mut VisualTestContext,
+    service: &Entity<crate::RunService>,
+    instance_id: u64,
+) -> Option<Entity<RunLogView>> {
+    service.read_with(cx, |service, _| {
+        service
+            .instances()
+            .iter()
+            .find(|instance| instance.id == instance_id)
+            .map(|instance| instance.log_view.clone())
+    })
+}
+
+fn log_text_for(
+    cx: &mut VisualTestContext,
+    service: &Entity<crate::RunService>,
+    instance_id: u64,
+) -> Option<String> {
+    let log_view = log_view_for(cx, service, instance_id)?;
+    Some(log_view.read_with(cx, |log_view, cx| {
+        log_view.editor().read(cx).text(cx)
+    }))
+}
+
+fn word_wrap_for(
+    cx: &mut VisualTestContext,
+    service: &Entity<crate::RunService>,
+    instance_id: u64,
+) -> Option<bool> {
+    let log_view = log_view_for(cx, service, instance_id)?;
+    Some(log_view.read_with(cx, |log_view, _| log_view.word_wrap()))
+}
+
+fn soft_wrap_for(
+    cx: &mut VisualTestContext,
+    service: &Entity<crate::RunService>,
+    instance_id: u64,
+) -> Option<bool> {
+    let log_view = log_view_for(cx, service, instance_id)?;
+    Some(
+        log_view.read_with(cx, |log_view, cx| {
+            matches!(
+                log_view.editor().read(cx).soft_wrap_mode(cx),
+                editor::SoftWrap::EditorWidth
+            )
+        }),
+    )
+}
+
+fn editor_for(
+    cx: &mut VisualTestContext,
+    service: &Entity<crate::RunService>,
+    instance_id: u64,
+) -> Option<Entity<editor::Editor>> {
+    let log_view = log_view_for(cx, service, instance_id)?;
+    Some(log_view.read_with(cx, |log_view, _| log_view.editor().clone()))
+}
+
+fn editor_scroll_state(
+    cx: &mut VisualTestContext,
+    editor: &Entity<editor::Editor>,
+) -> (f64, bool) {
+    editor.update_in(cx, |editor, window, cx| {
+        let scroll_position = editor.scroll_position(cx);
+        let max_row = editor
+            .snapshot(window, cx)
+            .display_snapshot
+            .max_point()
+            .row()
+            .as_f64();
+        let visible_lines = editor.visible_line_count().unwrap_or(0.);
+        let max_scroll_top = (max_row - visible_lines + 1.).max(0.);
+        (
+            scroll_position.y,
+            editor.is_empty(cx) || scroll_position.y >= max_scroll_top - 0.01,
+        )
+    })
+}
+
+fn instance_id_for_label(
+    cx: &mut VisualTestContext,
+    service: &Entity<crate::RunService>,
+    label: &str,
+) -> u64 {
+    service.read_with(cx, |service, _| {
+        service
+            .instances()
+            .iter()
+            .find(|instance| instance.label == label)
+            .unwrap_or_else(|| panic!("running instance {label} should exist"))
+            .id
+    })
+}
+
+async fn click_service_tab(
+    cx: &mut VisualTestContext,
+    service: &Entity<crate::RunService>,
+    instance_id: u64,
+) {
+    let selector: &'static str = service.read_with(cx, |service, _| {
+        let index = service
+            .instances()
+            .iter()
+            .position(|instance| instance.id == instance_id)
+            .expect("the service tab should still exist");
+        match index {
+            0 => "run-tab-0",
+            1 => "run-tab-1",
+            _ => panic!("unexpected tab index {index}"),
+        }
+    });
+    wait_until(cx, |cx| cx.debug_bounds(selector).is_some()).await;
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} should be laid out"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn run_panel_without_instances_exposes_only_hide_and_no_toolbar(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+    open_run_panel(cx, &workspace, &service);
     cx.run_until_parked();
 
     assert!(
         service.read_with(cx, |service, _| service.configurations().is_empty()),
         "the workspace should start without any run configurations"
     );
-    for selector in ["run-refresh", "run-add-config", "run-select-task"] {
-        assert!(
-            cx.debug_bounds(selector).is_some(),
-            "{selector} should be shown without configurations"
-        );
-    }
     for selector in [
+        "run-refresh",
+        "run-add-config",
+        "run-select-task",
         "run-rerun",
         "run-stop",
         "run-clear",
@@ -1568,10 +1730,28 @@ async fn run_panel_keeps_instance_actions_without_any_configurations(cx: &mut Te
     ] {
         assert!(
             cx.debug_bounds(selector).is_none(),
-            "{selector} should stay hidden until it has a target"
+            "legacy title bar action {selector} must be removed from RunPanel"
         );
     }
+    assert!(
+        cx.debug_bounds("panel-hide-button").is_some(),
+        "the dock shell should still append the only title bar action: Hide"
+    );
+    assert!(cx.debug_bounds("run-service-toolbar").is_none());
+    assert!(cx.debug_bounds("run-log-view").is_none());
+}
 
+#[gpui::test]
+async fn task_tab_toolbar_orders_service_then_log_groups_left_of_read_only_log(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+    open_run_panel(cx, &workspace, &service);
+    cx.run_until_parked();
     let spawned_task = service.update_in(cx, |service, window, cx| {
         service.spawn_task(
             long_running_task(),
@@ -1586,51 +1766,784 @@ async fn run_panel_keeps_instance_actions_without_any_configurations(cx: &mut Te
         })
     })
     .await;
-    wait_until(cx, |cx| cx.debug_bounds("run-stop").is_some()).await;
+    wait_until(cx, |cx| cx.debug_bounds("run-tab-clear").is_some()).await;
 
-    for selector in [
-        "run-rerun",
-        "run-stop",
-        "run-clear",
-        "run-close-others",
-        "run-refresh",
-        "run-add-config",
-        "run-select-task",
-    ] {
-        assert!(
-            cx.debug_bounds(selector).is_some(),
-            "{selector} should be visible for a running task"
-        );
-    }
+    let toolbar = cx
+        .debug_bounds("run-service-toolbar")
+        .expect("the selected service toolbar should be laid out");
+    let log_view = cx
+        .debug_bounds("run-log-view")
+        .expect("the selected service read-only log should be laid out");
     assert!(
-        cx.debug_bounds("run-edit-config").is_none(),
-        "actions that need a run configuration stay hidden"
+        toolbar.origin.x + toolbar.size.width <= log_view.origin.x,
+        "the vertical toolbar must sit to the left of the log view"
     );
 
-    let stop_button = cx
-        .debug_bounds("run-stop")
-        .expect("the stop control should be laid out");
-    cx.simulate_click(stop_button.center(), Modifiers::none());
+    let ordered_selectors = [
+        "run-tab-rerun",
+        "run-tab-stop",
+        "run-tab-config",
+        "run-service-divider",
+        "run-tab-word-wrap",
+        "run-tab-scroll-to-end",
+        "run-tab-clear",
+    ];
+    let mut previous_bottom = toolbar.origin.y;
+    for selector in ordered_selectors {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} should be laid out"));
+        assert!(
+            bounds.origin.y >= previous_bottom - px(0.5),
+            "{selector} should appear below the previous toolbar item"
+        );
+        previous_bottom = bounds.origin.y + bounds.size.height;
+        assert!(
+            bounds.origin.x >= toolbar.origin.x
+                && bounds.origin.x + bounds.size.width
+                    <= toolbar.origin.x + toolbar.size.width + px(0.5),
+            "{selector} should stay inside the toolbar column"
+        );
+    }
+    let divider = cx
+        .debug_bounds("run-service-divider")
+        .expect("the faded divider should be laid out");
+    assert!(
+        divider.size.width < toolbar.size.width
+            && divider.origin.x > toolbar.origin.x
+            && divider.origin.x + divider.size.width < toolbar.origin.x + toolbar.size.width,
+        "the divider must be a short inset line rather than a full-width border"
+    );
+    assert!(cx.debug_bounds("run-stop").is_none());
+    assert!(cx.debug_bounds("run-tab-stop").is_some());
+    let selected_id = service.read_with(cx, |service, _| {
+        service
+            .selected_instance_id()
+            .expect("one selected instance")
+    });
+    let log_view_entity = log_view_for(cx, &service, selected_id).expect("log view exists");
+    log_view_entity.read_with(cx, |log_view, cx| {
+        assert!(log_view.editor().read(cx).read_only(cx));
+        assert!(log_view.word_wrap());
+    });
+    let (columns, rows) = service.read_with(cx, |service, cx| {
+        let terminal_bounds = service
+            .instances()
+            .iter()
+            .find(|instance| instance.id == selected_id)
+            .expect("selected instance exists")
+            .terminal
+            .read(cx)
+            .last_content()
+            .terminal_bounds;
+        (terminal_bounds.num_columns(), terminal_bounds.num_lines())
+    });
+    assert!(
+        (columns, rows) != (100, 6) && rows > 6,
+        "the log view layout must resize the process terminal instead of leaving its 100x6 default"
+    );
+
+    service.update(cx, |service, cx| {
+        service.stop_instance(selected_id, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("run-tab-stop").is_some());
+    assert_eq!(word_wrap_for(cx, &service, selected_id), Some(true));
+    drop(spawned_task);
+}
+
+#[gpui::test]
+async fn stop_from_run_panel_title_bar_targets_the_selected_service_tab(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let (command, args) = if cfg!(windows) {
+        ("cmd.exe", vec!["/C", "ping -n 30 127.0.0.1"])
+    } else {
+        ("sleep", vec!["30"])
+    };
+    let run_json = serde_json::to_string(&json!([
+        {
+            "label": "service-a",
+            "command": command,
+            "args": args,
+            "cwd": std::env::temp_dir().to_string_lossy(),
+        },
+        {
+            "label": "service-b",
+            "command": command,
+            "args": args,
+            "cwd": std::env::temp_dir().to_string_lossy(),
+        },
+    ]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({
+            ".zed": {
+                "run.json": run_json,
+            },
+        }),
+    )
+    .await;
+
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+    open_run_panel(cx, &workspace, &service);
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.configurations().len() == 2)
+    })
+    .await;
+
+    for label in ["service-a", "service-b"] {
+        service.update_in(cx, |service, window, cx| {
+            service.run_configuration(SharedString::from(label), window, cx);
+        });
+    }
     wait_until(cx, |cx| {
         service.read_with(cx, |service, _| {
-            service.running_instance_count() == 0
-                && service
-                    .instances()
-                    .iter()
-                    .all(|instance| instance.status == InstanceStatus::Stopped)
+            service.instances().len() == 2 && service.running_instance_count() == 2
         })
     })
     .await;
-    cx.run_until_parked();
+
+    let (service_a_id, service_b_id) = service.read_with(cx, |service, _| {
+        let id_for = |label: &str| {
+            service
+                .instances()
+                .iter()
+                .find(|instance| {
+                    instance.source
+                        == crate::InstanceSource::Configuration(SharedString::from(label))
+                })
+                .expect("the running service should be attached")
+                .id
+        };
+        (id_for("service-a"), id_for("service-b"))
+    });
+    click_service_tab(cx, &service, service_a_id).await;
+    assert_eq!(
+        service.read_with(cx, |service, _| service.selected_instance_id()),
+        Some(service_a_id),
+        "clicking the first tab should select service A"
+    );
+    assert!(
+        service.read_with(cx, |service, _| service.selected_configuration().cloned())
+            == Some(SharedString::from("service-b")),
+        "the top configuration selection should still be service B"
+    );
     assert!(
         cx.debug_bounds("run-stop").is_none(),
-        "stop should disappear once nothing is running"
+        "the old title bar stop button must be gone so it cannot target service B"
+    );
+    let stop_button = cx
+        .debug_bounds("run-tab-stop")
+        .expect("the selected service tab stop control should be laid out");
+    cx.simulate_click(stop_button.center(), Modifiers::none());
+    cx.run_until_parked();
+
+    let (service_a_running, service_b_running) = service.update(cx, |service, cx| {
+        let is_running = |id: u64| {
+            service
+                .instances()
+                .iter()
+                .find(|instance| instance.id == id)
+                .is_some_and(|instance| instance.status == InstanceStatus::Running)
+        };
+        let result = (is_running(service_a_id), is_running(service_b_id));
+        service.stop_instance(service_a_id, cx);
+        service.stop_instance(service_b_id, cx);
+        result
+    });
+    assert!(
+        !service_a_running,
+        "stopping from the selected service A tab should stop service A"
     );
     assert!(
-        cx.debug_bounds("run-rerun").is_some(),
-        "rerun stays available for the stopped instance"
+        service_b_running,
+        "service B should keep running when service A is the selected tab"
     );
-    drop(spawned_task);
+}
+
+#[gpui::test]
+async fn word_wrap_is_per_service_tab_and_survives_same_tab_rerun(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+    open_run_panel(cx, &workspace, &service);
+    let task_a = service.update_in(cx, |service, window, cx| {
+        service.spawn_task(
+            long_running_task_with_label("wrap-a"),
+            SharedString::from("wrap-a"),
+            window,
+            cx,
+        )
+    });
+    let task_b = service.update_in(cx, |service, window, cx| {
+        service.spawn_task(
+            long_running_task_with_label("wrap-b"),
+            SharedString::from("wrap-b"),
+            window,
+            cx,
+        )
+    });
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| {
+            service.instances().len() == 2 && service.running_instance_count() == 2
+        })
+    })
+    .await;
+    let service_a_id = instance_id_for_label(cx, &service, "wrap-a");
+    let service_b_id = instance_id_for_label(cx, &service, "wrap-b");
+    click_service_tab(cx, &service, service_a_id).await;
+
+    assert_eq!(word_wrap_for(cx, &service, service_a_id), Some(true));
+    assert_eq!(word_wrap_for(cx, &service, service_b_id), Some(true));
+    assert_eq!(soft_wrap_for(cx, &service, service_a_id), Some(true));
+    assert_eq!(soft_wrap_for(cx, &service, service_b_id), Some(true));
+
+    let wrap_button = cx
+        .debug_bounds("run-tab-word-wrap")
+        .expect("word wrap toolbar button should be laid out");
+    cx.simulate_click(wrap_button.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(word_wrap_for(cx, &service, service_a_id), Some(false));
+    assert_eq!(soft_wrap_for(cx, &service, service_a_id), Some(false));
+    assert_eq!(word_wrap_for(cx, &service, service_b_id), Some(true));
+    assert_eq!(soft_wrap_for(cx, &service, service_b_id), Some(true));
+
+    click_service_tab(cx, &service, service_b_id).await;
+    assert_eq!(word_wrap_for(cx, &service, service_b_id), Some(true));
+
+    click_service_tab(cx, &service, service_a_id).await;
+    assert_eq!(word_wrap_for(cx, &service, service_a_id), Some(false));
+
+    let old_terminal_id = service.read_with(cx, |service, _| {
+        service
+            .instances()
+            .iter()
+            .find(|instance| instance.id == service_a_id)
+            .expect("service A exists")
+            .terminal
+            .entity_id()
+    });
+    let service_b_terminal_id = service.read_with(cx, |service, _| {
+        service
+            .instances()
+            .iter()
+            .find(|instance| instance.id == service_b_id)
+            .expect("service B exists")
+            .terminal
+            .entity_id()
+    });
+    let rerun_button = cx
+        .debug_bounds("run-tab-rerun")
+        .expect("rerun toolbar button should be laid out");
+    cx.simulate_click(rerun_button.center(), Modifiers::none());
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| {
+            service.instances().iter().any(|instance| {
+                instance.id == service_a_id
+                    && instance.status == InstanceStatus::Running
+                    && instance.terminal.entity_id() != old_terminal_id
+            })
+        })
+    })
+    .await;
+    assert_eq!(word_wrap_for(cx, &service, service_a_id), Some(false));
+    assert_eq!(soft_wrap_for(cx, &service, service_a_id), Some(false));
+    assert_eq!(word_wrap_for(cx, &service, service_b_id), Some(true));
+    assert_eq!(soft_wrap_for(cx, &service, service_b_id), Some(true));
+    assert!(service.read_with(cx, |service, _| {
+        service
+            .instances()
+            .iter()
+            .find(|instance| instance.id == service_b_id)
+            .is_some_and(|instance| {
+                instance.status == InstanceStatus::Running
+                    && instance.terminal.entity_id() == service_b_terminal_id
+            })
+    }));
+
+    service.update(cx, |service, cx| {
+        service.stop_instance(service_a_id, cx);
+        service.stop_instance(service_b_id, cx);
+    });
+    drop(task_a);
+    drop(task_b);
+}
+
+#[gpui::test]
+async fn clear_only_clears_selected_service_log_and_keeps_process_running(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+    open_run_panel(cx, &workspace, &service);
+    let task_a = service.update_in(cx, |service, window, cx| {
+        service.spawn_task(
+            echoing_task("clear-a", "marker-A"),
+            SharedString::from("clear-a"),
+            window,
+            cx,
+        )
+    });
+    let task_b = service.update_in(cx, |service, window, cx| {
+        service.spawn_task(
+            echoing_task("clear-b", "marker-B"),
+            SharedString::from("clear-b"),
+            window,
+            cx,
+        )
+    });
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| {
+            service.instances().len() == 2 && service.running_instance_count() == 2
+        })
+    })
+    .await;
+    let service_a_id = instance_id_for_label(cx, &service, "clear-a");
+    let service_b_id = instance_id_for_label(cx, &service, "clear-b");
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, cx| {
+            service
+                .instances()
+                .iter()
+                .find(|instance| instance.id == service_b_id)
+                .is_some_and(|instance| {
+                    instance.terminal.read(cx).get_content().contains("marker-B")
+                })
+        })
+    })
+    .await;
+    click_service_tab(cx, &service, service_a_id).await;
+    wait_until(cx, |cx| {
+        log_text_for(cx, &service, service_a_id)
+            .is_some_and(|text| text.contains("marker-A"))
+    })
+    .await;
+
+    let clear_button = cx
+        .debug_bounds("run-tab-clear")
+        .expect("clear all toolbar button should be laid out");
+    cx.simulate_click(clear_button.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(log_text_for(cx, &service, service_a_id).as_deref(), Some(""));
+    assert!(service.read_with(cx, |service, _| {
+        service
+            .instances()
+            .iter()
+            .find(|instance| instance.id == service_a_id)
+            .is_some_and(|instance| instance.status == InstanceStatus::Running)
+    }));
+    assert!(service.read_with(cx, |service, cx| {
+        service
+            .instances()
+            .iter()
+            .find(|instance| instance.id == service_b_id)
+            .is_some_and(|instance| instance.terminal.read(cx).get_content().contains("marker-B"))
+    }));
+
+    let terminal_a = service.read_with(cx, |service, _| {
+        service
+            .instances()
+            .iter()
+            .find(|instance| instance.id == service_a_id)
+            .expect("service A exists")
+            .terminal
+            .clone()
+    });
+    terminal_a.update(cx, |terminal, cx| {
+        terminal.write_output(b"after-clear\r\n", cx);
+    });
+    wait_until(cx, |cx| {
+        log_text_for(cx, &service, service_a_id)
+            .is_some_and(|text| text.contains("after-clear"))
+    })
+    .await;
+    assert!(
+        !log_text_for(cx, &service, service_a_id)
+            .unwrap_or_default()
+            .contains("marker-A")
+    );
+
+    click_service_tab(cx, &service, service_b_id).await;
+    wait_until(cx, |cx| {
+        log_text_for(cx, &service, service_b_id)
+            .is_some_and(|text| text.contains("marker-B"))
+    })
+    .await;
+    let text_b = log_text_for(cx, &service, service_b_id).unwrap_or_default();
+    assert!(!text_b.contains("after-clear"));
+    assert!(service.read_with(cx, |service, cx| {
+        service
+            .instances()
+            .iter()
+            .find(|instance| instance.id == service_b_id)
+            .is_some_and(|instance| instance.terminal.read(cx).get_content().contains("marker-B"))
+    }));
+
+    service.update(cx, |service, cx| {
+        service.stop_instance(service_a_id, cx);
+        service.stop_instance(service_b_id, cx);
+    });
+    drop(task_a);
+    drop(task_b);
+}
+
+#[gpui::test]
+async fn scroll_to_end_only_moves_selected_log_and_resumes_following(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+    open_run_panel(cx, &workspace, &service);
+    let task_a = service.update_in(cx, |service, window, cx| {
+        service.spawn_task(
+            long_running_task_with_label("scroll-a"),
+            SharedString::from("scroll-a"),
+            window,
+            cx,
+        )
+    });
+    let task_b = service.update_in(cx, |service, window, cx| {
+        service.spawn_task(
+            long_running_task_with_label("scroll-b"),
+            SharedString::from("scroll-b"),
+            window,
+            cx,
+        )
+    });
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| {
+            service.instances().len() == 2 && service.running_instance_count() == 2
+        })
+    })
+    .await;
+    let service_a_id = instance_id_for_label(cx, &service, "scroll-a");
+    let service_b_id = instance_id_for_label(cx, &service, "scroll-b");
+    click_service_tab(cx, &service, service_a_id).await;
+
+    let terminal_a = service.read_with(cx, |service, _| {
+        service
+            .instances()
+            .iter()
+            .find(|instance| instance.id == service_a_id)
+            .expect("service A exists")
+            .terminal
+            .clone()
+    });
+    let numbered_lines = |prefix: &str| {
+        (0..80)
+            .map(|index| format!("{prefix}-{index:02}\r\n"))
+            .collect::<String>()
+    };
+    terminal_a.update(cx, |terminal, cx| {
+        terminal.write_output(numbered_lines("alpha").as_bytes(), cx);
+    });
+    wait_until(cx, |cx| {
+        log_text_for(cx, &service, service_a_id)
+            .is_some_and(|text| text.contains("alpha-79"))
+    })
+    .await;
+    let editor_a = editor_for(cx, &service, service_a_id).expect("service A editor exists");
+    let (bottom_row, at_end) = editor_scroll_state(cx, &editor_a);
+    assert!(at_end, "initial output should follow the end of log A");
+    assert!(bottom_row > 1.);
+    let one_line_up = bottom_row - 1.;
+    editor_a.update_in(cx, |editor, window, cx| {
+        let _was_scrolled = editor.set_scroll_position(point(0., one_line_up), window, cx);
+    });
+    cx.run_until_parked();
+    let (scroll_top, at_end) = editor_scroll_state(cx, &editor_a);
+    assert!(!at_end && scroll_top <= one_line_up + 0.01);
+    terminal_a.update(cx, |terminal, cx| {
+        terminal.write_output(b"alpha-one-line-up\r\n", cx);
+    });
+    wait_until(cx, |cx| {
+        log_text_for(cx, &service, service_a_id)
+            .is_some_and(|text| text.contains("alpha-one-line-up"))
+    })
+    .await;
+    let (scroll_top, at_end) = editor_scroll_state(cx, &editor_a);
+    assert!(
+        !at_end && scroll_top <= one_line_up + 0.01,
+        "scrolling up a single line must also pause following new output"
+    );
+    editor_a.update_in(cx, |editor, window, cx| {
+        let _was_scrolled = editor.set_scroll_position(point(0., 0.), window, cx);
+    });
+    cx.run_until_parked();
+    let (scroll_top, at_end) = editor_scroll_state(cx, &editor_a);
+    assert!(!at_end && scroll_top <= 0.01);
+    terminal_a.update(cx, |terminal, cx| {
+        terminal.write_output(b"alpha-after-scroll\r\n", cx);
+    });
+    wait_until(cx, |cx| {
+        log_text_for(cx, &service, service_a_id)
+            .is_some_and(|text| text.contains("alpha-after-scroll"))
+    })
+    .await;
+    let (scroll_top, at_end) = editor_scroll_state(cx, &editor_a);
+    assert!(
+        !at_end && scroll_top <= 0.01,
+        "new output must not pull a user who scrolled up back to the end"
+    );
+
+    click_service_tab(cx, &service, service_b_id).await;
+    let terminal_b = service.read_with(cx, |service, _| {
+        service
+            .instances()
+            .iter()
+            .find(|instance| instance.id == service_b_id)
+            .expect("service B exists")
+            .terminal
+            .clone()
+    });
+    terminal_b.update(cx, |terminal, cx| {
+        terminal.write_output(numbered_lines("beta").as_bytes(), cx);
+    });
+    wait_until(cx, |cx| {
+        log_text_for(cx, &service, service_b_id)
+            .is_some_and(|text| text.contains("beta-79"))
+    })
+    .await;
+    let editor_b = editor_for(cx, &service, service_b_id).expect("service B editor exists");
+    let (_, at_end) = editor_scroll_state(cx, &editor_b);
+    assert!(at_end, "log B should follow its new output");
+    editor_b.update_in(cx, |editor, window, cx| {
+        let _was_scrolled = editor.set_scroll_position(point(0., 0.), window, cx);
+    });
+    cx.run_until_parked();
+    let (_, at_end) = editor_scroll_state(cx, &editor_b);
+    assert!(!at_end);
+
+    click_service_tab(cx, &service, service_a_id).await;
+    let scroll_button = cx
+        .debug_bounds("run-tab-scroll-to-end")
+        .expect("scroll to end toolbar button should be laid out");
+    cx.simulate_click(scroll_button.center(), Modifiers::none());
+    cx.run_until_parked();
+    let (scroll_top, at_end) = editor_scroll_state(cx, &editor_a);
+    assert!(
+        at_end && scroll_top > 0.01,
+        "scroll to end should move log A to the bottom"
+    );
+    let (scroll_top_b, at_end_b) = editor_scroll_state(cx, &editor_b);
+    assert!(
+        !at_end_b && scroll_top_b <= 0.01,
+        "scrolling service A must not move service B's log"
+    );
+
+    terminal_a.update(cx, |terminal, cx| {
+        terminal.write_output(b"alpha-tail\r\n", cx);
+    });
+    wait_until(cx, |cx| {
+        log_text_for(cx, &service, service_a_id)
+            .is_some_and(|text| text.contains("alpha-tail"))
+    })
+    .await;
+    let (_, at_end) = editor_scroll_state(cx, &editor_a);
+    assert!(at_end, "scroll to end should resume following new output");
+
+    service.update(cx, |service, cx| {
+        service.stop_instance(service_a_id, cx);
+        service.stop_instance(service_b_id, cx);
+    });
+    drop(task_a);
+    drop(task_b);
+}
+
+#[gpui::test]
+async fn read_only_log_reflows_wrapped_rows_and_preserves_ansi_styles(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+    open_run_panel(cx, &workspace, &service);
+    let task = service.update_in(cx, |service, window, cx| {
+        service.spawn_task(
+            long_running_task_with_label("log-style"),
+            SharedString::from("log-style"),
+            window,
+            cx,
+        )
+    });
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.running_instance_count() == 1)
+    })
+    .await;
+    let instance_id = instance_id_for_label(cx, &service, "log-style");
+    wait_until(cx, |cx| cx.debug_bounds("run-log-view").is_some()).await;
+    let terminal = service.read_with(cx, |service, _| {
+        service.instances()[0].terminal.clone()
+    });
+    let columns = service.read_with(cx, |service, cx| {
+        service.instances()[0]
+            .terminal
+            .read(cx)
+            .last_content()
+            .terminal_bounds
+            .num_columns()
+    });
+    assert!(columns > 1);
+    let long_line = "x".repeat(columns * 2 + 17);
+    let wide_line = format!("{}界", "a".repeat(columns - 1));
+    let payload =
+        format!("plain\r\n\x1b[31mred-alert\x1b[0m\r\n{long_line}\r\n{wide_line}\r\n");
+    terminal.update(cx, |terminal, cx| {
+        terminal.write_output(payload.as_bytes(), cx);
+    });
+    wait_until(cx, |cx| {
+        log_text_for(cx, &service, instance_id)
+            .is_some_and(|text| text.contains(&long_line) && text.contains("red-alert"))
+    })
+    .await;
+    let text = log_text_for(cx, &service, instance_id).expect("log text should exist");
+    let lines = text.lines().collect::<Vec<_>>();
+    assert!(lines.contains(&"plain"));
+    assert!(lines.contains(&"red-alert"));
+    assert!(
+        lines.contains(&long_line.as_str()),
+        "terminal-wrapped rows must be rejoined into one logical line"
+    );
+    assert!(
+        lines.contains(&wide_line.as_str()),
+        "a leading wide-character spacer at the last column must not become a real space"
+    );
+    let log_view = log_view_for(cx, &service, instance_id).expect("log view exists");
+    log_view.read_with(cx, |log_view, cx| {
+        assert!(log_view.editor().read(cx).read_only(cx));
+        assert!(log_view.highlight_count() > 0, "red ANSI text should create a style highlight");
+    });
+
+    service.update(cx, |service, cx| {
+        service.stop_instance(instance_id, cx);
+    });
+    drop(task);
+}
+
+async fn run_json_with_two_services(fs: &FakeFs) {
+    let worktree_root = path!("/worktrees/sample");
+    let (command, args) = if cfg!(windows) {
+        ("cmd.exe", vec!["/C", "ping -n 30 127.0.0.1"])
+    } else {
+        ("sleep", vec!["30"])
+    };
+    let run_json = serde_json::to_string(&json!([
+        {
+            "label": "alpha",
+            "command": command,
+            "args": args,
+            "cwd": std::env::temp_dir().to_string_lossy(),
+        },
+        {
+            "label": "beta",
+            "command": command,
+            "args": args,
+            "cwd": std::env::temp_dir().to_string_lossy(),
+        },
+    ]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({
+            ".zed": {
+                "run.json": run_json,
+            },
+        }),
+    )
+    .await;
+}
+
+#[gpui::test]
+async fn config_tab_button_preselects_matching_entry(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    run_json_with_two_services(&fs).await;
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+    open_run_panel(cx, &workspace, &service);
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.configurations().len() == 2)
+    })
+    .await;
+    service.update_in(cx, |service, window, cx| {
+        service.run_configuration(SharedString::from("beta"), window, cx);
+    });
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.running_instance_count() == 1)
+    })
+    .await;
+    let instance_id = instance_id_for_label(cx, &service, "beta");
+    wait_until(cx, |cx| cx.debug_bounds("run-tab-config").is_some()).await;
+    let config_button = cx
+        .debug_bounds("run-tab-config")
+        .expect("run configuration toolbar button should be laid out");
+    cx.simulate_click(config_button.center(), Modifiers::none());
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    assert_eq!(
+        form.read_with(cx, |form, cx| form.selected_label_for_test(cx)),
+        Some("beta".to_string()),
+        "configuration-backed tab should open the form with its matching entry selected"
+    );
+    service.update(cx, |service, cx| {
+        service.stop_instance(instance_id, cx);
+    });
+}
+
+#[gpui::test]
+async fn task_tab_config_button_opens_general_editor_with_default_selection(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    run_json_with_two_services(&fs).await;
+    let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs).await;
+    open_run_panel(cx, &workspace, &service);
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.configurations().len() == 2)
+    })
+    .await;
+    let task = service.update_in(cx, |service, window, cx| {
+        service.spawn_task(
+            echoing_task("task-config", "task-config-ready"),
+            SharedString::from("task-config"),
+            window,
+            cx,
+        )
+    });
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.running_instance_count() == 1)
+    })
+    .await;
+    let instance_id = instance_id_for_label(cx, &service, "task-config");
+    wait_until(cx, |cx| cx.debug_bounds("run-tab-config").is_some()).await;
+    let config_button = cx
+        .debug_bounds("run-tab-config")
+        .expect("run configuration toolbar button should be laid out");
+    cx.simulate_click(config_button.center(), Modifiers::none());
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    assert_eq!(
+        form.read_with(cx, |form, cx| form.selected_label_for_test(cx)),
+        Some("alpha".to_string()),
+        "task-backed tab should open the general editor instead of selecting by task label"
+    );
+    service.update(cx, |service, cx| {
+        service.stop_instance(instance_id, cx);
+    });
+    drop(task);
 }
 
 #[gpui::test]
@@ -1736,7 +2649,7 @@ async fn invalid_environment_input_stays_dirty_and_confirm_reports_an_error(
     })
     .await;
     workspace.update_in(cx, |workspace, window, cx| {
-        RunConfigForm::show(workspace, service.clone(), window, cx);
+        RunConfigForm::show(workspace, service.clone(), None, window, cx);
     });
     let form = wait_for_run_config_form(cx, &workspace).await;
     form.read_with(cx, |form, cx| {
@@ -1796,7 +2709,7 @@ async fn corrupt_run_json_keeps_the_form_open_on_confirm(cx: &mut TestAppContext
     .await;
     let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
     workspace.update_in(cx, |workspace, window, cx| {
-        RunConfigForm::show(workspace, service.clone(), window, cx);
+        RunConfigForm::show(workspace, service.clone(), None, window, cx);
     });
     let form = wait_for_run_config_form(cx, &workspace).await;
     form.read_with(cx, |form, _| {
@@ -1850,7 +2763,7 @@ async fn unreadable_run_json_blocks_saving_but_a_missing_file_is_an_empty_templa
         .await;
     let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
     workspace.update_in(cx, |workspace, window, cx| {
-        RunConfigForm::show(workspace, service.clone(), window, cx);
+        RunConfigForm::show(workspace, service.clone(), None, window, cx);
     });
     let form = wait_for_run_config_form(cx, &workspace).await;
     form.read_with(cx, |form, _| {
@@ -1896,7 +2809,7 @@ async fn unreadable_run_json_blocks_saving_but_a_missing_file_is_an_empty_templa
     })
     .await;
     workspace.update_in(cx, |workspace, window, cx| {
-        RunConfigForm::show(workspace, service.clone(), window, cx);
+        RunConfigForm::show(workspace, service.clone(), None, window, cx);
     });
     let form = wait_for_run_config_form(cx, &workspace).await;
     form.read_with(cx, |form, _| {
@@ -2427,7 +3340,7 @@ async fn run_config_placeholders_use_translated_text(cx: &mut TestAppContext) {
         .await;
     let (_multi_workspace, workspace, service, cx) = open_test_workspace(cx, fs.clone()).await;
     workspace.update_in(cx, |workspace, window, cx| {
-        RunConfigForm::show(workspace, service.clone(), window, cx);
+        RunConfigForm::show(workspace, service.clone(), None, window, cx);
     });
     let form = wait_for_run_config_form(cx, &workspace).await;
     form.update_in(cx, |form, window, cx| {
