@@ -3,8 +3,7 @@ use collections::HashMap;
 use gpui::{
     Action, AnyElement, App, AsyncWindowContext, Context, DismissEvent, Entity, EntityId,
     EventEmitter, FocusHandle, Focusable, Global, IntoElement, ParentElement, Pixels, Render,
-    SharedString, Styled, Subscription, Task, WeakEntity, Window, div, linear_color_stop,
-    linear_gradient, px, rgb,
+    SharedString, Styled, Subscription, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui::AppContext as _;
 use schemars::JsonSchema;
@@ -215,7 +214,12 @@ impl RunPanel {
     ) -> Entity<Self> {
         cx.new(|cx| {
             let focus_handle = cx.focus_handle();
-            let subscription = cx.subscribe(&service, |_this, _service, _event, cx| cx.notify());
+            let subscription = cx.subscribe(&service, |_this, _service, event, cx| {
+                if matches!(event, crate::RunServiceEvent::InstancesChanged) {
+                    cx.emit(PanelEvent::TitleChanged);
+                }
+                cx.notify();
+            });
             Self {
                 workspace: workspace.weak_handle(),
                 service,
@@ -251,6 +255,31 @@ impl Panel for RunPanel {
         _cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         Vec::new()
+    }
+
+    fn render_title_bar_status(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let running = self.service.read(cx).running_instance_count();
+        if running == 0 {
+            return None;
+        }
+        Some(
+            div()
+                .debug_selector(|| "run-title-status".into())
+                .w_full()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .child(
+                    Label::new(i18n::tr!("{count} running", count = running))
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted)
+                        .truncate(),
+                )
+                .into_any_element(),
+        )
     }
 
     fn persistent_name() -> &'static str {
@@ -318,7 +347,7 @@ impl Panel for RunPanel {
 
 impl Render for RunPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (tabs_snapshot, selected_id, selected_service, running, error, warning, configuration_count) = {
+        let (tabs_snapshot, selected_id, selected_service, error, warning, configuration_count) = {
             let service = self.service.read(cx);
             let tabs = service
                 .instances()
@@ -347,19 +376,12 @@ impl Render for RunPanel {
                 tabs,
                 service.selected_instance_id(),
                 selected_service,
-                service.running_instance_count(),
                 service.configurations_error().cloned(),
                 service.configurations_warning().cloned(),
                 service.configurations().len(),
             )
         };
         let has_instances = !tabs_snapshot.is_empty();
-
-        let header = h_flex().items_center().gap_2().px_2().py_1().child(
-            Label::new(i18n::tr!("{count} running", count = running))
-                .size(LabelSize::Small)
-                .color(Color::Muted),
-        );
 
         let notice = error
             .map(|message| (Color::Error, IconName::XCircle, message))
@@ -491,7 +513,6 @@ impl Render for RunPanel {
             .size_full()
             .key_context("RunPanel")
             .track_focus(&self.focus_handle)
-            .child(header)
             .child(tabs)
             .when_some(notice, |this, (color, icon, message)| {
                 // A failure can carry a whole command line; give it the full
@@ -548,30 +569,10 @@ fn render_service_toolbar(
     let divider = div()
         .debug_selector(|| "run-service-divider".into())
         .my_1()
-        .h(px(1.))
+        .h(px(2.))
         .w(px(20.))
-        .flex()
-        .flex_row()
-        .child(
-            div()
-                .w(px(10.))
-                .h_full()
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(border.opacity(0.), 0.),
-                    linear_color_stop(border.opacity(0.55), 1.),
-                )),
-        )
-        .child(
-            div()
-                .w(px(10.))
-                .h_full()
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(border.opacity(0.55), 0.),
-                    linear_color_stop(border.opacity(0.), 1.),
-                )),
-        );
+        .rounded_full()
+        .bg(border);
 
     v_flex()
         .debug_selector(|| "run-service-toolbar".into())
@@ -579,7 +580,7 @@ fn render_service_toolbar(
         .w(px(32.))
         .h_full()
         .items_center()
-        .justify_center()
+        .justify_start()
         .pt_1()
         .pb_1()
         .gap_0p5()
@@ -621,7 +622,7 @@ fn render_service_toolbar(
                 .debug_selector(|| "run-tab-config".into())
                 .child(
                     IconButton::new("run-tab-config", IconName::Settings)
-                        .icon_size(IconSize::Small)
+                        .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                         .aria_label(i18n::tr!("Run Configurations"))
                         .tooltip(Tooltip::text(i18n::tr!("Run Configurations")))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -655,7 +656,7 @@ fn render_service_toolbar(
                             IconName::TextUnwrap
                         },
                     )
-                    .icon_size(IconSize::Small)
+                    .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                     .toggle_state(word_wrap)
                     .aria_label(word_wrap_label.clone())
                     .tooltip(Tooltip::text(word_wrap_label))
@@ -671,7 +672,7 @@ fn render_service_toolbar(
                 .debug_selector(|| "run-tab-scroll-to-end".into())
                 .child(
                     IconButton::new("run-tab-scroll-to-end", IconName::ArrowDown)
-                        .icon_size(IconSize::Small)
+                        .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                         .aria_label(i18n::tr!("Scroll to End"))
                         .tooltip(Tooltip::text(i18n::tr!("Scroll to End")))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -686,7 +687,7 @@ fn render_service_toolbar(
                 .debug_selector(|| "run-tab-clear".into())
                 .child(
                     IconButton::new("run-tab-clear", IconName::Eraser)
-                        .icon_size(IconSize::Small)
+                        .icon_size(icon_size(RUN_ACTION_ICON_SIDE))
                         .aria_label(i18n::tr!("Clear All"))
                         .tooltip(Tooltip::text(i18n::tr!("Clear All")))
                         .on_click(cx.listener(move |this, _, window, cx| {

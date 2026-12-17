@@ -1,0 +1,29 @@
+@startuml
+title 运行面板标题栏、工具栏与运行服务的关系
+skinparam componentStyle rectangle
+
+package "workspace（停靠外壳）" {
+  [Dock（render_panel_shell）] as Dock
+  [Panel 协议\npanel_title / render_title_bar_status / render_title_bar_actions] as PanelApi
+}
+
+package "run_ui" {
+  [RunPanel（运行面板）] as RunPanel
+  [RunService（实例状态源）] as Service
+  [render_service_toolbar（左侧工具栏）] as Toolbar
+  [RunLogView（只读日志）] as LogView
+}
+
+package "theme / ui" {
+  [主题与控件令牌\nLabelSize / Color::Muted / colors().border / IconSize] as Theme
+}
+
+Dock --> PanelApi : 仅渲染当前激活面板
+PanelApi <|.. RunPanel : 提供标题与可选标题后状态
+RunPanel --> Service : 读取运行中实例总数
+RunPanel --> Dock : 实例变化时发出 TitleChanged
+RunPanel --> Toolbar : 只为选中标签渲染
+RunPanel --> LogView : 只为选中标签渲染
+Toolbar --> Theme : 图标尺寸、文字色与分隔线颜色
+Dock --> Theme : 标题与状态字号、颜色
+@enduml

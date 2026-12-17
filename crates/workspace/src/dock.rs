@@ -126,6 +126,7 @@ pub enum PanelEvent {
     ZoomOut,
     Activate,
     Close,
+    TitleChanged,
 }
 
 pub use proto::PanelId;
@@ -205,6 +206,13 @@ pub trait Panel: Focusable + EventEmitter<PanelEvent> + Render + Sized {
     ) -> Vec<AnyElement> {
         Vec::new()
     }
+    fn render_title_bar_status(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        None
+    }
 }
 
 pub trait PanelHandle: Send + Sync {
@@ -239,6 +247,7 @@ pub trait PanelHandle: Send + Sync {
     fn hide_button_setting(&self, cx: &App) -> Option<HideStatusItem>;
     fn panel_title(&self, cx: &App) -> SharedString;
     fn render_title_bar_actions(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement>;
+    fn render_title_bar_status(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement>;
     fn move_to_next_position(&self, window: &mut Window, cx: &mut App) {
         let current_position = self.position(window, cx);
         let next_position = [
@@ -378,6 +387,10 @@ where
 
     fn render_title_bar_actions(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         self.update(cx, |this, cx| this.render_title_bar_actions(window, cx))
+    }
+
+    fn render_title_bar_status(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        self.update(cx, |this, cx| this.render_title_bar_status(window, cx))
     }
 }
 
@@ -837,6 +850,9 @@ impl Dock {
                 &panel,
                 window,
                 move |this, panel, event, window, cx| match event {
+                    PanelEvent::TitleChanged => {
+                        cx.notify();
+                    }
                     PanelEvent::ZoomIn => {
                         this.set_panel_zoomed(&panel.to_any(), true, window, cx);
                         if !PanelHandle::panel_focus_handle(panel, cx).contains_focused(window, cx)
@@ -1386,6 +1402,7 @@ impl Dock {
         let panel = entry.panel.clone();
         let title = panel.panel_title(cx);
         let actions = panel.render_title_bar_actions(window, cx);
+        let status = panel.render_title_bar_status(window, cx);
         let hide_focus_handle = self.focus_handle.clone();
         let hide_action = self.toggle_action();
         let hide_button = IconButton::new(
@@ -1417,14 +1434,30 @@ impl Dock {
             .bg(cx.theme().colors().panel_background)
             .border_b_1()
             .border_color(cx.theme().colors().border)
-            .child(
-                div().flex_1().min_w(px(0.)).overflow_hidden().child(
-                    Label::new(title)
-                        .size(LabelSize::Small)
-                        .weight(FontWeight::MEDIUM)
-                        .truncate(),
-                ),
-            )
+            .child({
+                let title_label = Label::new(title)
+                    .size(LabelSize::Small)
+                    .weight(FontWeight::MEDIUM)
+                    .truncate();
+                if let Some(status) = status {
+                    h_flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .items_center()
+                        .gap_1p5()
+                        .overflow_hidden()
+                        .child(div().flex_none().child(title_label))
+                        .child(div().flex_1().min_w(px(0.)).overflow_hidden().child(status))
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .child(title_label)
+                        .into_any_element()
+                }
+            })
             .child(
                 h_flex()
                     .flex_none()
