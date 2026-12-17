@@ -585,6 +585,17 @@ fn init_test(cx: &mut TestAppContext) -> Arc<AppState> {
     })
 }
 
+#[gpui::test]
+async fn run_log_view_keeps_editor_scrollbar_width(cx: &mut TestAppContext) {
+    init_test(cx);
+    let style = cx.update(|cx| RunLogView::editor_style_for_test(cx));
+    assert_eq!(
+        style.scrollbar_width,
+        ui::EDITOR_SCROLLBAR_WIDTH,
+        "the run console must give its editor the standard scrollbar lane so vertical and horizontal scrollbars can be laid out"
+    );
+}
+
 /// Runs a configuration the way the run window does and expects the terminal
 /// to be spawned. The configuration command is a bare program name plus
 /// arguments, exactly like `mvn ...` in `.zed/run.json`: the run service has to
@@ -1737,6 +1748,14 @@ async fn run_panel_without_instances_exposes_only_hide_and_no_toolbar(cx: &mut T
         cx.debug_bounds("panel-hide-button").is_some(),
         "the dock shell should still append the only title bar action: Hide"
     );
+    assert!(
+        cx.debug_bounds("panel-title-bar").is_some(),
+        "the dock shell should still render the shared title bar"
+    );
+    assert!(
+        cx.debug_bounds("run-title-status").is_none(),
+        "zero running instances must not render a count or an empty title status placeholder"
+    );
     assert!(cx.debug_bounds("run-service-toolbar").is_none());
     assert!(cx.debug_bounds("run-log-view").is_none());
 }
@@ -1766,7 +1785,11 @@ async fn task_tab_toolbar_orders_service_then_log_groups_left_of_read_only_log(
         })
     })
     .await;
-    wait_until(cx, |cx| cx.debug_bounds("run-tab-clear").is_some()).await;
+    wait_until(cx, |cx| {
+        cx.debug_bounds("run-title-status").is_some()
+            && cx.debug_bounds("run-tab-clear").is_some()
+    })
+    .await;
 
     let toolbar = cx
         .debug_bounds("run-service-toolbar")
@@ -1777,6 +1800,30 @@ async fn task_tab_toolbar_orders_service_then_log_groups_left_of_read_only_log(
     assert!(
         toolbar.origin.x + toolbar.size.width <= log_view.origin.x,
         "the vertical toolbar must sit to the left of the log view"
+    );
+
+    let title_bar = cx
+        .debug_bounds("panel-title-bar")
+        .expect("the shared dock title bar should be laid out");
+    let title_status = cx
+        .debug_bounds("run-title-status")
+        .expect("a running instance should surface the count in the title bar");
+    let hide_button = cx
+        .debug_bounds("panel-hide-button")
+        .expect("the dock shell keeps the hide button");
+    assert!(
+        title_status.origin.y >= title_bar.origin.y
+            && title_status.origin.y + title_status.size.height
+                <= title_bar.origin.y + title_bar.size.height + px(0.5),
+        "the running count must sit inside the title bar row instead of its own body row"
+    );
+    assert!(
+        title_status.origin.x > title_bar.origin.x + px(24.),
+        "the secondary status should follow the primary panel title"
+    );
+    assert!(
+        title_status.origin.x + title_status.size.width <= hide_button.origin.x,
+        "the status must stay left of the title bar action buttons"
     );
 
     let ordered_selectors = [
@@ -1805,14 +1852,63 @@ async fn task_tab_toolbar_orders_service_then_log_groups_left_of_read_only_log(
             "{selector} should stay inside the toolbar column"
         );
     }
+    let rerun_button = cx
+        .debug_bounds("run-tab-rerun")
+        .expect("the rerun button should be laid out");
+    let first_button_top_gap = rerun_button.origin.y - toolbar.origin.y;
+    assert!(
+        first_button_top_gap >= px(3.5) && first_button_top_gap <= px(4.5),
+        "the toolbar must anchor to the top padding (about 4px), not center vertically; gap was {first_button_top_gap:?}"
+    );
+
+    for selector in [
+        "run-tab-stop",
+        "run-tab-config",
+        "run-tab-word-wrap",
+        "run-tab-scroll-to-end",
+        "run-tab-clear",
+    ] {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} should be laid out"));
+        assert!(
+            bounds.size.width >= rerun_button.size.width - px(0.5)
+                && bounds.size.width <= rerun_button.size.width + px(0.5)
+                && bounds.size.height >= rerun_button.size.height - px(0.5)
+                && bounds.size.height <= rerun_button.size.height + px(0.5),
+            "{selector} ({:?}x{:?}) should match the top action buttons ({:?}x{:?})",
+            bounds.size.width,
+            bounds.size.height,
+            rerun_button.size.width,
+            rerun_button.size.height
+        );
+        assert!(
+            bounds.origin.x >= rerun_button.origin.x - px(0.5)
+                && bounds.origin.x <= rerun_button.origin.x + px(0.5),
+            "{selector} should share the same vertical axis as the top action buttons"
+        );
+    }
+
     let divider = cx
         .debug_bounds("run-service-divider")
-        .expect("the faded divider should be laid out");
+        .expect("the solid divider should be laid out");
     assert!(
         divider.size.width < toolbar.size.width
             && divider.origin.x > toolbar.origin.x
             && divider.origin.x + divider.size.width < toolbar.origin.x + toolbar.size.width,
         "the divider must be a short inset line rather than a full-width border"
+    );
+    assert!(
+        divider.size.height >= px(1.5) && divider.size.height <= px(2.5),
+        "the divider must be 2px thick instead of the old 1px hairline; height was {:?}",
+        divider.size.height
+    );
+    let divider_center = divider.origin.x + divider.size.width / 2.;
+    let toolbar_center = toolbar.origin.x + toolbar.size.width / 2.;
+    assert!(
+        divider_center >= toolbar_center - px(0.5)
+            && divider_center <= toolbar_center + px(0.5),
+        "the divider should remain horizontally centered inside the toolbar"
     );
     assert!(cx.debug_bounds("run-stop").is_none());
     assert!(cx.debug_bounds("run-tab-stop").is_some());
@@ -1846,8 +1942,16 @@ async fn task_tab_toolbar_orders_service_then_log_groups_left_of_read_only_log(
     service.update(cx, |service, cx| {
         service.stop_instance(selected_id, cx);
     });
-    cx.run_until_parked();
+    wait_until(cx, |cx| {
+        service.read_with(cx, |service, _| service.running_instance_count() == 0)
+            && cx.debug_bounds("run-title-status").is_none()
+    })
+    .await;
     assert!(cx.debug_bounds("run-tab-stop").is_some());
+    assert!(
+        cx.debug_bounds("panel-title-bar").is_some(),
+        "stopping the last instance hides only the status, not the title bar"
+    );
     assert_eq!(word_wrap_for(cx, &service, selected_id), Some(true));
     drop(spawned_task);
 }

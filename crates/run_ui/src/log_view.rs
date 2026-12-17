@@ -403,6 +403,7 @@ impl RunLogView {
             background: theme.colors().terminal_ansi_background,
             local_player: theme.players().local(),
             text: text_style,
+            scrollbar_width: ui::EDITOR_SCROLLBAR_WIDTH,
             ..Default::default()
         }
     }
@@ -415,6 +416,11 @@ impl RunLogView {
     #[cfg(test)]
     pub(crate) fn highlight_count(&self) -> usize {
         self.highlight_count
+    }
+
+    #[cfg(test)]
+    pub(crate) fn editor_style_for_test(cx: &App) -> EditorStyle {
+        Self::editor_style(cx)
     }
 }
 
