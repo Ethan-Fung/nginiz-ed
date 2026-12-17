@@ -256,7 +256,7 @@ mod tests {
 
             let expanded = FileIcons::get_folder_indicators(FolderIndicator::Both, true, &path, cx);
             assert_eq!(expanded.chevron, Some("icons/chevron_down.svg".into()));
-            assert_eq!(expanded.icon, Some("icons/folder_open.svg".into()));
+            assert_eq!(expanded.icon, Some("icons/folder_expanded.svg".into()));
         });
     }
 
@@ -313,7 +313,7 @@ mod tests {
             let expanded =
                 FileIcons::get_folder_icon(true, "web/src".as_ref(), cx).expect("open src icon");
             assert_eq!(collapsed.as_ref(), "icons/folder.svg");
-            assert_eq!(expanded.as_ref(), "icons/folder_open.svg");
+            assert_eq!(expanded.as_ref(), "icons/folder_expanded.svg");
 
             assert_eq!(
                 FileIcons::get_folder_icon(false, "web/tests".as_ref(), cx).as_deref(),

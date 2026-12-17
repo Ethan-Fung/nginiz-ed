@@ -1,0 +1,50 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 13
+skinparam rectangle {
+  BackgroundColor #F7F9FC
+  BorderColor #64748B
+  RoundCorner 10
+}
+skinparam ArrowColor #475569
+
+title 图 1：文件导航树三项改造的组件落点与边界
+
+package "workspace（不改代码）" {
+  rectangle "Dock::render_panel_shell\n渲染标题 + 面板操作按钮 + 最右「隐藏」" as Dock
+}
+
+package "project_panel（改动集中地）" {
+  rectangle "ProjectPanel::render_title_bar_actions（新增）\n按顺序返回 3 个小号 IconButton" as TitleActions
+  rectangle "locate_active_entry（新增）\n解析活动编辑器文件 → reveal_entry\n→ 发 PanelEvent::Activate 回 Dock" as Locate
+  rectangle "ExpandSelectedEntryAndChildren（复用）\n递归展开选中目录及全部子目录" as Expand
+  rectangle "CollapseAllEntries（复用）\n全部收起（单根保留根节点展开）" as Collapse
+  rectangle "expanded_dir_ids / selection / marked_entries\n更新可见条目、滚动、通知重绘" as State
+  rectangle "ProjectPanel::details_for_entry\n计算条目图标与文字颜色" as Details
+  rectangle "project_panel_label_color（新增）\n普通→text；忽略→text.opacity(0.80)\ngit 状态色不变" as ColorFn
+  rectangle "entry_icons / FileIcons::get_folder_indicators\n按 is_expanded 与 folder_indicator 取图标" as FileIcons
+}
+
+package "共享层（仅扩展默认文件夹图标映射与文案资源）" {
+  rectangle "theme::FileIcons + 内置 IntelliJ Icons 默认主题\nDEFAULT_ICON_THEME.directory_icons.expanded\nnamed_directory_icons.expanded" as Theme
+  rectangle "assets/icons\nfolder.svg（关闭，保持）\nfolder_expanded.svg（打开，新增）" as Assets
+  rectangle "HierarchyIcon + Icon::from_path\nalpha 蒙版按 Color::Muted 着色" as RenderIcon
+  rectangle "crates/i18n/locales/zh-CN.json\nLocate / Expand Selected / Collapse All Entries" as I18n
+}
+
+Dock --> TitleActions : 激活面板时调用
+TitleActions --> Locate : 点击「定位」
+TitleActions --> Expand : 点击「展开所选」
+TitleActions --> Collapse : 点击「全部收起」
+TitleActions --> I18n : tooltip / aria
+Locate --> State : reveal_entry
+Expand --> State
+Collapse --> State
+State --> Details : 重绘条目
+Details --> ColorFn : 文字颜色
+Details --> FileIcons : 目录图标
+FileIcons --> Theme
+Theme --> Assets
+Assets --> RenderIcon
+@enduml

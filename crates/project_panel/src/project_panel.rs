@@ -9,7 +9,7 @@ use editor::{
     Editor, EditorEvent, MultiBufferOffset,
     items::{
         entry_diagnostic_aware_icon_decoration_and_color,
-        entry_diagnostic_aware_icon_name_and_color, entry_git_aware_label_color,
+        entry_diagnostic_aware_icon_name_and_color,
     },
 };
 use file_icons::FileIcons;
@@ -17,7 +17,7 @@ use fs::TrashId;
 use git::status::GitSummary;
 use git_ui_core::file_diff_view::FileDiffView;
 use gpui::{
-    Action, Anchor, AnyElement, App, AsyncWindowContext, Bounds,
+    Action, Anchor, AnyElement, App, AsyncWindowContext, Bounds, ClickEvent,
     ClipboardEntry as GpuiClipboardEntry, ClipboardItem, Context, CursorStyle, DismissEvent, Div,
     DragMoveEvent, Entity, EventEmitter, ExternalDragPayload, ExternalPaths, FileDragPaths,
     FileDropEvent, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement, KeyContext,
@@ -732,6 +732,27 @@ fn get_item_color(is_sticky: bool, cx: &App) -> ItemColors {
         marked: colors.element_selected,
         focused: colors.panel_focused_border,
         drag_over: colors.drop_target_background,
+    }
+}
+
+// Keep ignored entries one step dimmer than regular text while staying readable on themes
+// whose muted text is too dark; status priority matches `entry_git_aware_label_color`.
+const IGNORED_ENTRY_TEXT_OPACITY: f32 = 0.80;
+
+fn project_panel_label_color(git_status: GitSummary, is_ignored: bool, cx: &App) -> Color {
+    let tracked = git_status.index + git_status.worktree;
+    if git_status.conflict > 0 {
+        Color::Conflict
+    } else if tracked.deleted > 0 {
+        Color::Deleted
+    } else if tracked.modified > 0 {
+        Color::Modified
+    } else if tracked.added > 0 || git_status.untracked > 0 {
+        Color::Created
+    } else if is_ignored {
+        Color::Custom(cx.theme().colors().text.opacity(IGNORED_ENTRY_TEXT_OPACITY))
+    } else {
+        Color::Default
     }
 }
 
@@ -5098,7 +5119,8 @@ impl ProjectPanel {
                 .expanded_dir_ids
                 .get(&worktree_id)
                 .is_some_and(|entries| entries.binary_search(&entry.id).is_ok());
-            let (chevron, icon) = Self::entry_icons(entry, is_expanded, cx);
+            let is_empty_directory = self.state.empty_dir_ids.contains(&entry.id);
+            let (chevron, icon) = Self::entry_icons(entry, is_expanded, is_empty_directory, cx);
             for path in chevron.into_iter().chain(icon) {
                 Icon::from_path(path).preload(cx);
             }
@@ -7234,6 +7256,7 @@ impl ProjectPanel {
     fn entry_icons(
         entry: &Entry,
         is_expanded: bool,
+        is_empty_directory: bool,
         cx: &App,
     ) -> (Option<SharedString>, Option<SharedString>) {
         let settings = ProjectPanelSettings::get_global(cx);
@@ -7247,12 +7270,16 @@ impl ProjectPanel {
                 (None, icon)
             }
             _ => {
-                let indicator = FileIcons::get_folder_indicators(
+                let mut indicator = FileIcons::get_folder_indicators(
                     settings.folder_indicator,
                     is_expanded,
                     entry.path.as_std_path(),
                     cx,
                 );
+                if is_empty_directory && indicator.icon.is_some() {
+                    indicator.icon =
+                        FileIcons::get_folder_icon(false, entry.path.as_std_path(), cx);
+                }
                 (indicator.chevron, indicator.icon)
             }
         }
@@ -7278,11 +7305,11 @@ impl ProjectPanel {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let is_expanded = expanded_entry_ids.binary_search(&entry.id).is_ok();
+        let is_empty_directory = self.state.empty_dir_ids.contains(&entry.id);
 
-        let (chevron, icon) = Self::entry_icons(entry, is_expanded, cx);
+        let (chevron, icon) = Self::entry_icons(entry, is_expanded, is_empty_directory, cx);
         // Without a folder icon, the chevron is all that tells a folder from a file.
-        let hide_chevron =
-            folder_indicator.shows_icon() && self.state.empty_dir_ids.contains(&entry.id);
+        let hide_chevron = folder_indicator.shows_icon() && is_empty_directory;
         let chevron = if hide_chevron { None } else { chevron };
 
         let path_style = self.project.read(cx).path_style(cx);
@@ -7342,8 +7369,7 @@ impl ProjectPanel {
         let reserves_chevron_slot =
             chevron.is_none() && folder_indicator.shows_chevron() && folder_indicator.shows_icon();
 
-        let filename_text_color =
-            entry_git_aware_label_color(git_status, entry.is_ignored, is_marked);
+        let filename_text_color = project_panel_label_color(git_status, entry.is_ignored, cx);
 
         let is_cut = self
             .clipboard
@@ -7446,6 +7472,49 @@ impl ProjectPanel {
         });
         cx.notify();
         Ok(())
+    }
+
+    fn locate_active_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return;
+        };
+        let active_project_path = workspace
+            .read(cx)
+            .active_item(cx)
+            .and_then(|item| item.project_path(cx));
+        let project = self.project.clone();
+        let entry_id = active_project_path.and_then(|path| {
+            let project = project.read(cx);
+            let entry_id = project.entry_for_path(&path, cx)?.id;
+            project
+                .worktree_for_entry(entry_id, cx)
+                .is_some_and(|worktree| worktree.read(cx).is_visible())
+                .then_some(entry_id)
+        });
+        let Some(entry_id) = entry_id else {
+            cx.emit(PanelEvent::Activate);
+            return;
+        };
+        if self
+            .reveal_entry(project, entry_id, false, window, cx)
+            .log_err()
+            .is_some()
+        {
+            cx.emit(PanelEvent::Activate);
+        }
+    }
+
+    fn expand_selected_directory_recursively(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selected_is_directory = self
+            .selected_entry(cx)
+            .is_some_and(|(_, entry)| entry.is_dir());
+        if selected_is_directory {
+            self.expand_selected_entry_and_children(&ExpandSelectedEntryAndChildren, window, cx);
+        }
     }
 
     fn find_active_indent_guide(
@@ -8399,6 +8468,50 @@ impl EventEmitter<PanelEvent> for ProjectPanel {}
 impl Panel for ProjectPanel {
     fn panel_title(&self, _cx: &App) -> SharedString {
         i18n::tr!("Project Panel")
+    }
+
+    fn render_title_bar_actions(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let locate = IconButton::new("project-panel-locate", IconName::LocationEdit)
+            .icon_size(IconSize::Small)
+            .aria_label(i18n::tr!("Locate"))
+            .tooltip(Tooltip::text(i18n::tr!("Locate")))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.locate_active_entry(window, cx);
+            }));
+        let expand_selected =
+            IconButton::new("project-panel-expand-selected", IconName::MaximizeAlt)
+                .icon_size(IconSize::Small)
+                .aria_label(i18n::tr!("Expand Selected"))
+                .tooltip(Tooltip::text(i18n::tr!("Expand Selected")))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.expand_selected_directory_recursively(window, cx);
+                }));
+        let collapse_all = IconButton::new("project-panel-collapse-all", IconName::ListCollapse)
+            .icon_size(IconSize::Small)
+            .aria_label(i18n::tr!("Collapse All Entries"))
+            .tooltip(Tooltip::text(i18n::tr!("Collapse All Entries")))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.collapse_all_entries(&CollapseAllEntries, window, cx);
+            }));
+
+        vec![
+            div()
+                .debug_selector(|| "project-panel-locate".into())
+                .child(locate)
+                .into_any_element(),
+            div()
+                .debug_selector(|| "project-panel-expand-selected".into())
+                .child(expand_selected)
+                .into_any_element(),
+            div()
+                .debug_selector(|| "project-panel-collapse-all".into())
+                .child(collapse_all)
+                .into_any_element(),
+        ]
     }
 
     fn position(&self, _: &Window, cx: &App) -> DockPosition {
