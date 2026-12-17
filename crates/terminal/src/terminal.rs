@@ -3277,6 +3277,7 @@ impl Terminal {
             // when Zed task finishes and no more output is made.
             // After the task summary is output once, no more text is appended to the terminal.
             unsafe { append_text_to_term(&mut self.term.lock(), &lines_to_show) };
+            cx.emit(Event::Wakeup);
         }
 
         match hide {
@@ -4334,6 +4335,55 @@ mod tests {
         assert!(
             content_after.contains("from_injection"),
             "expected injected output to appear, got: {content_after}"
+        );
+    }
+
+    #[gpui::test]
+    async fn task_summary_wakes_terminal_view(cx: &mut TestAppContext) {
+        let terminal = cx.new(|cx| {
+            TerminalBuilder::new_display_only(
+                SettingsCursorShape::default(),
+                AlternateScroll::On,
+                None,
+                0,
+                cx.background_executor(),
+                PathStyle::local(),
+            )
+            .subscribe(cx)
+        });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let _subscription = cx.update({
+            let events = events.clone();
+            |cx| {
+                cx.subscribe(&terminal, move |_, event, _| {
+                    events.lock().push(event.clone());
+                })
+            }
+        });
+        let mode = TerminalMode::task(SpawnInTerminal {
+            full_label: "summary-task".to_string(),
+            show_summary: true,
+            hide: task::HideStrategy::Never,
+            ..Default::default()
+        });
+        let TerminalMode(TerminalModeKind::Task { state, .. }) = mode else {
+            panic!("task mode should contain a running task state");
+        };
+
+        terminal.update(cx, move |terminal, cx| {
+            terminal.task = Some(state);
+            terminal.register_task_finished(Some(ExitStatus::default()), cx);
+        });
+
+        assert!(
+            terminal.update(cx, |terminal, _| terminal
+                .get_content()
+                .contains("Task `summary-task` finished successfully")),
+            "task completion must append its configured summary"
+        );
+        assert!(
+            events.lock().contains(&Event::Wakeup),
+            "appending the task summary must notify subscribed log views"
         );
     }
 

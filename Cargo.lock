@@ -569,13 +569,23 @@ dependencies = [
 name = "agent_ui_benchmarks"
 version = "0.1.0"
 dependencies = [
+ "assets",
  "collections",
  "criterion",
+ "editor",
  "futures 0.3.34",
  "fuzzy_nucleo",
  "gpui",
  "gpui_platform",
+ "language",
  "ordered-float 5.5.0",
+ "settings",
+ "terminal",
+ "terminal_view",
+ "theme",
+ "theme_settings",
+ "ui",
+ "util",
 ]
 
 [[package]]

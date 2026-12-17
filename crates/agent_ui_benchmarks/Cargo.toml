@@ -13,14 +13,28 @@ workspace = true
 ignored = ["gpui_platform"]
 
 [dev-dependencies]
+assets.workspace = true
 collections.workspace = true
 criterion.workspace = true
+editor.workspace = true
 futures.workspace = true
 fuzzy_nucleo.workspace = true
 gpui = { workspace = true, features = ["bench-support"] }
 gpui_platform = { workspace = true, features = ["bench-support"] }
+language.workspace = true
 ordered-float.workspace = true
+settings.workspace = true
+terminal.workspace = true
+terminal_view.workspace = true
+theme.workspace = true
+theme_settings.workspace = true
+ui.workspace = true
+util.workspace = true
 
 [[bench]]
 name = "model_search"
+harness = false
+
+[[bench]]
+name = "run_log_render"
 harness = false
