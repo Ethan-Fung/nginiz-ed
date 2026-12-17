@@ -1036,6 +1036,11 @@ impl MarkdownPreviewView {
         Some(ProjectPath::from_file(file.as_ref(), cx))
     }
 
+    pub fn project_path(&self, cx: &App) -> Option<ProjectPath> {
+        let state = self.active_editor.as_ref()?;
+        Self::project_path_for_active_editor(state.editor.read(cx), cx)
+    }
+
     fn line_scroll_amount(&self, cx: &App) -> Pixels {
         let settings = ThemeSettings::get_global(cx);
         settings.markdown_preview_font_size(cx) * settings.buffer_line_height.value()

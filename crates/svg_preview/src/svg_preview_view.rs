@@ -249,6 +249,11 @@ impl SvgPreviewView {
             .is_some_and(|file| Self::is_svg_path(Path::new(file.file_name(cx))))
     }
 
+    pub fn project_path(&self, cx: &App) -> Option<ProjectPath> {
+        let file = self.buffer.as_ref()?.read(cx).file()?;
+        Some(ProjectPath::from_file(file.as_ref(), cx))
+    }
+
     pub fn open_preview_in_pane(
         workspace: &mut Workspace,
         buffer: Entity<MultiBuffer>,
