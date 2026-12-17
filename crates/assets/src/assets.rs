@@ -7,6 +7,10 @@ use gpui::{App, AssetSource, Result, SharedString};
 // runtime so edits show up on the next launch without a rebuild and no
 // build-time path is baked in (which corgi's sandbox rejects). See
 // `util::fs_embed!`.
+// The release embed is expanded from the directory contents at compile time:
+// after adding or renaming an asset, this crate must be rebuilt so its
+// embedded file map includes the change (an incremental build can reuse a
+// stale `assets` rlib otherwise).
 util::fs_embed! {
     pub struct Assets,
     crate_relative = "../../assets",

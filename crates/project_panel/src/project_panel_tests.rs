@@ -14722,6 +14722,137 @@ async fn test_project_tree_empty_directory_keeps_closed_icon(cx: &mut gpui::Test
     );
 }
 
+#[gpui::test]
+async fn test_project_tree_locate_button_reveals_markdown_and_svg_previews(
+    cx: &mut gpui::TestAppContext,
+) {
+    init_test_with_editor(cx);
+    cx.update(|cx| {
+        cx.update_global::<SettingsStore, _>(|store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings
+                    .project_panel
+                    .get_or_insert_default()
+                    .auto_reveal_entries = Some(false);
+            });
+        });
+    });
+
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        "/root",
+        json!({
+            "docs": { "guide.md": "# Guide" },
+            "images": { "icon.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"></svg>" },
+            "other.txt": "",
+        }),
+    )
+    .await;
+    let project = Project::test(fs.clone(), ["/root".as_ref()], cx).await;
+    let window = cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+    let workspace = window
+        .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
+        .unwrap();
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    let panel = workspace.update_in(cx, |workspace, window, cx| {
+        let panel = ProjectPanel::new(workspace, window, cx);
+        workspace.add_panel(panel.clone(), window, cx);
+        workspace.open_panel::<ProjectPanel>(window, cx);
+        panel
+    });
+    cx.run_until_parked();
+    let worktree_id = project.read_with(cx, |project, cx| {
+        project
+            .worktrees(cx)
+            .next()
+            .expect("project has a worktree")
+            .read(cx)
+            .id()
+    });
+    let project_path = |path: &str| ProjectPath {
+        worktree_id,
+        path: rel_path(path).into(),
+    };
+    let collapsed = visible_entries_as_strings(&panel, 0..usize::MAX, cx);
+    assert_eq!(
+        collapsed,
+        &["v root", "    > docs", "    > images", "      other.txt",]
+    );
+
+    workspace.update_in(cx, |workspace, window, cx| {
+        MarkdownPreviewView::open_for_project_path(
+            project_path("docs/guide.md"),
+            workspace,
+            window,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    workspace.update(cx, |workspace, cx| {
+        assert!(
+            workspace
+                .active_item_as::<MarkdownPreviewView>(cx)
+                .is_some(),
+            "markdown preview should be active"
+        );
+    });
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        collapsed,
+        "opening a preview with auto reveal disabled must not expand the tree"
+    );
+
+    let locate = cx
+        .debug_bounds("project-panel-locate")
+        .expect("locate button should be rendered");
+    cx.simulate_click(locate.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        &[
+            "v root",
+            "    v docs",
+            "          guide.md  <== selected  <== marked",
+            "    > images",
+            "      other.txt",
+        ],
+        "locate must find the markdown source file behind an active preview tab"
+    );
+
+    workspace.update_in(cx, |workspace, window, cx| {
+        SvgPreviewView::open_for_project_path(
+            project_path("images/icon.svg"),
+            workspace,
+            window,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    workspace.update(cx, |workspace, cx| {
+        assert!(
+            workspace.active_item_as::<SvgPreviewView>(cx).is_some(),
+            "svg preview should be active"
+        );
+    });
+    let locate = cx
+        .debug_bounds("project-panel-locate")
+        .expect("locate button should be rendered");
+    cx.simulate_click(locate.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        &[
+            "v root",
+            "    v docs",
+            "          guide.md",
+            "    v images",
+            "          icon.svg  <== selected  <== marked",
+            "      other.txt",
+        ],
+        "locate must find the svg source file behind an active preview tab"
+    );
+}
+
 async fn open_panel_with_tree(
     tree: serde_json::Value,
     window_size: Size<Pixels>,

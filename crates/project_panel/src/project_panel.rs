@@ -7478,10 +7478,17 @@ impl ProjectPanel {
         let Some(workspace) = self.workspace.upgrade() else {
             return;
         };
-        let active_project_path = workspace
-            .read(cx)
-            .active_item(cx)
-            .and_then(|item| item.project_path(cx));
+        let active_project_path = workspace.read(cx).active_item(cx).and_then(|item| {
+            item.project_path(cx)
+                .or_else(|| {
+                    item.act_as::<MarkdownPreviewView>(cx)
+                        .and_then(|preview| preview.read(cx).project_path(cx))
+                })
+                .or_else(|| {
+                    item.act_as::<SvgPreviewView>(cx)
+                        .and_then(|preview| preview.read(cx).project_path(cx))
+                })
+        });
         let project = self.project.clone();
         let entry_id = active_project_path.and_then(|path| {
             let project = project.read(cx);
