@@ -13515,7 +13515,7 @@ async fn test_folder_indicator_selection(cx: &mut gpui::TestAppContext) {
         Some((
             "dir".to_string(),
             Some("chevron_down.svg".to_string()),
-            Some("folder_open.svg".to_string())
+            Some("folder_expanded.svg".to_string())
         )),
     );
 }
@@ -14230,6 +14230,496 @@ fn assert_drag_state_cleared(panel: &ProjectPanel) {
     assert!(panel.hover_scroll_task.is_none());
     assert!(panel.hover_expand_task.is_none());
     assert_eq!(panel.previous_drag_position, None);
+}
+
+#[gpui::test]
+async fn test_project_tree_entry_label_colors(cx: &mut gpui::TestAppContext) {
+    init_test(cx);
+
+    cx.update(|cx| {
+        let text = cx.theme().colors().text;
+        let expected_ignored = Color::Custom(text.opacity(IGNORED_ENTRY_TEXT_OPACITY));
+
+        assert_eq!(IGNORED_ENTRY_TEXT_OPACITY, 0.80);
+        assert_eq!(
+            project_panel_label_color(GitSummary::UNCHANGED, false, cx),
+            Color::Default,
+            "regular entries use the theme's body text color"
+        );
+        assert_eq!(
+            project_panel_label_color(GitSummary::UNCHANGED, true, cx),
+            expected_ignored,
+            "ignored entries use a dimmer but readable body text color"
+        );
+        assert_ne!(expected_ignored, Color::Ignored);
+        assert_ne!(expected_ignored, Color::Muted);
+        assert_eq!(
+            project_panel_label_color(GitSummary::UNCHANGED, true, cx),
+            project_panel_label_color(GitSummary::UNCHANGED, false, cx)
+                .color(cx)
+                .opacity(0.80)
+                .into(),
+            "ignored entries must stay strictly dimmer than regular entries"
+        );
+
+        let tracked = |index, worktree| GitSummary {
+            index,
+            worktree,
+            ..GitSummary::UNCHANGED
+        };
+        let added = tracked(
+            git::status::TrackedSummary::ADDED,
+            git::status::TrackedSummary::UNCHANGED,
+        );
+        let modified = tracked(
+            git::status::TrackedSummary::UNCHANGED,
+            git::status::TrackedSummary::MODIFIED,
+        );
+        let deleted = tracked(
+            git::status::TrackedSummary::UNCHANGED,
+            git::status::TrackedSummary::DELETED,
+        );
+        let untracked = GitSummary::UNTRACKED;
+        let conflict = GitSummary::CONFLICT;
+        let deleted_and_modified = tracked(
+            git::status::TrackedSummary::MODIFIED,
+            git::status::TrackedSummary::DELETED,
+        );
+        let added_and_modified = tracked(
+            git::status::TrackedSummary::ADDED,
+            git::status::TrackedSummary::MODIFIED,
+        );
+        let conflict_and_modified = GitSummary {
+            conflict: 1,
+            ..tracked(
+                git::status::TrackedSummary::ADDED,
+                git::status::TrackedSummary::DELETED,
+            )
+        };
+
+        for (summary, expected) in [
+            (added, Color::Created),
+            (untracked, Color::Created),
+            (modified, Color::Modified),
+            (deleted, Color::Deleted),
+            (conflict, Color::Conflict),
+            (deleted_and_modified, Color::Deleted),
+            (added_and_modified, Color::Modified),
+            (conflict_and_modified, Color::Conflict),
+        ] {
+            for is_ignored in [false, true] {
+                let actual = project_panel_label_color(summary, is_ignored, cx);
+                assert_eq!(
+                    actual, expected,
+                    "git status color must take precedence over regular/ignored text"
+                );
+                assert_eq!(
+                    actual,
+                    editor::items::entry_git_aware_label_color(summary, is_ignored, false),
+                    "status color priority must stay in sync with the shared resolver"
+                );
+            }
+        }
+    });
+}
+
+#[gpui::test]
+async fn test_project_tree_title_bar_actions_are_ordered(cx: &mut gpui::TestAppContext) {
+    init_test(cx);
+    let (_panel, mut cx) = open_panel_with_tree(
+        json!({
+            "dir": { "nested": { "file.rs": "" } },
+            "file.rs": "",
+        }),
+        size(px(900.), px(600.)),
+        cx,
+    )
+    .await;
+    let cx = &mut cx;
+
+    let locate = cx
+        .debug_bounds("project-panel-locate")
+        .expect("locate button should be rendered in the title bar");
+    let expand = cx
+        .debug_bounds("project-panel-expand-selected")
+        .expect("expand-selected button should be rendered in the title bar");
+    let collapse = cx
+        .debug_bounds("project-panel-collapse-all")
+        .expect("collapse-all button should be rendered in the title bar");
+    let hide = cx
+        .debug_bounds("panel-hide-button")
+        .expect("hide button should remain rendered in the title bar");
+
+    assert!(
+        locate.center().x < expand.center().x
+            && expand.center().x < collapse.center().x
+            && collapse.center().x < hide.center().x,
+        "title bar actions must be laid out left-to-right as [locate][expand selected][collapse all][hide]"
+    );
+    for (name, bounds) in [
+        ("locate", locate),
+        ("expand-selected", expand),
+        ("collapse-all", collapse),
+    ] {
+        assert!(
+            (bounds.center().y - hide.center().y).abs() <= px(1.),
+            "{name} button should sit on the same row as the hide button"
+        );
+    }
+
+    let before = visible_entries_as_strings(&_panel, 0..usize::MAX, cx);
+    for bounds in [locate, expand, collapse] {
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        visible_entries_as_strings(&_panel, 0..usize::MAX, cx),
+        before,
+        "clicking buttons without an active file or selection must be a harmless no-op"
+    );
+}
+
+#[gpui::test]
+async fn test_project_tree_locate_button_reveals_active_file(cx: &mut gpui::TestAppContext) {
+    init_test_with_editor(cx);
+    cx.update(|cx| {
+        cx.update_global::<SettingsStore, _>(|store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings
+                    .project_panel
+                    .get_or_insert_default()
+                    .auto_reveal_entries = Some(false);
+            });
+        });
+    });
+
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        "/root",
+        json!({
+            "outer": { "inner": { "deep.txt": "deep contents" } },
+            "other.txt": "other contents",
+        }),
+    )
+    .await;
+    let project = Project::test(fs.clone(), ["/root".as_ref()], cx).await;
+    let window = cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+    let workspace = window
+        .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
+        .unwrap();
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    let panel = workspace.update_in(cx, |workspace, window, cx| {
+        let panel = ProjectPanel::new(workspace, window, cx);
+        workspace.add_panel(panel.clone(), window, cx);
+        workspace.open_panel::<ProjectPanel>(window, cx);
+        panel
+    });
+    cx.run_until_parked();
+
+    let collapsed = visible_entries_as_strings(&panel, 0..usize::MAX, cx);
+    assert_eq!(collapsed, &["v root", "    > outer", "      other.txt",]);
+
+    // Without an active editor item, the button only activates and focuses the panel.
+    let locate = cx
+        .debug_bounds("project-panel-locate")
+        .expect("locate button should be rendered");
+    cx.simulate_click(locate.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        collapsed,
+        "locating without an active file must leave the tree unchanged"
+    );
+    panel.update_in(cx, |panel, window, cx| {
+        assert!(
+            panel.focus_handle(cx).is_focused(window),
+            "locating must activate and focus the project panel"
+        );
+    });
+
+    let worktree_id = project.read_with(cx, |project, cx| {
+        project
+            .worktrees(cx)
+            .next()
+            .expect("project has a worktree")
+            .read(cx)
+            .id()
+    });
+    let project_path = ProjectPath {
+        worktree_id,
+        path: rel_path("outer/inner/deep.txt").into(),
+    };
+    workspace
+        .update_in(cx, |workspace, window, cx| {
+            workspace.open_path(project_path, None, true, window, cx)
+        })
+        .await
+        .expect("deep file should open in the editor");
+    cx.run_until_parked();
+
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        collapsed,
+        "with auto reveal disabled, opening the file must not expand the tree by itself"
+    );
+
+    let locate = cx
+        .debug_bounds("project-panel-locate")
+        .expect("locate button should still be rendered");
+    cx.simulate_click(locate.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        &[
+            "v root",
+            "    v outer",
+            "        v inner",
+            "              deep.txt  <== selected  <== marked",
+            "      other.txt",
+        ],
+        "locating must expand every ancestor, select the active file, and keep it visible"
+    );
+    panel.update_in(cx, |panel, window, cx| {
+        assert!(
+            panel.focus_handle(cx).is_focused(window),
+            "locating must focus the project panel"
+        );
+    });
+
+    // An unsaved active item has no project path: keep the tree and only activate the panel.
+    let pane = workspace.update(cx, |workspace, _| workspace.active_pane().clone());
+    pane.update_in(cx, |pane, window, cx| {
+        let item = cx.new(|cx| TestItem::new(cx).with_label("Unsaved buffer"));
+        pane.add_item(Box::new(item), false, false, None, window, cx);
+    });
+    cx.run_until_parked();
+    let before_unsaved = visible_entries_as_strings(&panel, 0..usize::MAX, cx);
+    let locate = cx
+        .debug_bounds("project-panel-locate")
+        .expect("locate button should still be rendered");
+    cx.simulate_click(locate.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        before_unsaved,
+        "an unsaved active item must not change the tree"
+    );
+}
+
+#[gpui::test]
+async fn test_project_tree_expand_selected_and_collapse_all_buttons(cx: &mut gpui::TestAppContext) {
+    init_test(cx);
+    let (panel, mut cx) = open_panel_with_tree(
+        json!({
+            "docs": {
+                "guide": { "intro.md": "" },
+                "api": { "nested": { "reference.md": "" } },
+            },
+            "src": { "main.rs": "" },
+            "README.md": "",
+        }),
+        size(px(900.), px(600.)),
+        cx,
+    )
+    .await;
+    let cx = &mut cx;
+
+    select_path(&panel, "root/docs", cx);
+    let expand = cx
+        .debug_bounds("project-panel-expand-selected")
+        .expect("expand-selected button should be rendered");
+
+    cx.simulate_click(expand.center(), Modifiers::none());
+    cx.run_until_parked();
+    let fully_expanded = visible_entries_as_strings(&panel, 0..usize::MAX, cx);
+    assert_eq!(
+        fully_expanded,
+        &[
+            "v root",
+            "    v docs  <== selected",
+            "        v api",
+            "            v nested",
+            "                  reference.md",
+            "        v guide",
+            "              intro.md",
+            "    > src",
+            "      README.md",
+        ],
+        "expand-selected must recursively expand the selected folder while leaving siblings collapsed"
+    );
+
+    cx.simulate_click(expand.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        fully_expanded,
+        "clicking expand-selected again must be idempotent"
+    );
+
+    let collapse = cx
+        .debug_bounds("project-panel-collapse-all")
+        .expect("collapse-all button should be rendered");
+    cx.simulate_click(collapse.center(), Modifiers::none());
+    cx.run_until_parked();
+    let collapsed = vec![
+        "v root".to_string(),
+        "    > docs  <== selected".to_string(),
+        "    > src".to_string(),
+        "      README.md".to_string(),
+    ];
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        collapsed,
+        "collapse-all must keep the single root expanded and collapse every other directory"
+    );
+
+    // Selecting a file (or clearing selection) makes expand-selected a no-op.
+    select_path(&panel, "root/README.md", cx);
+    let before_file = visible_entries_as_strings(&panel, 0..usize::MAX, cx);
+    cx.simulate_click(expand.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        before_file,
+        "expand-selected on a file must not jump selection or expand unrelated folders"
+    );
+
+    panel.update(cx, |panel, cx| {
+        panel.selection = None;
+        panel.marked_entries.clear();
+        cx.notify();
+    });
+    let before_empty_selection = visible_entries_as_strings(&panel, 0..usize::MAX, cx);
+    cx.simulate_click(expand.center(), Modifiers::none());
+    cx.simulate_click(collapse.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        before_empty_selection,
+        "clicking expand-selected or collapse-all without a selection must be harmless"
+    );
+
+    // Collapse-all is idempotent and works after several branches were open again.
+    toggle_expand_dir(&panel, "root/docs", cx);
+    toggle_expand_dir(&panel, "root/src", cx);
+    cx.simulate_click(collapse.center(), Modifiers::none());
+    cx.run_until_parked();
+    let collapsed_again = visible_entries_as_strings(&panel, 0..usize::MAX, cx);
+    assert_eq!(
+        collapsed_again,
+        &[
+            "v root",
+            "    > docs",
+            "    > src  <== selected",
+            "      README.md",
+        ]
+    );
+    cx.simulate_click(collapse.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        collapsed_again,
+        "clicking collapse-all again must be idempotent"
+    );
+
+    let indicators = visible_entry_indicators(&panel, 0..usize::MAX, cx);
+    assert_eq!(
+        indicators
+            .iter()
+            .find(|(name, _, _)| name == "docs")
+            .map(|(_, chevron, icon)| (chevron.as_deref(), icon.as_deref())),
+        Some((None, Some("folder.svg"))),
+        "collapsed folders must show the closed folder icon"
+    );
+
+    // Regression: a nested file hidden by collapse-all keeps its selection, but
+    // expand-selected must still be a no-op because the selection is not a folder.
+    toggle_expand_dir(&panel, "root/docs", cx);
+    toggle_expand_dir(&panel, "root/docs/guide", cx);
+    select_path(&panel, "root/docs/guide/intro.md", cx);
+    cx.simulate_click(collapse.center(), Modifiers::none());
+    cx.run_until_parked();
+    let collapsed_with_hidden_file_selection =
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx);
+    assert_eq!(
+        collapsed_with_hidden_file_selection,
+        &["v root", "    > docs", "    > src", "      README.md",]
+    );
+    cx.simulate_click(expand.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..usize::MAX, cx),
+        collapsed_with_hidden_file_selection,
+        "expand-selected on a selected file hidden by collapse-all must not re-expand its ancestors"
+    );
+}
+
+#[gpui::test]
+async fn test_project_tree_empty_directory_keeps_closed_icon(cx: &mut gpui::TestAppContext) {
+    init_test(cx);
+    let (panel, mut cx) = open_panel_with_tree(
+        json!({
+            "empty_dir": {},
+            "full_dir": { "file.rs": "" },
+        }),
+        size(px(800.), px(600.)),
+        cx,
+    )
+    .await;
+    let cx = &mut cx;
+
+    toggle_expand_dir(&panel, "root/empty_dir", cx);
+    toggle_expand_dir(&panel, "root/full_dir", cx);
+    cx.run_until_parked();
+
+    let indicator_of = |name: &str, cx: &mut VisualTestContext| {
+        visible_entry_indicators(&panel, 0..usize::MAX, cx)
+            .into_iter()
+            .find(|(filename, _, _)| filename == name)
+            .map(|(_, chevron, icon)| (chevron, icon))
+            .unwrap_or_else(|| panic!("no indicator for {name:?}"))
+    };
+
+    // Default `icon` mode: expanding an empty directory must not switch it to the open icon.
+    assert_eq!(
+        indicator_of("empty_dir", cx),
+        (None, Some("folder.svg".to_string())),
+        "empty directories keep the closed icon even after an expand action"
+    );
+    assert_eq!(
+        indicator_of("full_dir", cx),
+        (None, Some("folder_expanded.svg".to_string())),
+        "non-empty expanded directories use the open icon"
+    );
+
+    set_folder_indicator(FolderIndicator::Both, cx);
+    cx.run_until_parked();
+    assert_eq!(
+        indicator_of("empty_dir", cx),
+        (None, Some("folder.svg".to_string())),
+        "`both` hides the chevron and keeps the closed icon for empty directories"
+    );
+    assert_eq!(
+        indicator_of("full_dir", cx),
+        (
+            Some("chevron_down.svg".to_string()),
+            Some("folder_expanded.svg".to_string())
+        ),
+        "`both` shows the down chevron and open icon for expanded non-empty directories"
+    );
+
+    set_folder_indicator(FolderIndicator::Chevron, cx);
+    cx.run_until_parked();
+    assert_eq!(
+        indicator_of("empty_dir", cx),
+        (Some("chevron_down.svg".to_string()), None),
+        "`chevron` keeps its existing arrow direction and still renders no folder icon"
+    );
+    assert_eq!(
+        indicator_of("full_dir", cx),
+        (Some("chevron_down.svg".to_string()), None),
+        "`chevron` keeps the open direction for expanded non-empty directories"
+    );
 }
 
 async fn open_panel_with_tree(

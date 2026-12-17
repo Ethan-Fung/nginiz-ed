@@ -1,0 +1,25 @@
+@startuml
+title 图 2：目录图标的打开 / 关闭状态迁移
+
+skinparam shadowing false
+skinparam state {
+  BackgroundColor #F7F9FC
+  BorderColor #64748B
+  ArrowColor #475569
+}
+
+state "关闭（折叠）\nicons/folder.svg" as Closed
+state "打开（展开）\nicons/folder_expanded.svg" as Open
+
+[*] --> Closed : 目录首次渲染\n（id 不在 expanded_dir_ids）
+Closed --> Open : 展开目录\n守卫：目录有可展开子项，id 加入 expanded_dir_ids\n（单击/双击/键盘/展开所选/全部展开）
+Open --> Closed : 折叠目录\n守卫：id 从 expanded_dir_ids 移除\n（单击/双击/键盘/折叠动作/全部收起）
+Open --> Open : 已打开时再次触发展开\n（幂等，图标不变）
+Closed --> Closed : 空目录或已关闭时再次折叠\n（无迁移，图标保持关闭）
+
+note right of Closed
+  命名目录（src、tests、docs 等）与普通目录
+  默认都映射这一对图标；folder_indicator 为
+  icon / both 时显示文件夹图标，chevron 模式只显示箭头。
+end note
+@enduml

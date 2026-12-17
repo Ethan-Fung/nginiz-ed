@@ -149,6 +149,7 @@ pub enum IconName {
     FoldVertical,
     Folder,
     FolderAdd,
+    FolderExpanded,
     FolderInclude,
     FolderOpen,
     FolderSearch,

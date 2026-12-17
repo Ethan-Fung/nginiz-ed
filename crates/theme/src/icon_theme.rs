@@ -508,7 +508,7 @@ fn named_directory_icons() -> HashMap<String, DirectoryIcons> {
                 (*directory_name).to_string(),
                 DirectoryIcons {
                     collapsed: Some("icons/folder.svg".into()),
-                    expanded: Some("icons/folder_open.svg".into()),
+                    expanded: Some("icons/folder_expanded.svg".into()),
                 },
             );
         }
@@ -523,7 +523,7 @@ static DEFAULT_ICON_THEME: LazyLock<Arc<IconTheme>> = LazyLock::new(|| {
         appearance: Appearance::Dark,
         directory_icons: DirectoryIcons {
             collapsed: Some("icons/folder.svg".into()),
-            expanded: Some("icons/folder_open.svg".into()),
+            expanded: Some("icons/folder_expanded.svg".into()),
         },
         named_directory_icons: named_directory_icons(),
         chevron_icons: ChevronIcons {
