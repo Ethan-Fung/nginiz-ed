@@ -265,6 +265,14 @@ pub(super) fn renderable_cells(term: &AlacrittyTerm) -> RenderableCells<'_> {
     RenderableCells::new(term.renderable_content().display_iter)
 }
 
+pub(super) fn scrollback_cells(term: &AlacrittyTerm) -> RenderableCells<'_> {
+    let start = AlacPoint::new(
+        Line(term.topmost_line().0 - 1),
+        Column(term.columns().saturating_sub(1)),
+    );
+    RenderableCells::new(term.grid().iter_from(start))
+}
+
 /// Feeds output that doesn't come through the PTY event loop into a terminal.
 pub(super) struct OutputParser(Processor<StdSyncHandler>);
 
@@ -559,6 +567,16 @@ impl Cell {
     #[inline]
     pub fn is_wide_char_spacer(&self) -> bool {
         self.cell.flags.contains(Flags::WIDE_CHAR_SPACER)
+    }
+
+    #[inline]
+    pub fn is_leading_wide_char_spacer(&self) -> bool {
+        self.cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER)
+    }
+
+    #[inline]
+    pub fn is_wrapped(&self) -> bool {
+        self.cell.flags.contains(Flags::WRAPLINE)
     }
 
     #[inline]
@@ -1264,5 +1282,71 @@ mod tests {
         set_selection(&mut term, Some(&selection));
 
         assert_eq!(selection_text(&term).as_deref(), Some("zms-demo.target"));
+    }
+
+    #[test]
+    fn scrollback_cells_include_history_and_mark_wrapped_rows() {
+        let config = pty_term_config(100, SettingsCursorShape::default());
+        let (events_tx, _events_rx) = futures::channel::mpsc::unbounded();
+        let bounds = TerminalBounds::new(
+            gpui::px(8.),
+            gpui::px(4.),
+            gpui::Bounds::new(
+                gpui::point(gpui::px(0.), gpui::px(0.)),
+                gpui::size(gpui::px(48.), gpui::px(32.)),
+            ),
+        );
+        let mut term = Term::new(
+            config,
+            &bounds,
+            ZedListener {
+                sender: events_tx,
+                generation: 0,
+            },
+        );
+
+        let write_line = |term: &mut AlacrittyTerm, text: &str| {
+            for character in text.chars() {
+                term.input(character);
+            }
+            term.carriage_return();
+            term.linefeed();
+        };
+        write_line(&mut term, "HEAD");
+        write_line(&mut term, "0123456789abcdefghij");
+        write_line(&mut term, "TAIL");
+        write_line(&mut term, "MIDDLE");
+        write_line(&mut term, "LAST");
+
+        let mut rows: std::collections::BTreeMap<i32, String> = Default::default();
+        let mut wrapped = false;
+        for cell in scrollback_cells(&term) {
+            if cell.is_wide_char_spacer() {
+                continue;
+            }
+            wrapped |= cell.is_wrapped();
+            rows.entry(cell.point.line)
+                .or_default()
+                .push(cell.character());
+        }
+
+        let trimmed: Vec<String> = rows
+            .iter()
+            .map(|(_, text)| text.trim_end().to_string())
+            .collect();
+        assert!(rows.keys().next().is_some_and(|line| *line < 0));
+        assert!(trimmed.iter().any(|text| text == "HEAD"));
+        assert!(trimmed.iter().any(|text| text.contains("0123456789ab")));
+        assert!(trimmed.iter().any(|text| text == "LAST"));
+        assert!(wrapped, "the row crossing the grid width must be marked WRAPLINE");
+
+        let visible_rows = renderable_cells(&term)
+            .filter(|cell| !cell.is_wide_char_spacer())
+            .map(|cell| cell.point.line)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(
+            visible_rows.len() <= 4 && visible_rows.iter().all(|line| *line >= 0),
+            "the existing viewport iterator must keep returning visible screen rows only"
+        );
     }
 }

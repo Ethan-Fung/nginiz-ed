@@ -1,0 +1,24 @@
+@startuml
+title 终端输出到只读日志视图的同步流程
+
+start
+:Terminal 收到输出并发出 Wakeup;
+:RunLogView 收到通知并请求重绘;
+:调用 Terminal.sync 应用终端内部事件;
+:读取全量网格（含滚动历史）;
+:按 WRAPLINE 拼接逻辑行并去除尾部空白行;
+if (提取文本与上次相同?) then (是)
+  :保持现有只读缓冲与滚动位置;
+  stop
+else (否)
+  :在更新前判断当前是否位于末尾;
+  :更新只读 Editor 文本并重建 ANSI 高亮;
+  if (更新前位于末尾或日志为空?) then (是)
+    :滚动到末尾并继续跟随新输出;
+  else (否)
+    :恢复原纵向滚动位置，暂停跟随;
+  endif
+  :重绘只读日志视图;
+  stop
+endif
+@enduml

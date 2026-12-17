@@ -941,6 +941,7 @@ struct RunConfigFormInit {
     service: Entity<RunService>,
     content: Result<String, SharedString>,
     debug_content: Option<String>,
+    initial_label: Option<SharedString>,
     scripts_cache: HashMap<String, Vec<SharedString>>,
     modules_cache: HashMap<String, Vec<SharedString>>,
 }
@@ -949,6 +950,7 @@ impl RunConfigForm {
     pub fn show(
         workspace: &mut Workspace,
         service: Entity<RunService>,
+        initial_label: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) {
@@ -1022,6 +1024,7 @@ impl RunConfigForm {
                                 service: service.clone(),
                                 content: content.clone(),
                                 debug_content: debug_content.clone(),
+                                initial_label: initial_label.clone(),
                                 scripts_cache: scripts_cache.clone(),
                                 modules_cache: modules_cache.clone(),
                             },
@@ -1047,6 +1050,7 @@ impl RunConfigForm {
             service,
             content,
             debug_content,
+            initial_label,
             scripts_cache,
             modules_cache,
         } = init;
@@ -1081,10 +1085,17 @@ impl RunConfigForm {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let selected = initial_label
+            .and_then(|label| {
+                entries
+                    .iter()
+                    .position(|entry| entry.label.read(cx).text(cx) == label.as_ref())
+            })
+            .unwrap_or(0);
         let mut this = Self {
             load_error,
             entries,
-            selected: 0,
+            selected,
             baseline: FormSnapshot::default(),
             debug_labels,
             scripts: Vec::new(),
@@ -1626,6 +1637,7 @@ impl RunConfigForm {
                 service,
                 content: Ok(content),
                 debug_content,
+                initial_label: None,
                 scripts_cache: HashMap::default(),
                 modules_cache: HashMap::default(),
             },
@@ -1654,6 +1666,7 @@ impl RunConfigForm {
                     service,
                     content: Ok(content),
                     debug_content: None,
+                    initial_label: None,
                     scripts_cache: HashMap::default(),
                     modules_cache: HashMap::default(),
                 },
@@ -1681,6 +1694,13 @@ impl RunConfigForm {
     #[cfg(test)]
     pub(crate) fn entry_count(&self) -> usize {
         self.entries.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected_label_for_test(&self, cx: &App) -> Option<String> {
+        self.entries
+            .get(self.selected)
+            .map(|entry| entry.label.read(cx).text(cx))
     }
 
     #[cfg(test)]

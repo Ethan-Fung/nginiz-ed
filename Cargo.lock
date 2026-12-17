@@ -15809,6 +15809,7 @@ dependencies = [
  "editor",
  "gpui",
  "i18n",
+ "language",
  "menu",
  "project",
  "schemars 1.0.4",
