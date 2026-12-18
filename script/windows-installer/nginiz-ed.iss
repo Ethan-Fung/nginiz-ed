@@ -62,8 +62,9 @@ Source: "{#ResourcesDir}\arm64\OpenConsole.exe"; DestDir: "{code:GetInstallDir}\
 Source: "{#ResourcesDir}\tools\auto_update_helper.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Nginized"; Filename: "{app}\Zed.exe"
-Name: "{autodesktop}\Nginized"; Filename: "{app}\Zed.exe"; Tasks: desktopicon
+; Must match ReleaseChannel::app_id() on Windows so pinned shortcuts and running windows share one taskbar button.
+Name: "{group}\Nginized"; Filename: "{app}\Zed.exe"; AppUserModelID: "ZedIndustries.Zed.Dev"
+Name: "{autodesktop}\Nginized"; Filename: "{app}\Zed.exe"; Tasks: desktopicon; AppUserModelID: "ZedIndustries.Zed.Dev"
 
 [Run]
 Filename: "{app}\Zed.exe"; Description: "{cm:LaunchProgram,Nginized}"; Flags: nowait postinstall skipifsilent
