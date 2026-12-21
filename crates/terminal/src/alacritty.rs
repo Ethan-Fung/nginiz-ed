@@ -273,6 +273,117 @@ pub(super) fn scrollback_cells(term: &AlacrittyTerm) -> RenderableCells<'_> {
     RenderableCells::new(term.grid().iter_from(start))
 }
 
+#[derive(Clone)]
+pub struct LogRows<'a> {
+    grid: &'a Grid<AlacCell>,
+    next_line: i32,
+    end_line: i32,
+    columns: usize,
+    screen_lines: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct LogRow<'a> {
+    cells: &'a [AlacCell],
+    id: usize,
+    columns: usize,
+}
+
+impl LogRows<'_> {
+    pub fn columns(&self) -> usize {
+        self.columns
+    }
+
+    pub fn screen_lines(&self) -> usize {
+        self.screen_lines
+    }
+
+    pub fn row_at(&self, index: usize) -> Option<LogRow<'_>> {
+        let offset = i32::try_from(index).ok()?;
+        let line = self.next_line.checked_add(offset)?;
+        if line > self.end_line {
+            return None;
+        }
+        let mut rows = self.clone();
+        rows.next_line = line;
+        rows.next()
+    }
+}
+
+impl<'a> Iterator for LogRows<'a> {
+    type Item = LogRow<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.next_line > self.end_line {
+            return None;
+        }
+        let line = self.next_line;
+        self.next_line += 1;
+        let grid: &'a Grid<AlacCell> = self.grid;
+        let row: &'a Row<AlacCell> = &grid[Line(line)];
+        let cells: &'a [AlacCell] = &row[..];
+        Some(LogRow {
+            id: cells.as_ptr() as usize,
+            cells,
+            columns: self.columns,
+        })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = if self.next_line > self.end_line {
+            0
+        } else {
+            (self.end_line - self.next_line) as usize + 1
+        };
+        (remaining, Some(remaining))
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        let offset = i32::try_from(n).ok()?;
+        self.next_line = self.next_line.checked_add(offset)?;
+        if self.next_line > self.end_line {
+            self.next_line = self.end_line.saturating_add(1);
+            None
+        } else {
+            self.next()
+        }
+    }
+}
+
+impl ExactSizeIterator for LogRows<'_> {}
+
+impl LogRow<'_> {
+    /// Identifies the row's cell storage across outer ring-buffer moves.
+    pub fn id(&self) -> usize {
+        self.id
+    }
+
+    pub fn cells(&self) -> impl Iterator<Item = IndexedCell> + '_ {
+        self.cells
+            .iter()
+            .enumerate()
+            .take(self.columns)
+            .map(|(column, cell)| IndexedCell {
+                point: Point {
+                    line: 0,
+                    column,
+                },
+                cell: terminal_cell_from_alacritty(cell),
+            })
+    }
+}
+
+pub(super) fn log_rows(term: &AlacrittyTerm) -> LogRows<'_> {
+    let grid = term.grid();
+    LogRows {
+        grid,
+        next_line: term.topmost_line().0,
+        end_line: term.bottommost_line().0,
+        columns: grid.columns(),
+        screen_lines: grid.screen_lines(),
+    }
+}
+
 /// Feeds output that doesn't come through the PTY event loop into a terminal.
 pub(super) struct OutputParser(Processor<StdSyncHandler>);
 

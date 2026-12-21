@@ -1137,8 +1137,26 @@ impl DisplayMap {
         match Arc::make_mut(&mut self.text_highlights).entry(key) {
             Entry::Occupied(mut slot) => match Arc::get_mut(slot.get_mut()) {
                 Some((_, previous_ranges)) if merge => {
-                    previous_ranges.extend(ranges);
-                    previous_ranges.sort_by(|a, b| a.start.cmp(&b.start, &multi_buffer_snapshot));
+                    let appended_ranges_are_ordered = ranges.windows(2).all(|pair| {
+                        pair[0]
+                            .end
+                            .cmp(&pair[1].start, &multi_buffer_snapshot)
+                            .is_le()
+                    });
+                    let follows_previous_ranges = previous_ranges.last().is_none_or(|last| {
+                        ranges.first().is_none_or(|first| {
+                            last.end
+                                .cmp(&first.start, &multi_buffer_snapshot)
+                                .is_le()
+                        })
+                    });
+                    if appended_ranges_are_ordered && follows_previous_ranges {
+                        previous_ranges.extend(ranges);
+                    } else {
+                        previous_ranges.extend(ranges);
+                        previous_ranges
+                            .sort_by(|a, b| a.start.cmp(&b.start, &multi_buffer_snapshot));
+                    }
                 }
                 Some((previous_style, previous_ranges)) => {
                     *previous_style = style;

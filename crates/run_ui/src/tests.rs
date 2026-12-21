@@ -4,7 +4,7 @@ use gpui::{
     AppContext as _, Entity, Focusable as _, Modifiers, SharedString, TestAppContext,
     VisualTestContext, point, px, size,
 };
-use editor::RowExt as _;
+use editor::{HighlightKey, RowExt as _};
 use project::{FakeFs, Fs as _, Project, task_store::TaskStore};
 use serde_json::json;
 use task::{SpawnInTerminal, TaskContext, TaskVariables, VariableName};
@@ -681,6 +681,236 @@ async fn run_log_idle_redraw_does_not_rescan_terminal_history(cx: &mut TestAppCo
         log_view.read_with(cx, |log_view, _| log_view.full_history_scan_count()),
         initial_scans + 1,
         "one output event must cause one history extraction"
+    );
+}
+
+#[gpui::test]
+async fn run_log_streaming_updates_extract_only_changed_rows(cx: &mut TestAppContext) {
+    init_test(cx);
+
+    let history_limit = 48;
+    let mut terminal_for_test = None;
+    let (log_view, cx) = cx.add_window_view(|window, cx| {
+        let terminal = cx.new(|cx| {
+            TerminalBuilder::new_display_only(
+                CursorShape::default(),
+                AlternateScroll::On,
+                Some(history_limit),
+                0,
+                cx.background_executor(),
+                PathStyle::local(),
+            )
+            .subscribe(cx)
+        });
+        terminal.update(cx, |terminal, cx| {
+            let seed = (0..30)
+                .map(|index| format!("seed-line-{index:03} {}\r\n", "s".repeat(40)))
+                .collect::<String>();
+            terminal.write_output(seed.as_bytes(), cx);
+        });
+        terminal_for_test = Some(terminal.clone());
+        RunLogView::new(terminal, true, window, cx)
+    });
+    cx.run_until_parked();
+
+    let screen_lines = terminal_for_test
+        .as_ref()
+        .expect("terminal exists")
+        .read_with(cx, |terminal, _| terminal.viewport_lines());
+    let row_budget = screen_lines * 2 + 16;
+    let mut previous_extracted =
+        log_view.read_with(cx, |log_view, _| log_view.extracted_row_count());
+    assert!(previous_extracted > 0);
+
+    let terminal = terminal_for_test.expect("terminal exists");
+    let mut largest_update = 0;
+    for index in 0..120 {
+        let line = format!(
+            "\x1b[31mstream-line-{index:03}\x1b[0m {}\r\n",
+            "x".repeat(30)
+        );
+        terminal.update(cx, |terminal, cx| {
+            terminal.write_output(line.as_bytes(), cx);
+        });
+        cx.run_until_parked();
+        let extracted = log_view.read_with(cx, |log_view, _| log_view.extracted_row_count());
+        largest_update = largest_update.max(extracted.saturating_sub(previous_extracted));
+        previous_extracted = extracted;
+    }
+    assert!(
+        largest_update <= row_budget,
+        "each streaming update should only extract changed rows (largest {largest_update}, budget {row_budget})"
+    );
+
+    let text = log_view
+        .read_with(cx, |log_view, cx| log_view.editor().read(cx).text(cx));
+    assert!(text.contains("stream-line-119"));
+    assert!(!text.contains("seed-line-000"));
+    assert!(text.lines().count() <= history_limit + screen_lines + 2);
+
+    terminal.update(cx, |terminal, cx| {
+        terminal.write_output(b"tail-draft", cx);
+    });
+    cx.run_until_parked();
+    terminal.update(cx, |terminal, cx| {
+        terminal.write_output(b"\rtail-done\r\n", cx);
+    });
+    cx.run_until_parked();
+    let text = log_view
+        .read_with(cx, |log_view, cx| log_view.editor().read(cx).text(cx));
+    assert!(text.contains("tail-done"));
+    assert!(!text.contains("tail-draft"));
+
+    let columns = terminal.read_with(cx, |terminal, _| {
+        terminal.last_content().terminal_bounds.num_columns()
+    });
+    let wrapped_line = "w".repeat(columns * 2 + 3);
+    let wide_line = format!("{}界", "a".repeat(columns - 1));
+    terminal.update(cx, |terminal, cx| {
+        terminal.write_output(
+            format!("\r\n{wide_line}\r\n{wrapped_line}\r\n").as_bytes(),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let text = log_view
+        .read_with(cx, |log_view, cx| log_view.editor().read(cx).text(cx));
+    assert!(text.lines().any(|line| line == wrapped_line));
+    assert!(text.lines().any(|line| line == wide_line));
+    log_view.read_with(cx, |log_view, cx| {
+        assert!(log_view.editor().read(cx).read_only(cx));
+    });
+
+    log_view.update_in(cx, |log_view, window, cx| {
+        log_view.clear(window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        log_view.read_with(cx, |log_view, cx| log_view.editor().read(cx).text(cx)),
+        "",
+        "clearing must remove all retained log text"
+    );
+    terminal.update(cx, |terminal, cx| {
+        terminal.write_output(b"after-clear\r\n", cx);
+    });
+    cx.run_until_parked();
+    let text = log_view
+        .read_with(cx, |log_view, cx| log_view.editor().read(cx).text(cx));
+    assert!(text.contains("after-clear"));
+    assert!(!text.contains("stream-line-119"));
+}
+
+#[gpui::test]
+async fn run_log_streaming_reuses_highlight_layers_and_prunes_stale_ranges(
+    cx: &mut TestAppContext,
+) {
+    init_test(cx);
+
+    let history_limit = 16;
+    let mut terminal_for_test = None;
+    let (log_view, cx) = cx.add_window_view(|window, cx| {
+        let terminal = cx.new(|cx| {
+            TerminalBuilder::new_display_only(
+                CursorShape::default(),
+                AlternateScroll::On,
+                Some(history_limit),
+                0,
+                cx.background_executor(),
+                PathStyle::local(),
+            )
+            .subscribe(cx)
+        });
+        terminal.update(cx, |terminal, cx| {
+            terminal.write_output(b"\x1b[31mred-alert\x1b[0m\r\n", cx);
+        });
+        terminal_for_test = Some(terminal.clone());
+        RunLogView::new(terminal, true, window, cx)
+    });
+    cx.run_until_parked();
+
+    let (keys, live_ranges, red_color) = log_view.read_with(cx, |log_view, cx| {
+        let style = log_view
+            .editor()
+            .read(cx)
+            .text_highlights(HighlightKey::ConsoleAnsiHighlight(0), cx)
+            .map(|(style, ranges)| (style.color, ranges.len()));
+        (
+            log_view.highlight_key_count(),
+            log_view.highlight_count(),
+            style,
+        )
+    });
+    assert_eq!(keys, 1, "red spans should share one highlight layer");
+    assert_eq!(live_ranges, 1);
+    assert!(red_color.is_some_and(|(color, len)| color.is_some() && len == 1));
+
+    let terminal = terminal_for_test.expect("terminal exists");
+    let screen_lines = terminal.read_with(cx, |terminal, _| terminal.viewport_lines());
+    let target_spans = 3000 + 4 * (history_limit + screen_lines + 2);
+    let mut emitted_spans = 0;
+    let mut batch = 0;
+    while emitted_spans < target_spans {
+        let mut output = String::new();
+        for line in 0..10 {
+            let index = batch * 10 + line;
+            output.push_str(&format!(
+                "\x1b[31mred-stream-{index:04}\x1b[0m {}\r\n",
+                "x".repeat(20)
+            ));
+        }
+        terminal.update(cx, |terminal, cx| {
+            terminal.write_output(output.as_bytes(), cx);
+        });
+        cx.run_until_parked();
+        emitted_spans += 10;
+        batch += 1;
+    }
+    terminal.update(cx, |terminal, cx| {
+        terminal.write_output(b"\x1b[32;44mgreen-on-blue\x1b[0m\r\n", cx);
+    });
+    cx.run_until_parked();
+
+    let (keys, live_ranges, styled_ranges_in_editor, has_background) =
+        log_view.read_with(cx, |log_view, cx| {
+            let editor = log_view.editor().read(cx);
+            let styled_ranges = (0..log_view.highlight_key_count())
+                .filter_map(|index| {
+                    editor
+                        .text_highlights(HighlightKey::ConsoleAnsiHighlight(index), cx)
+                        .map(|(_, ranges)| ranges.len())
+                })
+                .sum::<usize>();
+            let has_background = (0..log_view.highlight_key_count()).any(|index| {
+                editor
+                    .text_highlights(HighlightKey::ConsoleAnsiHighlight(index), cx)
+                    .is_some_and(|(style, _)| style.background_color.is_some())
+            });
+            (
+                log_view.highlight_key_count(),
+                log_view.highlight_count(),
+                styled_ranges,
+                has_background,
+            )
+    });
+    assert!(
+        (2..=4).contains(&keys),
+        "distinct ANSI styles should reuse bounded history/tail highlight layers (got {keys})"
+    );
+    assert!(
+        live_ranges > 0 && live_ranges <= history_limit + screen_lines + 2,
+        "live highlight ranges should track only retained lines (got {live_ranges})"
+    );
+    assert!(
+        styled_ranges_in_editor < emitted_spans,
+        "stale collapsed highlight anchors must be pruned (got {styled_ranges_in_editor} after {emitted_spans} emitted spans)"
+    );
+    assert!(
+        styled_ranges_in_editor <= live_ranges * 2 + 1300,
+        "pruning must keep retained highlight ranges near the live bound (live {live_ranges}, stored {styled_ranges_in_editor})"
+    );
+    assert!(
+        has_background,
+        "ANSI background colors must be carried by the grouped text highlight"
     );
 }
 
