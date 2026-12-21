@@ -65,15 +65,16 @@ use crate::alacritty::{
     append_text_to_term, apply_config, clear_saved_screen, content_text, cursor_blinking,
     cursor_line, display_offset, display_only_term_config, find_from_terminal_point,
     full_content_range, history_size, last_non_empty_lines, make_content, new_term, open_pty,
-    palette_color, pty_options, pty_term_config, renderable_cells, resize, screen_lines,
-    scroll_display, scroll_to_point, scrollback_cells, search_matches, selection_text,
-    set_default_cursor_style, set_selection as set_term_selection, shrink_to_used,
-    spawn_event_loop, toggle_vi_mode as toggle_term_vi_mode, total_lines,
+    log_rows, palette_color, pty_options, pty_term_config, renderable_cells, resize,
+    screen_lines, scroll_display, scroll_to_point, scrollback_cells, search_matches,
+    selection_text, set_default_cursor_style, set_selection as set_term_selection,
+    shrink_to_used, spawn_event_loop, toggle_vi_mode as toggle_term_vi_mode, total_lines,
     update_selection as update_term_selection, update_selection_to_vi_cursor,
     update_vi_cursor_for_scroll, used_lines, vi_goto_point, vi_motion,
 };
 use crate::mappings::colors::to_vte_rgb;
 use crate::mappings::keys::to_esc_str;
+pub use crate::alacritty::{LogRow, LogRows};
 
 /// Process-wide flag set by headless hosts (e.g. the eval CLI) that have no
 /// controlling TTY. In such sandboxes PTY allocation and acquiring a
@@ -2513,6 +2514,11 @@ impl Terminal {
     pub fn with_all_cells<R>(&self, f: impl for<'a> FnOnce(RenderableCells<'a>) -> R) -> R {
         let term = self.term.lock_unfair();
         f(scrollback_cells(&term))
+    }
+
+    pub fn with_log_rows<R>(&self, f: impl for<'a> FnOnce(LogRows<'a>) -> R) -> R {
+        let term = self.term.lock_unfair();
+        f(log_rows(&term))
     }
 
     pub fn get_content(&self) -> String {
