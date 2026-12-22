@@ -1,4 +1,11 @@
-use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, sync::Mutex, time::Duration};
+use std::{
+    future::Future,
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::Arc,
+    sync::Mutex,
+    time::{Duration, SystemTime},
+};
 
 use gpui::{
     AppContext as _, Entity, Focusable as _, Modifiers, SharedString, TestAppContext,
@@ -185,7 +192,7 @@ fn quotes_dotted_maven_properties_for_powershell() {
 }
 
 #[test]
-fn spring_boot_maven_without_a_module_builds_and_runs_the_root_project() {
+fn spring_boot_maven_without_a_module_lets_spring_boot_run_compile_the_root_project() {
     let configuration = parse_one(json!({
         "label": "backend",
         "type": "spring_boot",
@@ -196,7 +203,22 @@ fn spring_boot_maven_without_a_module_builds_and_runs_the_root_project() {
 
     assert_eq!(
         configuration.command_line(),
-        "mvn -DskipTests compile && mvn spring-boot:run \"-Dspring-boot.run.profiles=dev\""
+        "mvn \"-Dmaven.test.skip=true\" spring-boot:run \"-Dspring-boot.run.profiles=dev\""
+    );
+}
+
+#[test]
+fn spring_boot_maven_without_a_module_skips_the_extra_build_when_not_requested() {
+    let configuration = parse_one(json!({
+        "label": "backend",
+        "type": "spring_boot",
+        "profiles": "dev",
+        "shell": { "program": "sh" }
+    }));
+
+    assert_eq!(
+        configuration.command_line(),
+        "mvn spring-boot:run \"-Dspring-boot.run.profiles=dev\""
     );
 }
 
@@ -217,12 +239,219 @@ fn spring_boot_maven_configuration_assembles_maven_command() {
     assert_eq!(configuration.run_type(), RunType::SpringBoot);
     assert_eq!(
         configuration.command_line(),
-        "mvn -pl jonter-admin -am -DskipTests install && mvn -f jonter-admin/pom.xml spring-boot:run \"-Dspring-boot.run.profiles=dev\" \"-Dspring-boot.run.jvmArguments=-Xmx1g -Dfoo=bar\" \"-Dspring-boot.run.arguments=--file.encoding=UTF-8\""
+        "mvn -pl jonter-admin -am -pl '!jonter-admin' -pl . \"-Dmaven.test.skip=true\" \"-Dspring-boot.repackage.skip=true\" install && mvn \"-Dmaven.test.skip=true\" -f jonter-admin/pom.xml spring-boot:run \"-Dspring-boot.run.profiles=dev\" \"-Dspring-boot.run.jvmArguments=-Xmx1g -Dfoo=bar\" \"-Dspring-boot.run.arguments=--file.encoding=UTF-8\""
     );
     assert_eq!(
         configuration.template().cwd.as_deref(),
         Some("$ZED_WORKTREE_ROOT/ext-platform-server")
     );
+}
+
+#[test]
+fn spring_boot_maven_module_build_quotes_properties_and_excluded_module_for_powershell() {
+    let configuration = parse_one(json!({
+        "label": "backend",
+        "type": "spring_boot",
+        "module": "jonter-admin",
+        "build_before_run": true,
+        "shell": { "program": "powershell" }
+    }));
+
+    assert_eq!(
+        configuration.command_line(),
+        "mvn -pl jonter-admin -am -pl \"!jonter-admin\" -pl . \"-Dmaven.test.skip=true\" \"-Dspring-boot.repackage.skip=true\" install; if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; mvn \"-Dmaven.test.skip=true\" -f jonter-admin/pom.xml spring-boot:run"
+    );
+}
+
+#[test]
+fn spring_boot_maven_module_without_build_only_runs_from_the_module_pom() {
+    let configuration = parse_one(json!({
+        "label": "backend",
+        "type": "spring_boot",
+        "module": "jonter-admin",
+        "shell": { "program": "sh" }
+    }));
+
+    assert_eq!(
+        configuration.command_line(),
+        "mvn -f jonter-admin/pom.xml spring-boot:run"
+    );
+}
+
+#[test]
+fn spring_boot_maven_module_build_quotes_module_paths_with_spaces_and_bang() {
+    let configuration = parse_one(json!({
+        "label": "backend",
+        "type": "spring_boot",
+        "module": "services/my app!",
+        "build_before_run": true,
+        "shell": { "program": "sh" }
+    }));
+
+    assert_eq!(
+        configuration.command_line(),
+        "mvn -pl 'services/my app!' -am -pl '!services/my app!' -pl . \"-Dmaven.test.skip=true\" \"-Dspring-boot.repackage.skip=true\" install && mvn \"-Dmaven.test.skip=true\" -f 'services/my app!/pom.xml' spring-boot:run"
+    );
+}
+
+fn spring_boot_temp_root(name: &str) -> PathBuf {
+    let unique = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .expect("system clock should be after the epoch")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "nginiz-run-ui-{name}-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&root).expect("temporary project root should be created");
+    root
+}
+
+fn write_spring_boot_project_file(root: &Path, relative_path: &str, content: &str) {
+    let path = root.join(relative_path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("parent directory should be created");
+    }
+    std::fs::write(path, content).expect("project file should be written");
+}
+
+fn await_next_file_timestamp() {
+    // NTFS timestamps are coarse enough that consecutive writes in a test can
+    // otherwise land in the same tick as the build outputs they follow.
+    std::thread::sleep(Duration::from_millis(30));
+}
+
+#[test]
+fn spring_boot_maven_launch_reuses_up_to_date_root_outputs() {
+    let root = spring_boot_temp_root("root-fresh");
+    write_spring_boot_project_file(&root, "pom.xml", "<project/>");
+    write_spring_boot_project_file(&root, "src/main/java/App.java", "class App {}");
+    await_next_file_timestamp();
+    write_spring_boot_project_file(&root, "target/classes/App.class", "built");
+    let configuration = parse_one(json!({
+        "label": "backend",
+        "type": "spring_boot",
+        "before": "echo preparing",
+        "build_before_run": true,
+        "shell": { "program": "sh" }
+    }));
+
+    let fresh = configuration.template_for_launch(&root);
+    assert_eq!(
+        fresh.command,
+        "echo preparing && mvn \"-Dmaven.test.skip=true\" \"-Dmaven.main.skip=true\" spring-boot:run"
+    );
+
+    await_next_file_timestamp();
+    write_spring_boot_project_file(&root, "src/main/java/App.java", "class App { int value; }");
+    let stale = configuration.template_for_launch(&root);
+    assert_eq!(
+        stale.command,
+        "echo preparing && mvn \"-Dmaven.test.skip=true\" spring-boot:run"
+    );
+
+    await_next_file_timestamp();
+    write_spring_boot_project_file(&root, "target/classes/App.class", "rebuilt");
+    await_next_file_timestamp();
+    std::fs::remove_file(root.join("src/main/java/App.java"))
+        .expect("source file should be removable");
+    let deleted_source = configuration.template_for_launch(&root);
+    assert_eq!(
+        deleted_source.command,
+        "echo preparing && mvn \"-Dmaven.test.skip=true\" spring-boot:run"
+    );
+    std::fs::remove_dir_all(&root).expect("temporary project should be removed");
+}
+
+#[test]
+fn spring_boot_maven_module_launch_skips_only_fresh_build_stages() {
+    let root = spring_boot_temp_root("module-fresh");
+    write_spring_boot_project_file(&root, "server/pom.xml", "<project/>");
+    write_spring_boot_project_file(
+        &root,
+        "server/parent/pom.xml",
+        "<project><packaging>pom</packaging></project>",
+    );
+    write_spring_boot_project_file(&root, "server/lib/pom.xml", "<project/>");
+    write_spring_boot_project_file(&root, "server/lib/src/main/java/Lib.java", "class Lib {}");
+    write_spring_boot_project_file(&root, "server/app/pom.xml", "<project/>");
+    write_spring_boot_project_file(&root, "server/app/src/main/java/App.java", "class App {}");
+    await_next_file_timestamp();
+    write_spring_boot_project_file(&root, "server/lib/target/lib.jar", "installed");
+    write_spring_boot_project_file(&root, "server/app/target/classes/App.class", "built");
+    let configuration = parse_one(json!({
+        "label": "backend",
+        "type": "spring_boot",
+        "maven_root": "server",
+        "module": "app",
+        "build_before_run": true,
+        "shell": { "program": "sh" }
+    }));
+
+    let fresh = configuration.template_for_launch(&root);
+    assert_eq!(
+        fresh.command,
+        "mvn \"-Dmaven.test.skip=true\" \"-Dmaven.main.skip=true\" -f app/pom.xml spring-boot:run"
+    );
+
+    await_next_file_timestamp();
+    write_spring_boot_project_file(
+        &root,
+        "server/app/src/main/java/App.java",
+        "class App { int value; }",
+    );
+    let app_stale = configuration.template_for_launch(&root);
+    assert_eq!(
+        app_stale.command,
+        "mvn \"-Dmaven.test.skip=true\" -f app/pom.xml spring-boot:run"
+    );
+
+    await_next_file_timestamp();
+    write_spring_boot_project_file(&root, "server/app/target/classes/App.class", "rebuilt");
+    await_next_file_timestamp();
+    write_spring_boot_project_file(
+        &root,
+        "server/lib/src/main/java/Lib.java",
+        "class Lib { int value; }",
+    );
+    let upstream_stale = configuration.template_for_launch(&root);
+    assert_eq!(
+        upstream_stale.command,
+        "mvn -pl app -am -pl '!app' -pl . \"-Dmaven.test.skip=true\" \"-Dspring-boot.repackage.skip=true\" install && mvn \"-Dmaven.test.skip=true\" -f app/pom.xml spring-boot:run"
+    );
+    std::fs::remove_dir_all(&root).expect("temporary project should be removed");
+}
+
+#[test]
+fn spring_boot_jar_launch_reuses_up_to_date_jar_and_rebuilds_after_source_change() {
+    let root = spring_boot_temp_root("jar-fresh");
+    write_spring_boot_project_file(&root, "pom.xml", "<project/>");
+    write_spring_boot_project_file(&root, "src/main/java/App.java", "class App {}");
+    await_next_file_timestamp();
+    write_spring_boot_project_file(&root, "target/app.jar", "packaged");
+    let configuration = parse_one(json!({
+        "label": "backend",
+        "type": "spring_boot",
+        "launch_mode": "jar",
+        "jar_path": "target/app.jar",
+        "build_before_run": true,
+        "shell": { "program": "sh" }
+    }));
+
+    let fresh = configuration.template_for_launch(&root);
+    assert_eq!(
+        fresh.command,
+        "java -jar \"$ZED_WORKTREE_ROOT/target/app.jar\""
+    );
+
+    await_next_file_timestamp();
+    write_spring_boot_project_file(&root, "src/main/java/App.java", "class App { int value; }");
+    let stale = configuration.template_for_launch(&root);
+    assert_eq!(
+        stale.command,
+        "mvn \"-Dmaven.test.skip=true\" package && java -jar \"$ZED_WORKTREE_ROOT/target/app.jar\""
+    );
+    std::fs::remove_dir_all(&root).expect("temporary project should be removed");
 }
 
 #[test]
@@ -240,7 +469,7 @@ fn spring_boot_jar_configuration_builds_then_runs() {
 
     assert_eq!(
         configuration.command_line(),
-        "mvn -pl jonter-admin -am -DskipTests package && java -jar \"$ZED_WORKTREE_ROOT/ext-platform-server/jonter-admin/target/ext-platform.jar\" --spring.profiles.active=dev"
+        "mvn -pl jonter-admin -am \"-Dmaven.test.skip=true\" package && java -jar \"$ZED_WORKTREE_ROOT/ext-platform-server/jonter-admin/target/ext-platform.jar\" --spring.profiles.active=dev"
     );
 }
 
@@ -263,7 +492,7 @@ fn spring_boot_jar_path_is_relative_to_worktree_root_when_maven_root_is_set() {
     );
     assert_eq!(
         configuration.command_line(),
-        "mvn -pl jonter-admin -am -DskipTests package && java -jar \"$ZED_WORKTREE_ROOT/ext-platform-server/jonter-admin/target/app.jar\""
+        "mvn -pl jonter-admin -am \"-Dmaven.test.skip=true\" package && java -jar \"$ZED_WORKTREE_ROOT/ext-platform-server/jonter-admin/target/app.jar\""
     );
 }
 
@@ -349,7 +578,7 @@ fn resolved_commands_keep_shell_checks_and_worktree_jar_root() {
     assert_eq!(
         resolved.resolved.command.as_deref(),
         Some(
-            "mvn -pl jonter-admin -am -DskipTests package; if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; java -jar \"/worktrees/sample/ext-platform-server/jonter-admin/target/app.jar\""
+            "mvn -pl jonter-admin -am \"-Dmaven.test.skip=true\" package; if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; java -jar \"/worktrees/sample/ext-platform-server/jonter-admin/target/app.jar\""
         )
     );
     assert_eq!(
