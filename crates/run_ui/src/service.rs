@@ -503,13 +503,19 @@ impl RunService {
                 return;
             };
             let allows_concurrent = configuration.allows_concurrent_runs();
+            let run_type = configuration.run_type();
             let project_path = root.join(".zed").join(RUN_CONFIG_FILE);
             let kind = TaskSourceKind::AbsPath {
                 id_base: Cow::Borrowed(RUN_CONFIG_FILE),
                 abs_path: project_path,
             };
-            let template = configuration.template().clone();
-            let run_type = configuration.run_type();
+            let template = {
+                let template_root = root.clone();
+                cx.background_spawn(
+                    async move { configuration.template_for_launch(&template_root) },
+                )
+                .await
+            };
             let contexts = workspace
                 .update_in(cx, |workspace, window, cx| {
                     tasks_ui::task_contexts(workspace, window, cx)
@@ -591,7 +597,6 @@ impl RunService {
         let Some(fs) = self.project_fs(cx) else {
             return;
         };
-        let template = configuration.template().clone();
         let allows_concurrent = configuration.allows_concurrent_runs();
         let run_type = configuration.run_type();
         let kind = TaskSourceKind::AbsPath {
@@ -614,6 +619,13 @@ impl RunService {
         let config_worktree_id = self.config_worktree_id;
 
         cx.spawn_in(window, async move |this, cx| {
+            let template = {
+                let template_root = root.clone();
+                cx.background_spawn(
+                    async move { configuration.template_for_launch(&template_root) },
+                )
+                .await
+            };
             let scenarios = match fs.load(&debug_path).await {
                 Ok(content) => {
                     serde_json::from_str::<Vec<DebugScenario>>(&content).unwrap_or_default()

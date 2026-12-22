@@ -1,4 +1,7 @@
-use std::path::PathBuf;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::bail;
 use gpui::{Rgba, SharedString, rgb};
@@ -128,6 +131,21 @@ pub struct RunConfiguration {
     template: TaskTemplate,
     debug: Option<SharedString>,
     run_type: RunType,
+    spring_boot: Option<SpringBootLaunchSettings>,
+}
+
+#[derive(Clone, Debug)]
+struct SpringBootLaunchSettings {
+    raw: Map<String, Value>,
+    args: Vec<String>,
+    shell_kind: ShellKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SpringBootBuildSkips {
+    upstream_install: bool,
+    app_compile: bool,
+    package_jar: bool,
 }
 
 impl RunConfiguration {
@@ -148,7 +166,13 @@ impl RunConfiguration {
             None | Some(Value::Null) => Shell::System,
             Some(value) => serde_json::from_value(value.clone())?,
         };
-        let (command, cwd) = assemble(run_type, &raw, &args, shell.shell_kind(cfg!(windows)))?;
+        let shell_kind = shell.shell_kind(cfg!(windows));
+        let (command, cwd) = assemble(run_type, &raw, &args, shell_kind)?;
+        let spring_boot = (run_type == RunType::SpringBoot).then(|| SpringBootLaunchSettings {
+            raw: raw.clone(),
+            args: args.clone(),
+            shell_kind,
+        });
 
         // Round-trip through the task template so fields the form does not know
         // about (reveal target, hooks, tags) keep their task semantics.
@@ -168,6 +192,7 @@ impl RunConfiguration {
             template,
             debug,
             run_type,
+            spring_boot,
         })
     }
 
@@ -194,6 +219,32 @@ impl RunConfiguration {
     pub fn run_type(&self) -> RunType {
         self.run_type
     }
+
+    /// Returns the template with build steps omitted when every affected Maven
+    /// output is already newer than its inputs.
+    pub(crate) fn template_for_launch(&self, root: &Path) -> TaskTemplate {
+        let Some(settings) = &self.spring_boot else {
+            return self.template.clone();
+        };
+        let skips = spring_boot_build_skips(settings, root);
+        if skips == SpringBootBuildSkips::default() {
+            return self.template.clone();
+        }
+        match assemble_with_spring_boot_skips(
+            RunType::SpringBoot,
+            &settings.raw,
+            &settings.args,
+            settings.shell_kind,
+            skips,
+        ) {
+            Ok((command, _)) => {
+                let mut template = self.template.clone();
+                template.command = command;
+                template
+            }
+            Err(_) => self.template.clone(),
+        }
+    }
 }
 
 fn parse_run_type(raw: &Map<String, Value>) -> anyhow::Result<RunType> {
@@ -215,11 +266,27 @@ fn assemble(
     args: &[String],
     shell_kind: ShellKind,
 ) -> anyhow::Result<(String, Option<String>)> {
+    assemble_with_spring_boot_skips(
+        run_type,
+        raw,
+        args,
+        shell_kind,
+        SpringBootBuildSkips::default(),
+    )
+}
+
+fn assemble_with_spring_boot_skips(
+    run_type: RunType,
+    raw: &Map<String, Value>,
+    args: &[String],
+    shell_kind: ShellKind,
+    skips: SpringBootBuildSkips,
+) -> anyhow::Result<(String, Option<String>)> {
     let before = string_field(raw, "before")?.filter(|value| !value.trim().is_empty());
     let (segments, cwd) = match run_type {
         RunType::Command => command_segments(raw, args, shell_kind)?,
         RunType::Npm => npm_segments(raw, args, shell_kind)?,
-        RunType::SpringBoot => spring_boot_segments(raw, args, shell_kind)?,
+        RunType::SpringBoot => spring_boot_segments(raw, args, shell_kind, skips)?,
     };
     let mut joined = Vec::with_capacity(segments.len() + 1);
     if let Some(before) = before {
@@ -309,6 +376,7 @@ fn spring_boot_segments(
     raw: &Map<String, Value>,
     args: &[String],
     shell_kind: ShellKind,
+    skips: SpringBootBuildSkips,
 ) -> anyhow::Result<(Vec<String>, Option<String>)> {
     let launch_mode = match string_field(raw, "launch_mode")?.as_deref() {
         None | Some("") => LaunchMode::Maven,
@@ -343,26 +411,42 @@ fn spring_boot_segments(
     match launch_mode {
         LaunchMode::Maven => {
             // A configured module means a multi-module reactor. Install the
-            // module and its siblings first, then run the module's own POM:
-            // the `spring-boot` prefix only resolves in a project that
-            // declares the plugin, and `-am` would apply the run goal to
-            // every selected reactor project instead of just this module.
+            // module's siblings first, then run the module's own POM: the
+            // `spring-boot` prefix only resolves in a project that declares the
+            // plugin, and `-am` would apply the run goal to every selected
+            // reactor project instead of just this module. The module itself
+            // is excluded because `spring-boot:run` already compiles it; only
+            // the sibling artifacts need to be installed for its POM.
             let module_pom = (!module.is_empty()).then(|| format!("{module}/pom.xml"));
-            if build_before_run {
+            if build_before_run && module_pom.is_some() && !skips.upstream_install {
                 let mut build = vec!["mvn".to_string()];
                 build.extend(maven_project_args(&module, shell_kind));
-                build.push("-DskipTests".to_string());
-                build.push(
-                    if module_pom.is_some() {
-                        "install"
-                    } else {
-                        "compile"
-                    }
-                    .to_string(),
-                );
+                build.push("-pl".to_string());
+                build.push(quote_argument(&format!("!{module}"), shell_kind));
+                // Keep the root selected when it is only an aggregator and the
+                // module has no other reactor dependencies; otherwise excluding
+                // the module would leave Maven with no project to build.
+                build.push("-pl".to_string());
+                build.push(".".to_string());
+                build.push(quote_argument("-Dmaven.test.skip=true", shell_kind));
+                build.push(quote_argument(
+                    "-Dspring-boot.repackage.skip=true",
+                    shell_kind,
+                ));
+                build.push("install".to_string());
                 segments.push(build.join(" "));
             }
             let mut run = vec!["mvn".to_string()];
+            // spring-boot:run executes test-compile itself, so compiling
+            // separately would repeat the work. Skip test compilation on this
+            // and the sibling install above when a pre-launch build is asked
+            // for; tests are never executed by either command.
+            if build_before_run {
+                run.push(quote_argument("-Dmaven.test.skip=true", shell_kind));
+                if skips.app_compile {
+                    run.push(quote_argument("-Dmaven.main.skip=true", shell_kind));
+                }
+            }
             if let Some(module_pom) = &module_pom {
                 run.push("-f".to_string());
                 run.push(quote_argument(module_pom, shell_kind));
@@ -403,10 +487,10 @@ fn spring_boot_segments(
             if jar_path.trim().is_empty() {
                 bail!("{}", i18n::tr!("Packaged JAR runs need a JAR path"));
             }
-            if build_before_run {
+            if build_before_run && !skips.package_jar {
                 let mut build = vec!["mvn".to_string()];
                 build.extend(maven_project_args(&module, shell_kind));
-                build.push("-DskipTests".to_string());
+                build.push(quote_argument("-Dmaven.test.skip=true", shell_kind));
                 build.push("package".to_string());
                 segments.push(build.join(" "));
             }
@@ -442,6 +526,271 @@ fn spring_boot_segments(
         }
     }
     Ok((segments, Some(cwd)))
+}
+
+fn spring_boot_build_skips(
+    settings: &SpringBootLaunchSettings,
+    root: &Path,
+) -> SpringBootBuildSkips {
+    let raw = &settings.raw;
+    let Ok(Some(true)) = bool_field(raw, "build_before_run") else {
+        return SpringBootBuildSkips::default();
+    };
+    let launch_mode = string_field(raw, "launch_mode")
+        .ok()
+        .flatten()
+        .as_deref()
+        .and_then(LaunchMode::parse)
+        .unwrap_or_default();
+    let maven_root = string_field(raw, "maven_root")
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .trim()
+        .replace('\\', "/");
+    let module = string_field(raw, "module")
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .trim()
+        .replace('\\', "/");
+    let base = if maven_root.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(&maven_root)
+    };
+    if !base.is_dir() {
+        return SpringBootBuildSkips::default();
+    }
+
+    match launch_mode {
+        LaunchMode::Maven => {
+            let app_dir = if module.is_empty() {
+                base.clone()
+            } else {
+                base.join(&module)
+            };
+            if !app_dir.is_dir() {
+                return SpringBootBuildSkips::default();
+            }
+            let root_inputs = newest_maven_root_inputs(&base);
+            let app_fresh =
+                module_output_is_fresh(&app_dir, &app_dir.join("target/classes"), &root_inputs);
+            if module.is_empty() {
+                return SpringBootBuildSkips {
+                    app_compile: app_fresh,
+                    ..Default::default()
+                };
+            }
+            let upstream_fresh = upstream_modules_are_fresh(&base, &app_dir, &root_inputs);
+            SpringBootBuildSkips {
+                upstream_install: upstream_fresh,
+                app_compile: app_fresh && upstream_fresh,
+                package_jar: false,
+            }
+        }
+        LaunchMode::Jar => {
+            let configured_jar_path = string_field(raw, "jar_path")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let jar_path = resolve_jar_path(&configured_jar_path, root);
+            SpringBootBuildSkips {
+                package_jar: jar_build_is_fresh(&base, &jar_path),
+                ..Default::default()
+            }
+        }
+    }
+}
+
+fn newest_maven_root_inputs(base: &Path) -> io::Result<Option<SystemTime>> {
+    let mut newest = None;
+    let maven_config = base.join(".mvn");
+    if maven_config.exists() {
+        newest = later_time(
+            newest,
+            newest_tree_mtime(&maven_config, TreeScan::BuildInputs)?,
+        );
+    }
+    for entry in fs::read_dir(base)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            newest = later_time(newest, Some(entry.metadata()?.modified()?));
+        }
+    }
+    let mut pending = vec![base.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let pom = directory.join("pom.xml");
+        if pom.is_file() {
+            newest = later_time(newest, Some(fs::metadata(&pom)?.modified()?));
+        }
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if entry.file_type()?.is_dir()
+                && name.to_str() != Some("src")
+                && !is_ignored_build_input_dir(&name)
+            {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(newest)
+}
+
+fn module_output_is_fresh(
+    module_dir: &Path,
+    output_path: &Path,
+    root_inputs: &io::Result<Option<SystemTime>>,
+) -> bool {
+    let Ok(root_inputs) = root_inputs else {
+        return false;
+    };
+    let root_inputs = *root_inputs;
+    let Ok(Some(input_time)) = newest_tree_mtime(module_dir, TreeScan::BuildInputs) else {
+        return false;
+    };
+    let input_time = later_time(Some(input_time), root_inputs).unwrap_or(input_time);
+    let Ok(Some(output_time)) = newest_tree_mtime(output_path, TreeScan::AllEntries) else {
+        return false;
+    };
+    input_time <= output_time
+}
+
+fn upstream_modules_are_fresh(
+    base: &Path,
+    app_dir: &Path,
+    root_inputs: &io::Result<Option<SystemTime>>,
+) -> bool {
+    if root_inputs.is_err() {
+        return false;
+    }
+    let Ok(modules) = maven_module_dirs(base, app_dir) else {
+        return false;
+    };
+    modules.iter().all(|module| {
+        module_uses_pom_packaging(module)
+            || module_output_is_fresh(module, &module.join("target"), root_inputs)
+    })
+}
+
+fn maven_module_dirs(base: &Path, app_dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut modules = Vec::new();
+    let mut pending = vec![base.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            let name = entry.file_name();
+            if !file_type.is_dir()
+                || name.to_str() == Some("src")
+                || is_ignored_build_input_dir(&name)
+            {
+                continue;
+            }
+            let child = entry.path();
+            if child == app_dir {
+                continue;
+            }
+            if child.join("pom.xml").is_file() {
+                modules.push(child.clone());
+            }
+            pending.push(child);
+        }
+    }
+    Ok(modules)
+}
+
+fn module_uses_pom_packaging(module_dir: &Path) -> bool {
+    let Ok(pom) = fs::read_to_string(module_dir.join("pom.xml")) else {
+        return false;
+    };
+    pom.split("<packaging>")
+        .nth(1)
+        .and_then(|rest| rest.split("</packaging>").next())
+        .is_some_and(|packaging| packaging.trim() == "pom")
+}
+
+fn jar_build_is_fresh(base: &Path, jar_path: &Path) -> bool {
+    let Ok(metadata) = fs::metadata(jar_path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    let Ok(jar_time) = metadata.modified() else {
+        return false;
+    };
+    let Ok(Some(input_time)) = newest_tree_mtime(base, TreeScan::BuildInputs) else {
+        return false;
+    };
+    input_time <= jar_time
+}
+
+fn resolve_jar_path(jar_path: &str, root: &Path) -> PathBuf {
+    let jar_path = jar_path.trim();
+    if let Some(relative) = jar_path
+        .strip_prefix("$ZED_WORKTREE_ROOT")
+        .or_else(|| jar_path.strip_prefix("${ZED_WORKTREE_ROOT}"))
+    {
+        return root.join(relative.trim_start_matches(['/', '\\']));
+    }
+    if is_absolute_path(jar_path) {
+        PathBuf::from(jar_path)
+    } else {
+        root.join(jar_path.trim_start_matches("./"))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TreeScan {
+    BuildInputs,
+    AllEntries,
+}
+
+fn newest_tree_mtime(path: &Path, mode: TreeScan) -> io::Result<Option<SystemTime>> {
+    let mut newest = None;
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let metadata = fs::symlink_metadata(&current)?;
+        newest = later_time(newest, Some(metadata.modified()?));
+        if !metadata.is_dir() {
+            continue;
+        }
+        for entry in fs::read_dir(&current)? {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            if file_type.is_dir() {
+                if matches!(mode, TreeScan::BuildInputs)
+                    && is_ignored_build_input_dir(&entry.file_name())
+                {
+                    continue;
+                }
+                pending.push(entry.path());
+            } else {
+                let metadata = fs::symlink_metadata(entry.path())?;
+                newest = later_time(newest, Some(metadata.modified()?));
+            }
+        }
+    }
+    Ok(newest)
+}
+
+fn is_ignored_build_input_dir(name: &std::ffi::OsStr) -> bool {
+    matches!(
+        name.to_str(),
+        Some(
+            "target" | ".git" | ".idea" | ".vscode" | ".zed" | ".agents" | "node_modules" | "logs"
+        )
+    )
+}
+
+fn later_time(left: Option<SystemTime>, right: Option<SystemTime>) -> Option<SystemTime> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left.max(right)),
+        (left, None) => left,
+        (None, right) => right,
+    }
 }
 
 fn is_absolute_path(path: &str) -> bool {
