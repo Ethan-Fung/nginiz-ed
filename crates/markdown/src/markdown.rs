@@ -499,6 +499,7 @@ pub struct Markdown {
     pressed_link: Option<RenderedLink>,
     pressed_footnote_ref: Option<RenderedFootnoteRef>,
     autoscroll_request: Option<usize>,
+    selection_drag_pointer: Option<Point<Pixels>>,
     pending_heading_scroll: Option<SharedString>,
     pending_autoscroll: Option<usize>,
     active_root_block: Option<usize>,
@@ -720,6 +721,7 @@ impl Markdown {
             pressed_link: None,
             pressed_footnote_ref: None,
             autoscroll_request: None,
+            selection_drag_pointer: None,
             pending_heading_scroll: None,
             pending_autoscroll: None,
             active_root_block: None,
@@ -1083,6 +1085,7 @@ impl Markdown {
         self.source = source;
         self.selection = Selection::default();
         self.autoscroll_request = None;
+        self.selection_drag_pointer = None;
         self.pending_autoscroll = None;
         self.pending_parse = None;
         self.should_reparse = false;
@@ -1813,6 +1816,28 @@ pub enum AutoscrollBehavior {
     Controlled(ScrollHandle),
 }
 
+// Match the editor's drag autoscroll curve: small overshoots scroll gently,
+// and one mouse move advances at most a few pixels.
+fn scale_selection_autoscroll_delta(distance: Pixels) -> Pixels {
+    px((distance.as_f32().powf(1.2) / 100.0).min(3.0))
+}
+
+fn autoscroll_selection_drag(scroll_handle: &ScrollHandle, pointer_position: Point<Pixels>) {
+    let viewport = scroll_handle.bounds();
+    let scroll_delta_y = if pointer_position.y < viewport.top() {
+        -scale_selection_autoscroll_delta(viewport.top() - pointer_position.y)
+    } else if pointer_position.y > viewport.bottom() {
+        scale_selection_autoscroll_delta(pointer_position.y - viewport.bottom())
+    } else {
+        return;
+    };
+
+    let current_offset = scroll_handle.offset();
+    let new_offset_y =
+        (current_offset.y - scroll_delta_y).clamp(-scroll_handle.max_offset().y, Pixels::ZERO);
+    scroll_handle.set_offset(point(current_offset.x, new_offset_y));
+}
+
 /// A noninteractive Markdown label for tooltips, pickers, and other compact UI.
 #[derive(IntoElement)]
 pub struct MarkdownLabel(pub SharedString);
@@ -2526,6 +2551,7 @@ impl MarkdownElement {
         let on_open_url = self.on_url_click.take();
         let on_url_hover = self.on_url_hover.take();
         let on_source_click = self.on_source_click.take();
+        let controlled_autoscroll = matches!(&self.autoscroll, AutoscrollBehavior::Controlled(_));
 
         self.on_mouse_event(window, cx, {
             let hitbox = hitbox.clone();
@@ -2576,6 +2602,7 @@ impl MarkdownElement {
                                 let blocked = handler(source_index, event.click_count, window, cx);
                                 if blocked {
                                     markdown.selection = Selection::default();
+                                    markdown.selection_drag_pointer = None;
                                     markdown.pressed_link = None;
                                     window.prevent_default();
                                     cx.notify();
@@ -2621,6 +2648,7 @@ impl MarkdownElement {
                                 pending: true,
                                 mode,
                             };
+                            markdown.selection_drag_pointer = None;
                             window.focus(&markdown.focus_handle, cx);
                         }
 
@@ -2629,6 +2657,7 @@ impl MarkdownElement {
                     }
                 } else if phase.capture() && event.button == MouseButton::Left {
                     markdown.selection = Selection::default();
+                    markdown.selection_drag_pointer = None;
                     markdown.pressed_link = None;
                     cx.notify();
                 }
@@ -2650,7 +2679,11 @@ impl MarkdownElement {
                     };
                     markdown.selection.set_head(source_index, &rendered_text);
                     markdown.autoscroll_code_block(source_index, event.position);
-                    markdown.autoscroll_request = Some(source_index);
+                    if controlled_autoscroll {
+                        markdown.selection_drag_pointer = Some(event.position);
+                    } else {
+                        markdown.autoscroll_request = Some(source_index);
+                    }
                     cx.notify();
                 } else {
                     let is_hitbox_hovered = hitbox.is_hovered(window);
@@ -2711,6 +2744,7 @@ impl MarkdownElement {
                     }
                 } else if markdown.selection.pending {
                     markdown.selection.pending = false;
+                    markdown.selection_drag_pointer = None;
                     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                     {
                         let text = rendered_text
@@ -2729,14 +2763,25 @@ impl MarkdownElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<()> {
-        let autoscroll_index = self.markdown.update(cx, |markdown, _| {
-            let source_index = markdown.autoscroll_request?;
-            if markdown.has_pending_render() {
-                return None;
+        let (selection_drag_pointer, autoscroll_index) =
+            self.markdown.update(cx, |markdown, _| {
+                if markdown.has_pending_render() {
+                    return None;
+                }
+                if let Some(pointer_position) = markdown.selection_drag_pointer.take() {
+                    return Some((Some(pointer_position), None));
+                }
+                Some((None, markdown.autoscroll_request.take()))
+            })?;
+
+        if let Some(pointer_position) = selection_drag_pointer {
+            if let AutoscrollBehavior::Controlled(scroll_handle) = &self.autoscroll {
+                autoscroll_selection_drag(scroll_handle, pointer_position);
             }
-            markdown.autoscroll_request = None;
-            Some(source_index)
-        })?;
+            return Some(());
+        }
+
+        let autoscroll_index = autoscroll_index?;
         let (position, line_height) = rendered_text.position_for_source_index(autoscroll_index)?;
 
         match &self.autoscroll {
@@ -5861,6 +5906,207 @@ mod tests {
                 cx
             )),
             Some(clipped_character_index),
+        );
+    }
+
+    struct ScrollableMarkdownView {
+        markdown: Entity<Markdown>,
+        scroll_handle: ScrollHandle,
+        rendered_text: Rc<RefCell<Option<RenderedText>>>,
+    }
+
+    impl Render for ScrollableMarkdownView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let rendered_text = self.rendered_text.clone();
+            div().size_full().child(
+                div()
+                    .id("scrollable-markdown-test-container")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll_handle)
+                    .restrict_scroll_to_axis()
+                    .child(
+                        MarkdownElement::new(self.markdown.clone(), MarkdownStyle::default())
+                            .scroll_handle(self.scroll_handle.clone())
+                            .on_render(move |text| {
+                                *rendered_text.borrow_mut() = Some(text);
+                            }),
+                    ),
+            )
+        }
+    }
+
+    fn open_scrollable_markdown_preview<'a>(
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Markdown>,
+        ScrollHandle,
+        Rc<RefCell<Option<RenderedText>>>,
+        &'a mut VisualTestContext,
+    ) {
+        ensure_theme_initialized(cx);
+        let mut source = String::new();
+        for index in 0..60 {
+            source.push_str(&format!(
+                "Line {index:02}: the quick brown fox jumps over the lazy dog.\n\n"
+            ));
+        }
+        let markdown = cx.new(|cx| Markdown::new(source.into(), None, None, cx));
+        cx.run_until_parked();
+        let scroll_handle = ScrollHandle::new();
+        let rendered_text = Rc::new(RefCell::new(None));
+        let (_view, cx) = cx.add_window_view({
+            let markdown = markdown.clone();
+            let scroll_handle = scroll_handle.clone();
+            let rendered_text = rendered_text.clone();
+            move |_, _| ScrollableMarkdownView {
+                markdown,
+                scroll_handle,
+                rendered_text,
+            }
+        });
+        cx.simulate_resize(size(px(600.), px(300.)));
+        cx.run_until_parked();
+        (markdown, scroll_handle, rendered_text, cx)
+    }
+
+    #[gpui::test]
+    fn test_horizontal_selection_drag_near_bottom_of_controlled_scroll_does_not_scroll(
+        cx: &mut TestAppContext,
+    ) {
+        let (markdown, scroll_handle, rendered_text, cx) = open_scrollable_markdown_preview(cx);
+        let viewport = scroll_handle.bounds();
+        let rendered = rendered_text
+            .borrow()
+            .clone()
+            .expect("markdown should be laid out");
+        let target_line = rendered
+            .lines
+            .iter()
+            .rev()
+            .find(|line| {
+                let bounds = line.layout.bounds();
+                bounds.top() >= viewport.top()
+                    && bounds.bottom() <= viewport.bottom()
+                    && bounds.bottom() > viewport.bottom() - line.layout.line_height() * 3.
+            })
+            .expect("a visible line should lie inside the bottom autoscroll margin");
+        let target_bounds = target_line.layout.bounds();
+        assert!(
+            target_bounds.size.width > px(4.),
+            "test precondition: the target line must be wide enough to drag across"
+        );
+
+        let start = point(target_bounds.left() + px(2.), target_bounds.center().y);
+        let drag_to = point(target_bounds.right() - px(2.), start.y);
+        assert!(viewport.contains(&start));
+        assert!(viewport.contains(&drag_to));
+        assert!(drag_to.x > start.x);
+
+        cx.simulate_mouse_move(start, None, Modifiers::default());
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(drag_to, Some(MouseButton::Left), Modifiers::default());
+        cx.run_until_parked();
+
+        assert_eq!(
+            scroll_handle.offset().y,
+            px(0.),
+            "dragging horizontally inside the viewport near its bottom edge must not scroll"
+        );
+        assert!(markdown.read_with(cx, |markdown, _| markdown.has_selection()));
+        cx.simulate_mouse_up(drag_to, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            markdown.read_with(cx, |markdown, _| markdown.selection_drag_pointer.is_none()),
+            "releasing the mouse should clear the pending drag autoscroll"
+        );
+    }
+
+    #[gpui::test]
+    fn test_selection_drag_outside_controlled_scroll_viewport_scrolls_in_bounded_steps(
+        cx: &mut TestAppContext,
+    ) {
+        let (_markdown, scroll_handle, _rendered_text, cx) = open_scrollable_markdown_preview(cx);
+        let viewport = scroll_handle.bounds();
+        let start = point(px(20.), viewport.center().y);
+        let below_viewport = point(px(140.), viewport.bottom() + px(100.));
+        let above_viewport = point(px(180.), viewport.top() - px(100.));
+
+        cx.simulate_mouse_move(start, None, Modifiers::default());
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(
+            below_viewport,
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+
+        let step = scale_selection_autoscroll_delta(px(100.));
+        assert!(step > px(2.) && step < px(3.));
+        let after_first_down_step = scroll_handle.offset().y;
+        assert!(
+            (after_first_down_step + step).abs() <= px(0.5),
+            "one drag move below the viewport should scroll by one bounded step; expected -{step:?}, got {after_first_down_step:?}"
+        );
+
+        cx.simulate_mouse_move(
+            point(px(160.), below_viewport.y),
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        let after_second_down_step = scroll_handle.offset().y;
+        assert!(
+            after_second_down_step < after_first_down_step,
+            "another drag move below the viewport should scroll further down"
+        );
+
+        cx.simulate_mouse_move(
+            above_viewport,
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        let after_up_step = scroll_handle.offset().y;
+        assert!(
+            after_up_step > after_second_down_step,
+            "dragging above the viewport should scroll back up"
+        );
+
+        cx.simulate_mouse_up(above_viewport, MouseButton::Left, Modifiers::default());
+    }
+
+    #[gpui::test]
+    fn test_programmatic_autoscroll_still_reveals_target_in_controlled_scroll(
+        cx: &mut TestAppContext,
+    ) {
+        let (markdown, scroll_handle, rendered_text, cx) = open_scrollable_markdown_preview(cx);
+        let viewport = scroll_handle.bounds();
+        let rendered = rendered_text
+            .borrow()
+            .clone()
+            .expect("markdown should be laid out");
+        let target_index = rendered
+            .source_index_for_position(point(px(20.), viewport.bottom() - px(5.)))
+            .expect("the point should hit a rendered line");
+
+        markdown.update(cx, |markdown, cx| {
+            markdown.request_autoscroll_to_source_index(target_index, cx);
+        });
+        cx.run_until_parked();
+
+        assert!(
+            scroll_handle.offset().y < px(0.),
+            "a programmatic reveal should still scroll the controlled preview"
+        );
+        let (position, line_height) = rendered
+            .position_for_source_index(target_index)
+            .expect("the revealed source index should map to a rendered position");
+        let offset = scroll_handle.offset();
+        let revealed_bottom = position.y + offset.y + line_height;
+        assert!(
+            revealed_bottom <= viewport.bottom() - line_height * 3. + px(0.5),
+            "the revealed target should sit inside the existing three-line reveal margin: position={position:?}, line_height={line_height:?}, viewport={viewport:?}, offset={offset:?}"
         );
     }
 
