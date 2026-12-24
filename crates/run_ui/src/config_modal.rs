@@ -22,7 +22,7 @@ use util::ResultExt;
 use workspace::{ModalView, Workspace};
 
 use crate::RunService;
-use crate::model::{LaunchMode, NpmPackageManager, RunType};
+use crate::model::{JdkInstallation, LaunchMode, NpmPackageManager, RunType, discover_jdks};
 use crate::run_icons::{
     RUN_TYPE_ENTRY_ICON_SIDE, RUN_TYPE_GROUP_ICON_SIDE, RUN_TYPE_MENU_ICON_SIDE, icon_size,
     type_icon, type_icon_path,
@@ -189,6 +189,7 @@ pub struct RunConfigForm {
     modules_error: Option<SharedString>,
     modules_cache: HashMap<String, Vec<SharedString>>,
     modules_generation: u64,
+    jdks: Vec<JdkInstallation>,
     root: PathBuf,
     error: Option<SharedString>,
     saving: bool,
@@ -206,6 +207,7 @@ enum PickerTarget {
     JarPath,
     MainClass,
     PackageJson,
+    JdkPath,
 }
 
 struct RunConfigEntry {    kind: RunType,
@@ -223,6 +225,7 @@ struct RunConfigEntry {    kind: RunType,
     module: Entity<Editor>,
     main_class: Entity<Editor>,
     profiles: Entity<Editor>,
+    jdk_path: Entity<Editor>,
     jvm_options: Entity<Editor>,
     launch_mode: LaunchMode,
     jar_path: Entity<Editor>,
@@ -247,7 +250,7 @@ struct FormSnapshot {
     entries: Vec<EntrySnapshot>,
 }
 
-const KNOWN_KEYS: [&str; 20] = [
+const KNOWN_KEYS: [&str; 21] = [
     "label",
     "command",
     "args",
@@ -264,6 +267,7 @@ const KNOWN_KEYS: [&str; 20] = [
     "module",
     "main_class",
     "profiles",
+    "jdk_path",
     "jvm_options",
     "launch_mode",
     "jar_path",
@@ -429,6 +433,13 @@ impl RunConfigEntry {
                 window,
                 cx,
             ),
+            jdk_path: editor(
+                text_field(value, "jdk_path"),
+                i18n::tr!("System default (JAVA_HOME / PATH)"),
+                false,
+                window,
+                cx,
+            ),
             jvm_options: editor(
                 text_field(value, "jvm_options"),
                 i18n::tr!("JVM options"),
@@ -450,7 +461,7 @@ impl RunConfigEntry {
         }
     }
 
-    fn editors(&self) -> [&Entity<Editor>; 15] {
+    fn editors(&self) -> [&Entity<Editor>; 16] {
         [
             &self.label,
             &self.command,
@@ -465,6 +476,7 @@ impl RunConfigEntry {
             &self.module,
             &self.main_class,
             &self.profiles,
+            &self.jdk_path,
             &self.jvm_options,
             &self.jar_path,
         ]
@@ -628,6 +640,10 @@ impl RunConfigEntry {
                 object.insert(
                     "profiles".to_string(),
                     json!(self.profiles.read(cx).text(cx).trim()),
+                );
+                object.insert(
+                    "jdk_path".to_string(),
+                    json!(self.jdk_path.read(cx).text(cx).trim()),
                 );
                 object.insert(
                     "jvm_options".to_string(),
@@ -944,6 +960,7 @@ struct RunConfigFormInit {
     initial_label: Option<SharedString>,
     scripts_cache: HashMap<String, Vec<SharedString>>,
     modules_cache: HashMap<String, Vec<SharedString>>,
+    jdks: Vec<JdkInstallation>,
 }
 
 impl RunConfigForm {
@@ -977,6 +994,7 @@ impl RunConfigForm {
                 )),
             };
             let debug_content = fs.load(&debug_path).await.ok();
+            let jdks = cx.background_spawn(async move { discover_jdks() }).await;
             let mut scripts_cache = HashMap::default();
             let mut modules_cache = HashMap::default();
             if let Ok(content) = &content {
@@ -1027,6 +1045,7 @@ impl RunConfigForm {
                                 initial_label: initial_label.clone(),
                                 scripts_cache: scripts_cache.clone(),
                                 modules_cache: modules_cache.clone(),
+                                jdks: jdks.clone(),
                             },
                             window,
                             cx,
@@ -1053,6 +1072,7 @@ impl RunConfigForm {
             initial_label,
             scripts_cache,
             modules_cache,
+            jdks,
         } = init;
         let (values, load_error) = match content {
             Ok(content) if content.trim().is_empty() => (Vec::new(), None),
@@ -1108,6 +1128,7 @@ impl RunConfigForm {
             modules_error: None,
             modules_cache,
             modules_generation: 0,
+            jdks,
             root,
             error: None,
             saving: false,
@@ -1233,6 +1254,7 @@ impl RunConfigForm {
             PickerTarget::JarPath => (true, false, i18n::tr!("Select JAR file")),
             PickerTarget::MainClass => (true, false, i18n::tr!("Select main class")),
             PickerTarget::PackageJson => (true, false, i18n::tr!("Select package.json")),
+            PickerTarget::JdkPath => (false, true, i18n::tr!("Select JDK folder")),
         };
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files,
@@ -1256,6 +1278,7 @@ impl RunConfigForm {
                         .await
                         .unwrap_or_else(|| path_for_config(&root, &path))
                 }
+                PickerTarget::JdkPath => path.to_string_lossy().into_owned(),
                 _ => path_for_config(&root, &path),
             };
             this.update_in(cx, |this, window, cx| {
@@ -1270,6 +1293,7 @@ impl RunConfigForm {
                     PickerTarget::JarPath => entry.jar_path.clone(),
                     PickerTarget::MainClass => entry.main_class.clone(),
                     PickerTarget::PackageJson => entry.package_json.clone(),
+                    PickerTarget::JdkPath => entry.jdk_path.clone(),
                 };
                 editor.update(cx, |editor, cx| {
                     editor.set_text(value, window, cx);
@@ -1629,6 +1653,32 @@ impl RunConfigForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::new_for_test_with_jdks(
+            path,
+            root,
+            storage,
+            service,
+            content,
+            debug_content,
+            Vec::new(),
+            window,
+            cx,
+        )
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_for_test_with_jdks(
+        path: PathBuf,
+        root: PathBuf,
+        storage: Arc<dyn ConfigStorage>,
+        service: Entity<RunService>,
+        content: String,
+        debug_content: Option<String>,
+        jdks: Vec<JdkInstallation>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self::new(
             RunConfigFormInit {
                 path,
@@ -1640,6 +1690,7 @@ impl RunConfigForm {
                 initial_label: None,
                 scripts_cache: HashMap::default(),
                 modules_cache: HashMap::default(),
+                jdks,
             },
             window,
             cx,
@@ -1669,6 +1720,7 @@ impl RunConfigForm {
                     initial_label: None,
                     scripts_cache: HashMap::default(),
                     modules_cache: HashMap::default(),
+                    jdks: Vec::new(),
                 },
                 window,
                 cx,
@@ -1769,6 +1821,31 @@ impl RunConfigForm {
     #[cfg(test)]
     pub(crate) fn modules_error_for_test(&self) -> Option<&SharedString> {
         self.modules_error.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn jdks_for_test(&self) -> &[JdkInstallation] {
+        &self.jdks
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_jdk_path_text_for_test(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(entry) = self.entries.get(self.selected) {
+            let editor = entry.jdk_path.clone();
+            editor.update(cx, |editor, cx| editor.set_text(text, window, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected_jdk_path_for_test(&self, cx: &App) -> Option<String> {
+        self.entries
+            .get(self.selected)
+            .map(|entry| entry.jdk_path.read(cx).text(cx))
     }
 
     #[cfg(test)]
@@ -2308,7 +2385,7 @@ impl Render for RunConfigForm {
                 }
                 RunType::SpringBoot => {
                     let launch_mode = entry.launch_mode;
-                    let entity_for_launch = entity;
+                    let entity_for_launch = entity.clone();
                     let mut launch_row = h_flex()
                         .items_center()
                         .gap_2()
@@ -2457,6 +2534,100 @@ impl Render for RunConfigForm {
                             })),
                     );
 
+                    let jdks = self.jdks.clone();
+                    let jdk_editor = entry.jdk_path.clone();
+                    let jdk_entity = entity;
+                    let jdk_picker = div()
+                        .debug_selector(|| "run-config-jdk-picker".into())
+                        .child(
+                            PopoverMenu::new("run-config-jdk-menu")
+                                .menu(move |window, cx| {
+                                    let jdks = jdks.clone();
+                                    let editor = jdk_editor.clone();
+                                    let entity = jdk_entity.clone();
+                                    Some(ContextMenu::build(
+                                        window,
+                                        cx,
+                                        move |mut menu, _window, _cx| {
+                                            let default_editor = editor.clone();
+                                            let default_entity = entity.clone();
+                                            menu = menu.entry(
+                                                i18n::tr!(
+                                                    "System default (JAVA_HOME / PATH)"
+                                                ),
+                                                None,
+                                                move |window, cx| {
+                                                    default_editor.update(
+                                                        cx,
+                                                        |editor, cx| {
+                                                            editor.set_text(
+                                                                String::new(),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    );
+                                                    default_entity.update(cx, |_, cx| {
+                                                        cx.notify();
+                                                    });
+                                                },
+                                            );
+                                            for jdk in &jdks {
+                                                let editor = editor.clone();
+                                                let entity = entity.clone();
+                                                let path = jdk.path.clone();
+                                                menu = menu.entry(
+                                                    jdk.label(),
+                                                    None,
+                                                    move |window, cx| {
+                                                        editor.update(
+                                                            cx,
+                                                            |editor, cx| {
+                                                                editor.set_text(
+                                                                    path.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        );
+                                                        entity.update(cx, |_, cx| {
+                                                            cx.notify();
+                                                        });
+                                                    },
+                                                );
+                                            }
+                                            menu
+                                        },
+                                    ))
+                                })
+                                .trigger(
+                                    Button::new(
+                                        "run-config-jdk-menu-trigger",
+                                        i18n::tr!("Select"),
+                                    )
+                                    .label_size(LabelSize::Small)
+                                    .disabled(self.saving),
+                                ),
+                        );
+                    let jdk_row = h_flex()
+                        .items_center()
+                        .gap_1()
+                        .child(editor_chrome(entry.jdk_path.clone(), px(30.), cx))
+                        .child(jdk_picker)
+                        .child(
+                            IconButton::new("run-config-jdk-browse", IconName::FolderOpen)
+                                .disabled(self.saving)
+                                .tooltip(Tooltip::text(i18n::tr!("Browse")))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.pick_path(
+                                        selected,
+                                        PickerTarget::JdkPath,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        );
+
                     body = body
                         .child(
                             h_flex()
@@ -2491,6 +2662,15 @@ impl Render for RunConfigForm {
                         .when_some(modules_error, |this, error| {
                             this.child(Label::new(error).color(Color::Error))
                         })
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(
+                                    Label::new(i18n::tr!("JVM (JDK)"))
+                                        .size(LabelSize::Small),
+                                )
+                                .child(jdk_row),
+                        )
                         .child(
                             h_flex()
                                 .gap_3()
