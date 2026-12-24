@@ -29,7 +29,7 @@ use crate::config_modal::{
 };
 use crate::debug_config_modal::DebugConfigModal;
 use crate::log_view::RunLogView;
-use crate::model::{InstanceStatus, RunType, parse_run_configurations};
+use crate::model::{InstanceStatus, JdkInstallation, RunType, parse_run_configurations};
 
 fn parse_one(value: serde_json::Value) -> crate::model::RunConfiguration {
     let content = serde_json::to_string(&vec![value]).expect("json should serialize");
@@ -4013,12 +4013,163 @@ async fn run_config_placeholders_use_translated_text(cx: &mut TestAppContext) {
         i18n::tr!("Module, e.g. jonter-admin").to_string(),
         i18n::tr!("Main class (optional)").to_string(),
         i18n::tr!("Profiles, comma separated").to_string(),
+        i18n::tr!("System default (JAVA_HOME / PATH)").to_string(),
         i18n::tr!("JVM options").to_string(),
         i18n::tr!("Path to the packaged JAR").to_string(),
     ];
     assert_eq!(placeholders, expected);
     assert_eq!(placeholders[0], "名称");
     assert_eq!(placeholders[1], "命令");
+    form.update(cx, |form, cx| form.dismiss(cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn run_config_form_persists_the_selected_spring_boot_jdk(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let worktree_root = path!("/worktrees/sample");
+    let run_json_path = "/worktrees/sample/.zed/run.json";
+    let original = serde_json::to_string(&json!([{
+        "label": "backend",
+        "type": "spring_boot",
+        "maven_root": "server",
+        "module": "app",
+        "jdk_path": "/opt/jdks/jdk-21",
+        "jvm_options": "-Xmx1g"
+    }]))
+    .expect("run.json should serialize");
+    fs.insert_tree(
+        &worktree_root,
+        json!({ ".zed": { "run.json": original.clone() } }),
+    )
+    .await;
+    let (_multi_workspace, workspace, service, cx) =
+        open_test_workspace(cx, fs.clone()).await;
+    let storage = ControlledStorage::new(fs.clone());
+    let root = PathBuf::from("/worktrees/sample");
+    let path = PathBuf::from(run_json_path);
+    workspace.update_in(cx, |workspace, window, cx| {
+        RunConfigForm::show_for_test(
+            workspace,
+            service.clone(),
+            storage.clone(),
+            path.clone(),
+            root.clone(),
+            original.clone(),
+            window,
+            cx,
+        );
+    });
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    cx.run_until_parked();
+    form.read_with(cx, |form, cx| {
+        assert_eq!(
+            form.selected_jdk_path_for_test(cx).as_deref(),
+            Some("/opt/jdks/jdk-21")
+        );
+    });
+
+    form.update_in(cx, |form, window, cx| {
+        form.set_jdk_path_text_for_test(" /opt/jdks/jdk-17 ", window, cx);
+    });
+    cx.run_until_parked();
+    form.read_with(cx, |form, cx| {
+        assert!(form.has_unsaved_changes(cx));
+    });
+    form.update_in(cx, |form, window, cx| {
+        form.confirm(window, cx);
+    });
+    cx.run_until_parked();
+    let write = storage.pending_write(0);
+    write.release(Ok(()));
+    wait_until(cx, |_| fs.write_count_for_path(run_json_path) == 1).await;
+    let saved: Vec<serde_json::Value> = serde_json::from_slice(
+        &fs.read_file_sync(run_json_path)
+            .expect("saved run.json should be readable"),
+    )
+    .expect("saved run.json should be valid JSON");
+    assert_eq!(saved[0]["jdk_path"], "/opt/jdks/jdk-17");
+    assert_eq!(saved[0]["jvm_options"], "-Xmx1g");
+    assert_eq!(saved[0]["module"], "app");
+}
+
+#[gpui::test]
+async fn run_config_form_offers_discovered_jdks_and_applies_the_choice(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let (_multi_workspace, workspace, service, cx) =
+        open_test_workspace(cx, fs.clone()).await;
+    let storage = ControlledStorage::new(fs.clone());
+    let root = PathBuf::from("/worktrees/sample");
+    let path = root.join(".zed").join("run.json");
+    let content = serde_json::to_string(&json!([{
+        "label": "backend",
+        "type": "spring_boot"
+    }]))
+    .expect("run.json should serialize");
+    let jdks = vec![
+        JdkInstallation {
+            path: "/opt/jdks/jdk-21".to_string(),
+            version: Some("21.0.9".to_string()),
+        },
+        JdkInstallation {
+            path: "/opt/jdks/jdk-17".to_string(),
+            version: None,
+        },
+    ];
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.toggle_modal(window, cx, |window, cx| {
+            RunConfigForm::new_for_test_with_jdks(
+                path.clone(),
+                root.clone(),
+                storage.clone(),
+                service.clone(),
+                content.clone(),
+                None,
+                jdks.clone(),
+                window,
+                cx,
+            )
+        });
+    });
+    let form = wait_for_run_config_form(cx, &workspace).await;
+    cx.run_until_parked();
+    form.read_with(cx, |form, _| {
+        assert_eq!(form.jdks_for_test().len(), 2);
+        assert_eq!(
+            form.jdks_for_test()[0].label().as_ref(),
+            "JDK 21.0.9 · /opt/jdks/jdk-21"
+        );
+    });
+    assert!(
+        cx.debug_bounds("run-config-jdk-picker").is_some(),
+        "the Spring Boot form should show the JDK picker"
+    );
+    let picker = cx
+        .debug_bounds("run-config-jdk-picker")
+        .expect("JDK picker should be laid out");
+    cx.simulate_click(picker.center(), Modifiers::none());
+    wait_until(cx, |cx| {
+        cx.debug_bounds("MENU_ITEM-JDK 21.0.9 · /opt/jdks/jdk-21")
+            .is_some()
+    })
+    .await;
+    let entry = cx
+        .debug_bounds("MENU_ITEM-JDK 21.0.9 · /opt/jdks/jdk-21")
+        .expect("discovered JDKs should be listed in the menu");
+    cx.simulate_click(entry.center(), Modifiers::none());
+    cx.run_until_parked();
+    form.read_with(cx, |form, cx| {
+        assert_eq!(
+            form.selected_jdk_path_for_test(cx).as_deref(),
+            Some("/opt/jdks/jdk-21")
+        );
+    });
     form.update(cx, |form, cx| form.dismiss(cx));
     cx.run_until_parked();
 }

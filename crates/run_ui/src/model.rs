@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -126,6 +127,253 @@ impl LaunchMode {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JdkInstallation {
+    pub path: String,
+    pub version: Option<String>,
+}
+
+impl JdkInstallation {
+    pub fn label(&self) -> SharedString {
+        match &self.version {
+            Some(version) => format!("JDK {version} · {}", self.path).into(),
+            None => SharedString::from(self.path.clone()),
+        }
+    }
+}
+
+pub fn discover_jdks() -> Vec<JdkInstallation> {
+    let mut candidates = Vec::new();
+    for variable in ["JAVA_HOME", "JDK_HOME"] {
+        if let Some(path) = std::env::var_os(variable)
+            && !path.is_empty()
+        {
+            candidates.push(PathBuf::from(path));
+        }
+    }
+    if let Some(java) = java_on_path() {
+        candidates.push(java);
+    }
+    for root in jdk_search_roots() {
+        let Ok(entries) = fs::read_dir(&root) else {
+            continue;
+        };
+        let mut paths = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect::<Vec<_>>();
+        paths.sort();
+        candidates.extend(paths);
+    }
+
+    let mut seen = HashSet::new();
+    let mut installations = Vec::new();
+    for candidate in candidates {
+        let Some(home) = jdk_home_from_candidate(&candidate) else {
+            continue;
+        };
+        if !seen.insert(dedupe_key(&home)) {
+            continue;
+        }
+        installations.push(JdkInstallation {
+            path: home.to_string_lossy().into_owned(),
+            version: read_jdk_version(&home),
+        });
+    }
+    installations
+}
+
+fn java_on_path() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|directory| directory.join(java_executable_name()))
+        .find(|candidate| candidate.is_file())
+}
+
+fn jdk_search_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let home = PathBuf::from(home);
+        roots.push(home.join(".jdks"));
+        roots.push(home.join(".sdkman/candidates/java"));
+        roots.push(home.join(".asdf/installs/java"));
+        #[cfg(target_os = "macos")]
+        roots.push(home.join("Library/Java/JavaVirtualMachines"));
+    }
+    #[cfg(windows)]
+    {
+        for variable in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(base) = std::env::var_os(variable) {
+                let base = PathBuf::from(base);
+                for folder in [
+                    "Java",
+                    "Eclipse Adoptium",
+                    "Microsoft",
+                    "Zulu",
+                    "BellSoft",
+                    "Amazon Corretto",
+                    "AdoptOpenJDK",
+                    "Semeru",
+                ] {
+                    roots.push(base.join(folder));
+                }
+            }
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let local = PathBuf::from(local);
+            roots.push(local.join("Programs/Eclipse Adoptium"));
+            roots.push(local.join("Programs/Microsoft"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        roots.push(PathBuf::from("/Library/Java/JavaVirtualMachines"));
+        roots.push(PathBuf::from("/System/Library/Java/JavaVirtualMachines"));
+        for prefix in ["/opt/homebrew/opt", "/usr/local/opt"] {
+            let Ok(entries) = fs::read_dir(prefix) else {
+                continue;
+            };
+            roots.extend(entries.flatten().map(|entry| entry.path()).filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("openjdk"))
+            }));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        roots.push(PathBuf::from("/usr/lib/jvm"));
+        roots.push(PathBuf::from("/usr/java"));
+        roots.push(PathBuf::from("/opt/java"));
+        if let Ok(entries) = fs::read_dir("/opt") {
+            roots.extend(entries.flatten().map(|entry| entry.path()).filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("jdk") || name.starts_with("java"))
+            }));
+        }
+    }
+    roots
+}
+
+fn jdk_home_from_candidate(candidate: &Path) -> Option<PathBuf> {
+    if candidate.is_file() {
+        if let Some(home) = jdk_home_from_executable(candidate) {
+            return Some(home);
+        }
+        let canonical = fs::canonicalize(candidate).ok()?;
+        return jdk_home_from_executable(&canonical).map(strip_verbatim_prefix);
+    }
+    let homes = [
+        candidate.to_path_buf(),
+        candidate.join("Contents/Home"),
+        candidate.join("libexec/openjdk.jdk/Contents/Home"),
+    ];
+    homes.into_iter().find(|home| is_jdk_home(home))
+}
+
+fn jdk_home_from_executable(executable: &Path) -> Option<PathBuf> {
+    if !is_java_executable(executable) {
+        return None;
+    }
+    let bin = executable.parent()?;
+    if !bin
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+    {
+        return None;
+    }
+    let home = bin.parent()?;
+    is_jdk_home(home).then_some(home.to_path_buf())
+}
+
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    text.strip_prefix(r"\\?\")
+        .map(PathBuf::from)
+        .unwrap_or(path)
+}
+
+fn is_jdk_home(home: &Path) -> bool {
+    jdk_executable(home).is_file()
+        && (home.join("release").is_file()
+            || home.join("lib/modules").is_file()
+            || home.join("jre").is_dir()
+            || home.join("lib/tools.jar").is_file()
+            || home.join("lib/rt.jar").is_file())
+}
+
+fn is_java_executable(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.eq_ignore_ascii_case("java") || name.eq_ignore_ascii_case("java.exe")
+        })
+}
+
+fn java_executable_name() -> &'static str {
+    if cfg!(windows) { "java.exe" } else { "java" }
+}
+
+fn jdk_executable(home: &Path) -> PathBuf {
+    home.join("bin").join(java_executable_name())
+}
+
+fn dedupe_key(home: &Path) -> String {
+    let canonical = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let text = canonical.to_string_lossy().replace('\\', "/");
+    let text = text
+        .strip_prefix("//?/")
+        .map(str::to_string)
+        .unwrap_or(text);
+    if cfg!(windows) {
+        text.to_lowercase()
+    } else {
+        text
+    }
+}
+
+fn read_jdk_version(home: &Path) -> Option<String> {
+    let release = fs::read_to_string(home.join("release")).ok()?;
+    parse_release_java_version(&release)
+}
+
+fn parse_release_java_version(content: &str) -> Option<String> {
+    content.lines().find_map(|line| {
+        let value = line
+            .trim()
+            .strip_prefix("JAVA_VERSION=")?
+            .trim()
+            .trim_matches('"');
+        (!value.is_empty()).then(|| value.to_string())
+    })
+}
+
+fn jdk_home_for_value(value: &str) -> PathBuf {
+    let path = PathBuf::from(value.trim());
+    if is_java_executable(&path)
+        && path
+            .parent()
+            .and_then(|parent| parent.file_name())
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+        && let Some(home) = path.parent().and_then(|parent| parent.parent())
+    {
+        return home.to_path_buf();
+    }
+    path
+}
+
+fn java_executable_for_jdk(jdk_path: &str) -> PathBuf {
+    let path = PathBuf::from(jdk_path.trim());
+    if is_java_executable(&path) {
+        return path;
+    }
+    jdk_executable(&jdk_home_for_value(jdk_path))
+}
+
 #[derive(Clone, Debug)]
 pub struct RunConfiguration {
     template: TaskTemplate,
@@ -173,6 +421,13 @@ impl RunConfiguration {
             args: args.clone(),
             shell_kind,
         });
+        let spring_boot_jdk = if run_type == RunType::SpringBoot {
+            string_field(&raw, "jdk_path")?
+                .map(|path| path.trim().to_string())
+                .filter(|path| !path.is_empty())
+        } else {
+            None
+        };
 
         // Round-trip through the task template so fields the form does not know
         // about (reveal target, hooks, tags) keep their task semantics.
@@ -187,7 +442,13 @@ impl RunConfiguration {
                 assembled.remove("cwd");
             }
         }
-        let template: TaskTemplate = serde_json::from_value(Value::Object(assembled))?;
+        let mut template: TaskTemplate = serde_json::from_value(Value::Object(assembled))?;
+        if let Some(jdk_path) = spring_boot_jdk {
+            template.env.insert(
+                "JAVA_HOME".to_string(),
+                jdk_home_for_value(&jdk_path).to_string_lossy().into_owned(),
+            );
+        }
         Ok(Self {
             template,
             debug,
@@ -398,6 +659,7 @@ fn spring_boot_segments(
     let profiles = string_field(raw, "profiles")?.unwrap_or_default();
     let main_class = string_field(raw, "main_class")?.unwrap_or_default();
     let jvm_options = string_field(raw, "jvm_options")?.unwrap_or_default();
+    let jdk_path = string_field(raw, "jdk_path")?.unwrap_or_default();
     let jar_path = string_field(raw, "jar_path")?.unwrap_or_default();
     let build_before_run = bool_field(raw, "build_before_run")?.unwrap_or(false);
 
@@ -494,7 +756,14 @@ fn spring_boot_segments(
                 build.push("package".to_string());
                 segments.push(build.join(" "));
             }
-            let mut run = vec!["java".to_string()];
+            let java = if jdk_path.trim().is_empty() {
+                "java".to_string()
+            } else {
+                java_executable_for_jdk(jdk_path.trim())
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            let mut run = vec![quote_argument(&java, shell_kind)];
             if !jvm_options.trim().is_empty() {
                 run.push(jvm_options.trim().to_string());
             }
@@ -1429,6 +1698,88 @@ mod tests {
             .into_iter()
             .next()
             .expect("one config")
+    }
+
+    #[test]
+    fn parses_jdk_release_version_from_the_release_file() {
+        assert_eq!(
+            parse_release_java_version("JAVA_VERSION=\"21.0.9\"\n").as_deref(),
+            Some("21.0.9")
+        );
+        assert_eq!(parse_release_java_version("OS_NAME=\"Windows\"\n"), None);
+    }
+
+    #[test]
+    fn finds_a_jdk_home_from_a_candidate_directory_or_java_executable() {
+        let root =
+            std::env::temp_dir().join(format!("run-ui-jdk-discovery-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let home = root.join("jdk-21");
+        fs::create_dir_all(home.join("bin")).expect("jdk bin dir should be creatable");
+        let java = jdk_executable(&home);
+        fs::write(&java, b"").expect("dummy java executable should be creatable");
+        fs::write(home.join("release"), "JAVA_VERSION=\"21.0.9\"\n")
+            .expect("release file should be creatable");
+
+        assert_eq!(jdk_home_from_candidate(&home), Some(home.clone()));
+        assert_eq!(jdk_home_from_candidate(&java), Some(home.clone()));
+        assert_eq!(
+            jdk_home_from_candidate(&home.join("missing")),
+            None,
+            "a plain directory without a JDK layout must not be listed"
+        );
+        assert_eq!(read_jdk_version(&home).as_deref(), Some("21.0.9"));
+        assert_eq!(
+            jdk_home_for_value(&java.to_string_lossy()),
+            home,
+            "a selected java executable normalizes back to its JDK home"
+        );
+
+        fs::remove_dir_all(&root).expect("temporary JDK directory should be removable");
+    }
+
+    #[test]
+    fn spring_boot_jdk_path_applies_to_maven_and_jar_launches() {
+        let maven = parse_one(json!({
+            "label": "backend",
+            "type": "spring_boot",
+            "jdk_path": "/opt/jdk-17",
+            "profiles": "dev",
+            "shell": { "program": "sh" }
+        }));
+        assert_eq!(
+            maven.template().env.get("JAVA_HOME").map(String::as_str),
+            Some("/opt/jdk-17")
+        );
+        assert_eq!(
+            maven.command_line(),
+            "mvn spring-boot:run \"-Dspring-boot.run.profiles=dev\""
+        );
+
+        let jdk_path = std::env::temp_dir()
+            .join("jdk test 21")
+            .to_string_lossy()
+            .into_owned();
+        let jar = parse_one(json!({
+            "label": "backend",
+            "type": "spring_boot",
+            "launch_mode": "jar",
+            "jar_path": "target/app.jar",
+            "jdk_path": jdk_path,
+            "shell": { "program": "sh" }
+        }));
+        assert_eq!(
+            jar.template().env.get("JAVA_HOME").map(String::as_str),
+            Some(jdk_path.as_str())
+        );
+        let java = java_executable_for_jdk(&jdk_path);
+        assert_eq!(
+            jar.command_line(),
+            format!(
+                "{} -jar \"$ZED_WORKTREE_ROOT/target/app.jar\"",
+                quote_argument(&java.to_string_lossy(), ShellKind::Posix)
+            )
+        );
     }
 
     #[test]
